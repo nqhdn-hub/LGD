@@ -1,5 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  BellRing,
+  CalendarPlus,
   Check,
   Cloud,
   Copy,
@@ -17,6 +19,7 @@ import type {
   AppData,
   AppLockConfig,
   Course,
+  ReminderSettings,
   School,
   TeachingSession,
 } from '../types/schedule';
@@ -29,6 +32,11 @@ import {
   parseAcademicYearInput,
 } from '../utils/academic';
 import { getAppLockModeLabel } from '../utils/appLock';
+import { downloadScheduleICS } from '../utils/icsExport';
+import {
+  DEFAULT_REMINDER_SETTINGS,
+  getNotificationPermissionState,
+} from '../utils/morningReminder';
 import { SCHOOL_COLOR_PALETTE } from '../utils/periods';
 import {
   DEFAULT_SYNC_ID,
@@ -62,6 +70,10 @@ interface SettingsTabProps {
   onOpenPinSetup: (intent: 'setup' | 'change') => void;
   onRegenerateRecoveryCode: () => void;
   onLockNow: () => void;
+  reminder?: ReminderSettings;
+  onToggleReminderEnabled: (enabled: boolean) => Promise<void> | void;
+  onChangeReminderTime: (time: string) => void;
+  onTestReminder: () => Promise<void> | void;
   onFilePickerActiveChange?: (active: boolean) => void;
   onNotify: (msg: string) => void;
 }
@@ -90,10 +102,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onOpenPinSetup,
   onRegenerateRecoveryCode,
   onLockNow,
+  reminder,
+  onToggleReminderEnabled,
+  onChangeReminderTime,
+  onTestReminder,
   onFilePickerActiveChange,
   onNotify,
 }) => {
   const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
+  const activeReminder = reminder ?? DEFAULT_REMINDER_SETTINGS;
+  const [testingReminder, setTestingReminder] = useState(false);
+  const [permissionTick, setPermissionTick] = useState(0);
+  const notificationPermission = useMemo(() => {
+    void permissionTick;
+    return getNotificationPermissionState();
+  }, [permissionTick, activeReminder.enabled]);
 
   // Sync ID state
   const [syncIdInput, setSyncIdInput] = useState(syncId);
@@ -733,18 +756,130 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </section>
       </div>
 
-      {/* Column 2: Data Backup + Cloud Sync + PWA */}
+      {/* Column 2: Morning Reminder + Data Backup & ICS + Cloud Sync + PWA */}
       <div className="space-y-6 lg:col-span-6">
-        {/* Data Backup & Restore */}
+        {/* Morning Schedule Reminder */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+              Thông báo nhắc lịch
+            </h2>
+            <span className="text-xs font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+              {notificationPermission === 'denied'
+                ? 'Đã chặn quyền'
+                : notificationPermission === 'unsupported'
+                ? 'Không hỗ trợ'
+                : activeReminder.enabled
+                ? `Đang bật · ${activeReminder.time}`
+                : 'Đang tắt'}
+            </span>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3.5">
+            {/* Toggle: Enable morning reminder */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900 dark:text-[#F4F4F5]">
+                  Bật thông báo nhắc lịch buổi sáng
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                  Tự động tổng hợp ca dạy trong ngày (bỏ qua các buổi đã báo nghỉ) qua Service Worker
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={activeReminder.enabled}
+                aria-label="Bật thông báo nhắc lịch buổi sáng"
+                onClick={async () => {
+                  await onToggleReminderEnabled(!activeReminder.enabled);
+                  setPermissionTick((t) => t + 1);
+                }}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  activeReminder.enabled
+                    ? 'bg-blue-600'
+                    : 'bg-slate-300 dark:bg-[#3A3A3C]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                    activeReminder.enabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {notificationPermission === 'denied' && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                Trình duyệt đang chặn quyền Thông báo. Hãy mở Cài đặt trang web trên trình duyệt để cho phép Thông báo cho ứng dụng này, hoặc dùng file <strong>.ics</strong> bên dưới để nhắc qua Google Calendar.
+              </div>
+            )}
+
+            {notificationPermission === 'unsupported' && (
+              <div className="rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50 dark:bg-[#3A3A3C]/50 p-3 text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
+                Trình duyệt hiện tại chưa hỗ trợ Web Notification. Bạn có thể xuất lịch <strong>.ics</strong> để Google Calendar tự nhắc 06:00 sáng trên điện thoại.
+              </div>
+            )}
+
+            {/* Time picker */}
+            <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <label
+                  htmlFor="morning-reminder-time"
+                  className="block text-xs font-medium text-slate-800 dark:text-[#F4F4F5]"
+                >
+                  Giờ nhắc buổi sáng
+                </label>
+                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">
+                  Mặc định 06:00 · Chỉ báo 1 lần mỗi ngày có lịch
+                </p>
+              </div>
+              <input
+                id="morning-reminder-time"
+                type="time"
+                value={activeReminder.time}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    onChangeReminderTime(e.target.value);
+                  }
+                }}
+                className="min-h-[42px] w-[112px] shrink-0 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+            </div>
+
+            {/* Test notification button */}
+            <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 space-y-2">
+              <button
+                type="button"
+                disabled={testingReminder}
+                onClick={async () => {
+                  setTestingReminder(true);
+                  try {
+                    await onTestReminder();
+                    setPermissionTick((t) => t + 1);
+                  } finally {
+                    setTestingReminder(false);
+                  }
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/30 px-4 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/50 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <BellRing className="h-4 w-4 shrink-0" />
+                {testingReminder ? 'Đang gửi thông báo...' : 'Gửi thông báo thử ngay'}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Data Backup & Restore + Google Calendar ICS */}
         <section className="space-y-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
-            Tiện ích Dữ liệu (Sao lưu JSON)
+            Tiện ích Dữ liệu &amp; Lịch (.ics)
           </h2>
 
           <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3">
             <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
               Dữ liệu được lưu trực tiếp trên thiết bị ({courses.length} môn học ·{' '}
-              {sessions.length} buổi dạy). Nên xuất file sao lưu định kỳ.
+              {sessions.length} buổi dạy). Có thể xuất sao lưu JSON hoặc xuất file .ics để đồng bộ Google Calendar với báo nhắc 06:00 sáng.
             </p>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -778,6 +913,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 className="hidden"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const count = downloadScheduleICS(sessions, schools, '06:00');
+                if (count === 0) {
+                  onNotify('Chưa có buổi dạy đang hoạt động để xuất file .ics.');
+                } else {
+                  onNotify(`Đã xuất ${count} buổi dạy ra file .ics (kèm báo nhắc 06:00 sáng).`);
+                }
+              }}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/70 dark:bg-[#3A3A3C] px-3 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-slate-100 dark:hover:bg-[#48484A] transition-colors cursor-pointer"
+            >
+              <CalendarPlus className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              Xuất lịch .ics (Google Calendar · Nhắc 06:00)
+            </button>
 
             {importError && (
               <p className="text-xs text-rose-600 dark:text-rose-400">{importError}</p>

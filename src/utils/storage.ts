@@ -2,6 +2,11 @@ import type { AppData, Course, School, TeachingSession, WeeklySlot } from '../ty
 import { inferAcademicTerm, mergeAcademicYears } from './academic';
 import { loadStandaloneAppLock, normalizeAppLockConfig, saveStandaloneAppLock } from './appLock';
 import { addDays, getTodayISO, getWeekStartMonday } from './date';
+import {
+  loadStandaloneReminder,
+  normalizeReminderSettings,
+  saveStandaloneReminder,
+} from './morningReminder';
 import { createId, generateSessions, recalculateCourseSessions, sortSessions } from './scheduleEngine';
 
 export const STORAGE_KEY = 'lgd_hung_data_v1';
@@ -245,6 +250,7 @@ export function normalizeAppData(raw: unknown): AppData | null {
     ? obj.academicYears.filter((y): y is string => typeof y === 'string')
     : undefined;
   const appLock = normalizeAppLockConfig(obj.appLock);
+  const reminder = normalizeReminderSettings(obj.reminder);
   return {
     version: 1,
     schools,
@@ -252,18 +258,21 @@ export function normalizeAppData(raw: unknown): AppData | null {
     sessions,
     academicYears: mergeAcademicYears(savedYears, courses, sessions),
     ...(appLock ? { appLock } : {}),
+    ...(reminder ? { reminder } : {}),
   };
 }
 
 export function loadAppData(): AppData {
   try {
     const standaloneLock = loadStandaloneAppLock();
+    const standaloneReminder = loadStandaloneReminder();
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       const sample = createSampleData();
       if (standaloneLock) {
         sample.appLock = standaloneLock;
       }
+      sample.reminder = standaloneReminder;
       saveAppData(sample);
       return sample;
     }
@@ -274,10 +283,14 @@ export function loadAppData(): AppData {
       if (standaloneLock) {
         sample.appLock = standaloneLock;
       }
+      sample.reminder = standaloneReminder;
       return sample;
     }
     if (!normalized.appLock && standaloneLock) {
       normalized.appLock = standaloneLock;
+    }
+    if (!normalized.reminder) {
+      normalized.reminder = standaloneReminder;
     }
     return normalized;
   } catch {
@@ -290,6 +303,9 @@ export function saveAppData(data: AppData): void {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     if (data.appLock) {
       saveStandaloneAppLock(data.appLock);
+    }
+    if (data.reminder) {
+      saveStandaloneReminder(data.reminder);
     }
   } catch {
     // Ignore storage quota errors cleanly

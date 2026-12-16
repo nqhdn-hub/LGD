@@ -34,6 +34,7 @@ export function computeAppDataHash(data: AppData): string {
     sessions: data.sessions,
     academicYears: data.academicYears ?? [],
     appLock: data.appLock,
+    reminder: data.reminder,
   });
   return JSON.stringify(canonical);
 }
@@ -90,6 +91,7 @@ export async function pushScheduleDoc(
     sessions: data.sessions,
     academicYears: data.academicYears ?? [],
     appLock: data.appLock,
+    reminder: data.reminder,
     updatedAt: Date.now(),
     updatedBy: clientId,
   });
