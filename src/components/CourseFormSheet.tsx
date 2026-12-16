@@ -1,0 +1,605 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import type { Course, ScheduleType, School, SemesterType, WeeklySlot } from '../types/schedule';
+import {
+  getCourseAcademicTerm,
+  inferAcademicTerm,
+  normalizeAcademicYear,
+} from '../utils/academic';
+import { formatFullDate, getDayOfWeek, getTodayISO } from '../utils/date';
+import { DAY_OF_WEEK_LABELS, SHIFT_MAP } from '../utils/periods';
+import { createId, generateSessions } from '../utils/scheduleEngine';
+import { AcademicTermPicker } from './AcademicTermPicker';
+import { BottomSheet } from './BottomSheet';
+import { ShiftPeriodPicker, type ShiftTimeValue } from './ShiftPeriodPicker';
+
+interface CourseFormSheetProps {
+  open: boolean;
+  onClose: () => void;
+  schools: School[];
+  availableAcademicYears: string[];
+  editingCourse?: Course | null;
+  duplicateCourse?: Course | null;
+  onSaveCreate: (course: Course) => boolean;
+  onSaveEditMeta: (course: Course) => void;
+  onAddAcademicYear?: (year: string) => void;
+}
+
+function makeDefaultSlot(dayOfWeek: number, defaultStartDate?: string): WeeklySlot {
+  const cfg = SHIFT_MAP.morning;
+  return {
+    id: createId('slot'),
+    dayOfWeek,
+    room: '',
+    shift: cfg.id,
+    startPeriod: cfg.startPeriod,
+    endPeriod: cfg.endPeriod,
+    startTime: cfg.startTime,
+    endTime: cfg.endTime,
+    periodCount: cfg.periodCount,
+    startDate: defaultStartDate,
+  };
+}
+
+export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
+  open,
+  onClose,
+  schools,
+  availableAcademicYears,
+  editingCourse,
+  duplicateCourse,
+  onSaveCreate,
+  onSaveEditMeta,
+  onAddAcademicYear,
+}) => {
+  const isEditing = !!editingCourse;
+  const isDuplicating = !isEditing && !!duplicateCourse;
+  const classCodeInputRef = useRef<HTMLInputElement>(null);
+  const initialTerm = useMemo(() => inferAcademicTerm(getTodayISO()), []);
+  const [schoolId, setSchoolId] = useState(schools[0]?.id ?? '');
+  const [scheduleType, setScheduleType] = useState<ScheduleType>('fixed');
+  const [name, setName] = useState('');
+  const [classCode, setClassCode] = useState('');
+  const [startDate, setStartDate] = useState(getTodayISO());
+  const [academicYear, setAcademicYear] = useState(initialTerm.academicYear);
+  const [semester, setSemester] = useState<SemesterType>(initialTerm.semester);
+  const [totalPeriods, setTotalPeriods] = useState(45);
+  const [weeklySlots, setWeeklySlots] = useState<WeeklySlot[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    if (editingCourse) {
+      const term = getCourseAcademicTerm(editingCourse);
+      setSchoolId(editingCourse.schoolId);
+      setScheduleType(editingCourse.scheduleType);
+      setName(editingCourse.name);
+      setClassCode(editingCourse.classCode);
+      setStartDate(editingCourse.startDate);
+      setAcademicYear(term.academicYear);
+      setSemester(term.semester);
+      setTotalPeriods(editingCourse.totalPeriods);
+      setWeeklySlots(editingCourse.weeklySlots.map((s) => ({ ...s })));
+    } else if (duplicateCourse) {
+      const today = getTodayISO();
+      const term = inferAcademicTerm(today);
+      const hasSchool = schools.some((sc) => sc.id === duplicateCourse.schoolId);
+      setSchoolId(hasSchool ? duplicateCourse.schoolId : (schools[0]?.id ?? ''));
+      setScheduleType(duplicateCourse.scheduleType);
+      setName(duplicateCourse.name);
+      setClassCode(`${duplicateCourse.classCode} (Lớp mới)`);
+      setStartDate(today);
+      setAcademicYear(term.academicYear);
+      setSemester(term.semester);
+      setTotalPeriods(duplicateCourse.totalPeriods);
+      setWeeklySlots(
+        duplicateCourse.weeklySlots.length > 0
+          ? duplicateCourse.weeklySlots.map((s) => ({
+              id: createId('slot'),
+              dayOfWeek: s.dayOfWeek,
+              room: s.room,
+              shift: s.shift,
+              startPeriod: s.startPeriod,
+              endPeriod: s.endPeriod,
+              startTime: s.startTime,
+              endTime: s.endTime,
+              periodCount: s.periodCount,
+              startDate: today,
+              endDate: '',
+            }))
+          : [makeDefaultSlot(getDayOfWeek(today), today)]
+      );
+      const timer = window.setTimeout(() => {
+        const input = classCodeInputRef.current;
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }, 60);
+      return () => window.clearTimeout(timer);
+    } else {
+      const today = getTodayISO();
+      const term = inferAcademicTerm(today);
+      setSchoolId(schools[0]?.id ?? '');
+      setScheduleType('fixed');
+      setName('');
+      setClassCode('');
+      setStartDate(today);
+      setAcademicYear(term.academicYear);
+      setSemester(term.semester);
+      setTotalPeriods(45);
+      setWeeklySlots([makeDefaultSlot(getDayOfWeek(today), today)]);
+    }
+  }, [open, editingCourse, duplicateCourse, schools]);
+
+  const handleMainStartDateChange = (nextDate: string) => {
+    const prevDate = startDate;
+    setStartDate(nextDate);
+    if (nextDate) {
+      const inferred = inferAcademicTerm(nextDate);
+      setAcademicYear(inferred.academicYear);
+      setSemester(inferred.semester);
+    }
+    setWeeklySlots((prev) =>
+      prev.map((sl) => {
+        if (!sl.startDate || sl.startDate === prevDate || sl.startDate < nextDate) {
+          return { ...sl, startDate: nextDate };
+        }
+        return sl;
+      })
+    );
+  };
+
+  const handleUpdateSlotShift = (slotId: string, shiftVal: ShiftTimeValue) => {
+    setWeeklySlots((prev) =>
+      prev.map((sl) => (sl.id === slotId ? { ...sl, ...shiftVal } : sl))
+    );
+  };
+
+  const handleAddSlot = () => {
+    const usedDays = new Set(weeklySlots.map((s) => s.dayOfWeek));
+    const nextDay = DAY_OF_WEEK_LABELS.find((d) => !usedDays.has(d.value))?.value ?? 1;
+    setWeeklySlots((prev) => [...prev, makeDefaultSlot(nextDay, startDate)]);
+  };
+
+  const normalizedSlots = useMemo(
+    () =>
+      weeklySlots.map((sl) => ({
+        ...sl,
+        startDate: sl.startDate && sl.startDate > startDate ? sl.startDate : undefined,
+        endDate: sl.endDate && sl.endDate.trim() ? sl.endDate.trim() : undefined,
+      })),
+    [weeklySlots, startDate]
+  );
+
+  const preview = useMemo(() => {
+    if (isEditing || normalizedSlots.length === 0 || totalPeriods <= 0 || !startDate) return null;
+    const list = generateSessions(
+      {
+        id: 'preview',
+        schoolId,
+        scheduleType,
+        name: name || 'Môn',
+        classCode: classCode || 'LOP',
+      },
+      startDate,
+      totalPeriods,
+      normalizedSlots
+    );
+    const last = list[list.length - 1];
+    const generatedPeriods = list.reduce((sum, s) => sum + s.periodCount, 0);
+    return {
+      sessionCount: list.length,
+      endDate: last?.date,
+      lastPeriods: last?.periodCount,
+      generatedPeriods,
+    };
+  }, [isEditing, normalizedSlots, totalPeriods, startDate, schoolId, scheduleType, name, classCode]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      setError('Vui lòng nhập tên môn học.');
+      return;
+    }
+    if (!classCode.trim()) {
+      setError('Vui lòng nhập mã lớp.');
+      return;
+    }
+    if (!schoolId) {
+      setError('Vui lòng chọn trường dạy.');
+      return;
+    }
+    if (!Number.isFinite(totalPeriods) || totalPeriods < 1) {
+      setError('Tổng số tiết phải lớn hơn 0.');
+      return;
+    }
+    if (!isEditing && weeklySlots.length === 0) {
+      setError('Vui lòng thêm ít nhất 1 buổi học trong tuần.');
+      return;
+    }
+
+    const cleanYear = normalizeAcademicYear(academicYear);
+    if (!cleanYear) {
+      setError('Vui lòng chọn hoặc nhập năm học.');
+      return;
+    }
+
+    if (isEditing && editingCourse) {
+      onSaveEditMeta({
+        ...editingCourse,
+        schoolId,
+        scheduleType,
+        name: name.trim(),
+        classCode: classCode.trim().toUpperCase(),
+        academicYear: cleanYear,
+        semester,
+        totalPeriods: Math.round(totalPeriods),
+      });
+      onClose();
+    } else {
+      const ok = onSaveCreate({
+        id: createId('course'),
+        schoolId,
+        scheduleType,
+        name: name.trim(),
+        classCode: classCode.trim().toUpperCase(),
+        academicYear: cleanYear,
+        semester,
+        startDate,
+        totalPeriods: Math.round(totalPeriods),
+        weeklySlots: normalizedSlots,
+        createdAt: new Date().toISOString(),
+      });
+      if (ok) onClose();
+    }
+  };
+
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title={
+        isEditing
+          ? 'Sửa thông tin môn học'
+          : isDuplicating
+          ? 'Nhân bản môn học'
+          : 'Thêm môn học mới'
+      }
+      subtitle={
+        isEditing
+          ? 'Để đổi lịch dạy các buổi còn lại, hãy dùng "Điều chỉnh lịch từ ngày..."'
+          : isDuplicating
+          ? 'Đã điền sẵn thông tin từ môn gốc và đặt lại tiến độ về 0 tiết.'
+          : 'Hệ thống tự động rải lịch từ ngày bắt đầu đến đủ tổng số tiết.'
+      }
+      footer={
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            form="course-form"
+            className="min-h-[46px] flex-[1.5] rounded-xl bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700 cursor-pointer"
+          >
+            {isEditing ? 'Lưu thay đổi' : 'Tạo & rải lịch'}
+          </button>
+        </div>
+      }
+    >
+      <form id="course-form" onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+            {error}
+          </div>
+        )}
+
+        {/* School selector */}
+        <label className="block">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Trường dạy
+          </span>
+          <select
+            value={schoolId}
+            onChange={(e) => setSchoolId(e.target.value)}
+            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+          >
+            {schools.map((sc) => (
+              <option key={sc.id} value={sc.id}>
+                {sc.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {/* Independent Schedule Type Toggle */}
+        <div>
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Kiểu lịch
+          </span>
+          <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+            <button
+              type="button"
+              onClick={() => setScheduleType('fixed')}
+              className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                scheduleType === 'fixed'
+                  ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Cố định
+            </button>
+            <button
+              type="button"
+              onClick={() => setScheduleType('visiting')}
+              className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                scheduleType === 'visiting'
+                  ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Thỉnh giảng
+            </button>
+          </div>
+        </div>
+
+        {/* Course Name */}
+        <label className="block">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Tên môn học
+          </span>
+          <input
+            type="text"
+            placeholder="VD: Lập trình Web cơ bản"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+          />
+        </label>
+
+        {/* Class Code + Total Periods */}
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Mã lớp
+            </span>
+            <input
+              ref={classCodeInputRef}
+              type="text"
+              placeholder="VD: CNTT24A"
+              value={classCode}
+              onChange={(e) => setClassCode(e.target.value.toUpperCase())}
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm font-semibold text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Tổng số tiết
+            </span>
+            <input
+              type="number"
+              min={1}
+              max={500}
+              value={totalPeriods}
+              onChange={(e) => setTotalPeriods(Number(e.target.value))}
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </label>
+        </div>
+
+        {/* Start Date (create only) */}
+        {!isEditing && (
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Ngày bắt đầu
+            </span>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => handleMainStartDateChange(e.target.value)}
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </label>
+        )}
+
+        {/* Academic Year & Semester */}
+        <AcademicTermPicker
+          academicYear={academicYear}
+          semester={semester}
+          availableYears={availableAcademicYears}
+          onAddAcademicYear={onAddAcademicYear}
+          onChange={({ academicYear: nextYear, semester: nextSem }) => {
+            setAcademicYear(nextYear);
+            setSemester(nextSem);
+          }}
+        />
+
+        {/* Weekly Slots (create only) */}
+        {!isEditing && (
+          <div className="space-y-3 pt-1">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Khung giờ trong tuần ({weeklySlots.length} buổi/tuần)
+              </span>
+              <button
+                type="button"
+                onClick={handleAddSlot}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 cursor-pointer py-1"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Thêm buổi trong tuần
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {weeklySlots.map((slot, index) => (
+                <div
+                  key={slot.id}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      Buổi tuần #{index + 1}
+                    </span>
+                    {weeklySlots.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWeeklySlots((prev) => prev.filter((s) => s.id !== slot.id))
+                        }
+                        aria-label="Xóa buổi trong tuần"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Thứ trong tuần
+                      </span>
+                      <select
+                        value={slot.dayOfWeek}
+                        onChange={(e) =>
+                          setWeeklySlots((prev) =>
+                            prev.map((s) =>
+                              s.id === slot.id ? { ...s, dayOfWeek: Number(e.target.value) } : s
+                            )
+                          )
+                        }
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                      >
+                        {DAY_OF_WEEK_LABELS.map((d) => (
+                          <option key={d.value} value={d.value}>
+                            {d.full}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Phòng học
+                      </span>
+                      <input
+                        type="text"
+                        placeholder="VD: A204"
+                        value={slot.room}
+                        onChange={(e) =>
+                          setWeeklySlots((prev) =>
+                            prev.map((s) =>
+                              s.id === slot.id ? { ...s, room: e.target.value } : s
+                            )
+                          )
+                        }
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Từ ngày
+                      </span>
+                      <input
+                        type="date"
+                        min={startDate}
+                        value={slot.startDate || startDate}
+                        onChange={(e) => {
+                          const nextVal = e.target.value || startDate;
+                          setWeeklySlots((prev) =>
+                            prev.map((s) =>
+                              s.id === slot.id
+                                ? {
+                                    ...s,
+                                    startDate: nextVal,
+                                    endDate: s.endDate && s.endDate < nextVal ? '' : s.endDate,
+                                  }
+                                : s
+                            )
+                          );
+                        }}
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <span>Đến ngày (tùy chọn)</span>
+                        {slot.endDate && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setWeeklySlots((prev) =>
+                                prev.map((s) => (s.id === slot.id ? { ...s, endDate: '' } : s))
+                              );
+                            }}
+                            className="text-blue-600 hover:text-blue-700 dark:text-blue-400 font-medium cursor-pointer"
+                          >
+                            Xóa
+                          </button>
+                        )}
+                      </span>
+                      <input
+                        type="date"
+                        min={slot.startDate || startDate}
+                        value={slot.endDate || ''}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setWeeklySlots((prev) =>
+                            prev.map((s) =>
+                              s.id === slot.id ? { ...s, endDate: nextVal } : s
+                            )
+                          );
+                        }}
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <ShiftPeriodPicker
+                    value={{
+                      shift: slot.shift,
+                      startPeriod: slot.startPeriod,
+                      endPeriod: slot.endPeriod,
+                      startTime: slot.startTime,
+                      endTime: slot.endTime,
+                      periodCount: slot.periodCount,
+                    }}
+                    onChange={(next) => handleUpdateSlotShift(slot.id, next)}
+                  />
+                </div>
+              ))}
+            </div>
+
+            {preview && preview.endDate && (
+              <div
+                className={`rounded-xl px-3.5 py-2.5 text-xs tabular-nums ${
+                  preview.generatedPeriods < totalPeriods
+                    ? 'bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200'
+                    : 'bg-blue-50/80 dark:bg-blue-950/35 text-blue-800 dark:text-blue-200'
+                }`}
+              >
+                Dự kiến sinh <strong>{preview.sessionCount} buổi dạy</strong> ({preview.generatedPeriods}/{totalPeriods} tiết) · Kết thúc ngày{' '}
+                <strong>{formatFullDate(preview.endDate)}</strong> (buổi cuối {preview.lastPeriods} tiết).
+                {preview.generatedPeriods < totalPeriods && (
+                  <span className="block mt-1">
+                    Chưa đủ {totalPeriods} tiết do giới hạn &ldquo;Đến ngày&rdquo; của các buổi. Hãy nới rộng ngày kết thúc hoặc thêm buổi khác.
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </form>
+    </BottomSheet>
+  );
+};

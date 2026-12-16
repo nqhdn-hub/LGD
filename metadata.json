@@ -1,0 +1,8 @@
+{
+  "name": "Remix LGD-HUNG",
+  "description": "Ứng dụng quản lý lịch giảng dạy cá nhân tối giản, lưu trữ offline và thống kê giờ giảng theo trường.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,1100 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  BarChart3,
+  BookOpen,
+  CalendarDays,
+  Lock,
+  Moon,
+  Sun,
+} from 'lucide-react';
+import type {
+  AppData,
+  AppLockConfig,
+  AppTab,
+  CalendarMode,
+  Course,
+  SemesterType,
+  TeachingSession,
+  WeeklySlot,
+} from './types/schedule';
+import {
+  getCurrentSystemAcademicTerm,
+  mergeAcademicYears,
+  parseAcademicYearInput,
+} from './utils/academic';
+import { getTodayISO, getWeekStartMonday } from './utils/date';
+import {
+  createId,
+  generateSessions,
+  markSessionOffAndCreateMakeup,
+  recalculateCourseSessions,
+  rescheduleCourseFromDate,
+  restoreOffSession,
+  sortSessions,
+  type CustomMakeupOption,
+} from './utils/scheduleEngine';
+import {
+  DEFAULT_SCHOOLS,
+  createSampleData,
+  hasStoredLocalData,
+  loadAppData,
+  loadSyncId,
+  sanitizeSyncId,
+  saveAppData,
+  saveSyncId,
+  THEME_KEY,
+} from './utils/storage';
+import { isFirebaseConfigured } from './firebase';
+import {
+  computeAppDataHash,
+  formatFirestoreErrorMessage,
+  pushScheduleDoc,
+  subscribeScheduleDoc,
+} from './utils/cloudSync';
+import { detectConflicts, type ScheduleConflict } from './utils/conflicts';
+import {
+  clearAppUnlockedForSession,
+  isAppUnlockedInSession,
+  markAppUnlockedForSession,
+  regenerateAppLockRecoveryCode,
+  saveStandaloneAppLock,
+} from './utils/appLock';
+import { AppLockScreen } from './components/AppLockScreen';
+import { ConflictWarningSheet } from './components/ConflictWarningSheet';
+import { CourseFormSheet } from './components/CourseFormSheet';
+import { CoursesTab } from './components/CoursesTab';
+import { EditSessionSheet } from './components/EditSessionSheet';
+import { OffMakeupSheet } from './components/OffMakeupSheet';
+import { PinSetupSheet, type PinSetupSheetIntent } from './components/PinSetupSheet';
+import { RescheduleSheet } from './components/RescheduleSheet';
+import { ScheduleTab } from './components/ScheduleTab';
+import { StandaloneSessionSheet } from './components/StandaloneSessionSheet';
+import { StatsSettingsTab } from './components/StatsSettingsTab';
+
+export default function App() {
+  const initialHadLocalRef = React.useRef<boolean>(hasStoredLocalData());
+  const [data, setData] = useState<AppData>(() => loadAppData());
+  const [isLocked, setIsLocked] = useState<boolean>(() => {
+    const lock = data.appLock;
+    if (!lock?.enabled || !lock.credentialHash) return false;
+    if (!lock.autoLockOnLeave && isAppUnlockedInSession()) return false;
+    return true;
+  });
+  const [syncId, setSyncId] = useState<string>(() => loadSyncId());
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<AppTab>('schedule');
+  const [calendarMode, setCalendarMode] = useState<CalendarMode>('week');
+  const suppressAutoLockRef = React.useRef(false);
+
+  const clientIdRef = React.useRef<string>(createId('client'));
+  const latestDataRef = React.useRef<AppData>(data);
+  latestDataRef.current = data;
+  const lastCloudHashRef = React.useRef<string | null>(null);
+  const migratedSyncIdsRef = React.useRef<Set<string>>(new Set());
+
+  const todayISO = useMemo(() => getTodayISO(), []);
+  const currentSystemTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
+  const [weekStart, setWeekStart] = useState<string>(() => getWeekStartMonday(todayISO));
+  const [monthKey, setMonthKey] = useState<string>(() => todayISO.slice(0, 7));
+  const [selectedDate, setSelectedDate] = useState<string>(todayISO);
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [courseYearFilter, setCourseYearFilter] = useState<string>(currentSystemTerm.academicYear);
+  const [courseSemesterFilter, setCourseSemesterFilter] = useState<'all' | SemesterType>(
+    currentSystemTerm.semester
+  );
+  const [statYear, setStatYear] = useState<string>(currentSystemTerm.academicYear);
+  const [statSemester, setStatSemester] = useState<'all' | SemesterType>(
+    currentSystemTerm.semester
+  );
+
+  // Dark / Light mode synced with localStorage
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(THEME_KEY) === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    } catch {}
+    const meta = document.getElementById('theme-color-meta');
+    if (meta) {
+      meta.setAttribute('content', isDark ? '#0F172A' : '#F8FAFC');
+    }
+  }, [isDark]);
+
+  // Toast feedback
+  const [toast, setToast] = useState<string | null>(null);
+  const notify = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Subscribe to real-time Firestore updates for current Sync ID
+  useEffect(() => {
+    if (!isFirebaseConfigured || !syncId) return;
+
+    lastCloudHashRef.current = null;
+    setSyncError(null);
+
+    const unsubscribe = subscribeScheduleDoc(syncId, {
+      onRemoteData: (remoteData, remoteHash) => {
+        setSyncError(null);
+        const currentHash = computeAppDataHash(latestDataRef.current);
+        lastCloudHashRef.current = remoteHash;
+        if (remoteHash !== currentHash) {
+          setData(remoteData);
+          saveAppData(remoteData);
+        }
+      },
+      onServerDocMissing: () => {
+        if (migratedSyncIdsRef.current.has(syncId)) return;
+        migratedSyncIdsRef.current.add(syncId);
+        const snapshot = latestDataRef.current;
+        const localHash = computeAppDataHash(snapshot);
+        lastCloudHashRef.current = localHash;
+        pushScheduleDoc(syncId, snapshot, clientIdRef.current)
+          .then(() => {
+            setSyncError(null);
+            if (initialHadLocalRef.current) {
+              notify('Đã tự động đồng bộ dữ liệu cục bộ lên Cloud.');
+            }
+          })
+          .catch((err) => {
+            const { code, message } = formatFirestoreErrorMessage(err);
+            if (code !== 'unavailable') {
+              setSyncError(message);
+            }
+          });
+      },
+      onError: (message, code) => {
+        if (code !== 'unavailable') {
+          setSyncError(message);
+        }
+      },
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [syncId, notify]);
+
+  // Persist app data locally on every change and debounce-sync to Firestore
+  useEffect(() => {
+    saveAppData(data);
+
+    if (!isFirebaseConfigured || !syncId) return;
+    const currentHash = computeAppDataHash(data);
+    if (lastCloudHashRef.current === null || lastCloudHashRef.current === currentHash) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      lastCloudHashRef.current = currentHash;
+      pushScheduleDoc(syncId, data, clientIdRef.current)
+        .then(() => {
+          setSyncError(null);
+        })
+        .catch((err) => {
+          const { code, message } = formatFirestoreErrorMessage(err);
+          if (code !== 'unavailable') {
+            setSyncError(message);
+          }
+        });
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [data, syncId]);
+
+  const handleChangeSyncId = useCallback(
+    (nextRaw: string): boolean => {
+      const clean = sanitizeSyncId(nextRaw);
+      if (clean.length < 3) return false;
+      saveSyncId(clean);
+      lastCloudHashRef.current = null;
+      setSyncError(null);
+      setSyncId(clean);
+      notify(`Đã chuyển sang mã đồng bộ "${clean}".`);
+      return true;
+    },
+    [notify]
+  );
+
+  // Auto-lock when leaving app / switching tabs or reloading (if enabled)
+  useEffect(() => {
+    const lock = data.appLock;
+    if (!lock?.enabled || !lock.credentialHash) {
+      setIsLocked(false);
+      return;
+    }
+    if (!lock.autoLockOnLeave) return;
+
+    const lockNow = () => {
+      if (suppressAutoLockRef.current) return;
+      clearAppUnlockedForSession();
+      setIsLocked(true);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        lockNow();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', lockNow);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', lockNow);
+    };
+  }, [data.appLock]);
+
+  // Sheets / Modals state
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [offMakeupSessionId, setOffMakeupSessionId] = useState<string | null>(null);
+  const [courseFormOpen, setCourseFormOpen] = useState(false);
+  const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [duplicateCourse, setDuplicateCourse] = useState<Course | null>(null);
+  const [rescheduleCourse, setRescheduleCourse] = useState<Course | null>(null);
+  const [standaloneOpen, setStandaloneOpen] = useState(false);
+  const [standalonePrefillDate, setStandalonePrefillDate] = useState<string | undefined>(undefined);
+  const [pendingConflict, setPendingConflict] = useState<{
+    conflicts: ScheduleConflict[];
+    onForceSave: () => void;
+  } | null>(null);
+  const [pinSetupState, setPinSetupState] = useState<{
+    open: boolean;
+    intent: PinSetupSheetIntent;
+    recoveryCode?: string;
+    afterRecoveryUnlock?: boolean;
+  }>({ open: false, intent: 'setup' });
+
+  const editingSession = useMemo(
+    () => (editingSessionId ? data.sessions.find((s) => s.id === editingSessionId) ?? null : null),
+    [editingSessionId, data.sessions]
+  );
+
+  const editingSessionCourse = useMemo(
+    () =>
+      editingSession?.courseId
+        ? data.courses.find((c) => c.id === editingSession.courseId)
+        : undefined,
+    [editingSession, data.courses]
+  );
+
+  const editingSessionSchool = useMemo(
+    () => (editingSession ? data.schools.find((s) => s.id === editingSession.schoolId) : undefined),
+    [editingSession, data.schools]
+  );
+
+  const offMakeupSession = useMemo(
+    () =>
+      offMakeupSessionId ? data.sessions.find((s) => s.id === offMakeupSessionId) ?? null : null,
+    [offMakeupSessionId, data.sessions]
+  );
+
+  const offMakeupCourse = useMemo(
+    () =>
+      offMakeupSession?.courseId
+        ? data.courses.find((c) => c.id === offMakeupSession.courseId)
+        : undefined,
+    [offMakeupSession, data.courses]
+  );
+
+  const availableAcademicYears = useMemo(
+    () => mergeAcademicYears(data.academicYears, data.courses, data.sessions),
+    [data.academicYears, data.courses, data.sessions]
+  );
+
+  const handleAddAcademicYear = useCallback(
+    (rawYear: string) => {
+      const formatted = parseAcademicYearInput(rawYear);
+      if (!formatted) return;
+      setData((prev) => {
+        const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
+        if (currentList.includes(formatted)) {
+          return prev.academicYears ? prev : { ...prev, academicYears: currentList };
+        }
+        return {
+          ...prev,
+          academicYears: [formatted, ...currentList].sort((a, b) => b.localeCompare(a)),
+        };
+      });
+    },
+    []
+  );
+
+  const handleDeleteAcademicYear = useCallback(
+    (year: string) => {
+      if (year === currentSystemTerm.academicYear) return;
+      setData((prev) => {
+        const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
+        const nextYears = currentList.filter((y) => y !== year);
+        return {
+          ...prev,
+          academicYears: nextYears.length > 0 ? nextYears : [currentSystemTerm.academicYear],
+        };
+      });
+      setCourseYearFilter((prev) => (prev === year ? currentSystemTerm.academicYear : prev));
+      setStatYear((prev) => (prev === year ? currentSystemTerm.academicYear : prev));
+    },
+    [currentSystemTerm.academicYear]
+  );
+
+  // Course CRUD handlers
+  const commitCreateCourse = useCallback(
+    (course: Course, generated: TeachingSession[]) => {
+      setData((prev) => {
+        const merged = [...prev.sessions, ...generated];
+        const recalculated = recalculateCourseSessions(course, merged, false);
+        const nextCourses = [...prev.courses, course];
+        return {
+          ...prev,
+          courses: nextCourses,
+          sessions: recalculated,
+          academicYears: mergeAcademicYears(prev.academicYears, nextCourses, recalculated),
+        };
+      });
+      notify(`Đã tạo môn ${course.classCode} (${generated.length} buổi).`);
+    },
+    [notify]
+  );
+
+  const handleCreateCourse = useCallback(
+    (course: Course): boolean => {
+      const generated = generateSessions(
+        course,
+        course.startDate,
+        course.totalPeriods,
+        course.weeklySlots
+      );
+      const conflicts = detectConflicts(generated, data.sessions);
+      if (conflicts.length > 0) {
+        setPendingConflict({
+          conflicts,
+          onForceSave: () => {
+            commitCreateCourse(course, generated);
+            setCourseFormOpen(false);
+            setEditingCourse(null);
+            setDuplicateCourse(null);
+          },
+        });
+        return false;
+      }
+      commitCreateCourse(course, generated);
+      return true;
+    },
+    [data.sessions, commitCreateCourse]
+  );
+
+  const handleEditCourseMeta = useCallback(
+    (updatedCourse: Course) => {
+      setData((prev) => {
+        const nextCourses = prev.courses.map((c) =>
+          c.id === updatedCourse.id ? updatedCourse : c
+        );
+        const syncedSessions = prev.sessions.map((s) =>
+          s.courseId === updatedCourse.id
+            ? {
+                ...s,
+                schoolId: updatedCourse.schoolId,
+                scheduleType: updatedCourse.scheduleType,
+                courseName: updatedCourse.name,
+                classCode: updatedCourse.classCode,
+                academicYear: updatedCourse.academicYear,
+                semester: updatedCourse.semester,
+              }
+            : s
+        );
+        const recalculated = recalculateCourseSessions(updatedCourse, syncedSessions, true);
+        return {
+          ...prev,
+          courses: nextCourses,
+          sessions: recalculated,
+          academicYears: mergeAcademicYears(prev.academicYears, nextCourses, recalculated),
+        };
+      });
+      notify('Đã cập nhật thông tin môn học.');
+    },
+    [notify]
+  );
+
+  const handleDeleteCourse = useCallback(
+    (courseId: string) => {
+      setData((prev) => ({
+        ...prev,
+        courses: prev.courses.filter((c) => c.id !== courseId),
+        sessions: prev.sessions.filter((s) => s.courseId !== courseId),
+      }));
+      notify('Đã xóa môn học.');
+    },
+    [notify]
+  );
+
+  const commitRescheduleCourse = useCallback(
+    (courseId: string, effectiveDate: string, newSlots: WeeklySlot[]) => {
+      setData((prev) => {
+        const course = prev.courses.find((c) => c.id === courseId);
+        if (!course) return prev;
+        const { updatedCourse, updatedSessions } = rescheduleCourseFromDate(
+          course,
+          prev.sessions,
+          effectiveDate,
+          newSlots
+        );
+        return {
+          ...prev,
+          courses: prev.courses.map((c) => (c.id === courseId ? updatedCourse : c)),
+          sessions: updatedSessions,
+        };
+      });
+      notify('Đã điều chỉnh và rải lại lịch dạy.');
+    },
+    [notify]
+  );
+
+  const handleRescheduleCourse = useCallback(
+    (courseId: string, effectiveDate: string, newSlots: WeeklySlot[]): boolean => {
+      const course = data.courses.find((c) => c.id === courseId);
+      if (!course) return true;
+      const oldIds = new Set(data.sessions.map((s) => s.id));
+      const removedIds = new Set(
+        data.sessions
+          .filter((s) => s.courseId === courseId && s.date >= effectiveDate)
+          .map((s) => s.id)
+      );
+      const { updatedSessions } = rescheduleCourseFromDate(
+        course,
+        data.sessions,
+        effectiveDate,
+        newSlots
+      );
+      const newGenerated = updatedSessions.filter((s) => !oldIds.has(s.id));
+      const conflicts = detectConflicts(newGenerated, data.sessions, removedIds);
+      if (conflicts.length > 0) {
+        setPendingConflict({
+          conflicts,
+          onForceSave: () => {
+            commitRescheduleCourse(courseId, effectiveDate, newSlots);
+            setRescheduleCourse(null);
+          },
+        });
+        return false;
+      }
+      commitRescheduleCourse(courseId, effectiveDate, newSlots);
+      return true;
+    },
+    [data.courses, data.sessions, commitRescheduleCourse]
+  );
+
+  // Session CRUD handlers
+  const commitSaveSession = useCallback(
+    (updated: TeachingSession, rebalanceCourse: boolean) => {
+      setData((prev) => {
+        const nextSessions = prev.sessions.map((s) => (s.id === updated.id ? updated : s));
+        const course = updated.courseId
+          ? prev.courses.find((c) => c.id === updated.courseId)
+          : undefined;
+        return {
+          ...prev,
+          sessions: course
+            ? recalculateCourseSessions(course, nextSessions, rebalanceCourse)
+            : sortSessions(nextSessions),
+        };
+      });
+      notify(
+        rebalanceCourse
+          ? 'Đã lưu & tự động cân chỉnh tổng số tiết của môn.'
+          : 'Đã cập nhật buổi dạy.'
+      );
+    },
+    [notify]
+  );
+
+  const handleSaveSession = useCallback(
+    (updated: TeachingSession, rebalanceCourse: boolean): boolean => {
+      if (updated.status !== 'off') {
+        const conflicts = detectConflicts([updated], data.sessions, new Set([updated.id]));
+        if (conflicts.length > 0) {
+          setPendingConflict({
+            conflicts,
+            onForceSave: () => {
+              commitSaveSession(updated, rebalanceCourse);
+              setEditingSessionId(null);
+            },
+          });
+          return false;
+        }
+      }
+      commitSaveSession(updated, rebalanceCourse);
+      return true;
+    },
+    [data.sessions, commitSaveSession]
+  );
+
+  const commitCreateStandalone = useCallback(
+    (session: TeachingSession) => {
+      setData((prev) => {
+        const nextSessions = sortSessions([...prev.sessions, session]);
+        return {
+          ...prev,
+          sessions: nextSessions,
+          academicYears: mergeAcademicYears(prev.academicYears, prev.courses, nextSessions),
+        };
+      });
+      notify(`Đã thêm buổi dạy lẻ ${session.classCode}.`);
+    },
+    [notify]
+  );
+
+  const handleCreateStandalone = useCallback(
+    (session: TeachingSession): boolean => {
+      const conflicts = detectConflicts([session], data.sessions);
+      if (conflicts.length > 0) {
+        setPendingConflict({
+          conflicts,
+          onForceSave: () => {
+            commitCreateStandalone(session);
+            setStandaloneOpen(false);
+          },
+        });
+        return false;
+      }
+      commitCreateStandalone(session);
+      return true;
+    },
+    [data.sessions, commitCreateStandalone]
+  );
+
+  const commitMarkOffWithMakeup = useCallback(
+    (sessionId: string, customMakeup?: CustomMakeupOption) => {
+      setData((prev) => {
+        const target = prev.sessions.find((s) => s.id === sessionId);
+        const course = target?.courseId
+          ? prev.courses.find((c) => c.id === target.courseId)
+          : undefined;
+        return {
+          ...prev,
+          sessions: markSessionOffAndCreateMakeup(
+            course,
+            prev.sessions,
+            sessionId,
+            customMakeup
+          ),
+        };
+      });
+      notify(
+        customMakeup
+          ? `Đã báo nghỉ & xếp buổi bù ngày ${customMakeup.date.split('-').reverse().join('/')}.`
+          : 'Đã báo nghỉ và tự động đẩy buổi bù xuống cuối môn.'
+      );
+    },
+    [notify]
+  );
+
+  const handleMarkOffWithMakeup = useCallback(
+    (sessionId: string, customMakeup?: CustomMakeupOption): boolean => {
+      const target = data.sessions.find((s) => s.id === sessionId);
+      if (!target) return true;
+      const course = target.courseId
+        ? data.courses.find((c) => c.id === target.courseId)
+        : undefined;
+      const oldIds = new Set(data.sessions.map((s) => s.id));
+      const simulated = markSessionOffAndCreateMakeup(
+        course,
+        data.sessions,
+        sessionId,
+        customMakeup
+      );
+      const newSessions = simulated.filter((s) => !oldIds.has(s.id));
+      const conflicts = detectConflicts(newSessions, data.sessions, new Set([sessionId]));
+      if (conflicts.length > 0) {
+        setPendingConflict({
+          conflicts,
+          onForceSave: () => {
+            commitMarkOffWithMakeup(sessionId, customMakeup);
+            setOffMakeupSessionId(null);
+          },
+        });
+        return false;
+      }
+      commitMarkOffWithMakeup(sessionId, customMakeup);
+      return true;
+    },
+    [data.sessions, data.courses, commitMarkOffWithMakeup]
+  );
+
+  const handleRestoreOff = useCallback(
+    (sessionId: string) => {
+      setData((prev) => {
+        const target = prev.sessions.find((s) => s.id === sessionId);
+        const course = target?.courseId
+          ? prev.courses.find((c) => c.id === target.courseId)
+          : undefined;
+        return {
+          ...prev,
+          sessions: restoreOffSession(course, prev.sessions, sessionId),
+        };
+      });
+      notify('Đã khôi phục buổi dạy.');
+    },
+    [notify]
+  );
+
+  const handleDeleteSession = useCallback(
+    (sessionId: string) => {
+      setData((prev) => {
+        const target = prev.sessions.find((s) => s.id === sessionId);
+        const remaining = prev.sessions.filter((s) => s.id !== sessionId);
+        const course = target?.courseId
+          ? prev.courses.find((c) => c.id === target.courseId)
+          : undefined;
+        return {
+          ...prev,
+          sessions: course
+            ? recalculateCourseSessions(course, remaining, false)
+            : sortSessions(remaining),
+        };
+      });
+      notify('Đã xóa buổi dạy.');
+    },
+    [notify]
+  );
+
+  // School CRUD handlers
+  const handleAddSchool = useCallback((name: string, color: string) => {
+    setData((prev) => ({
+      ...prev,
+      schools: [...prev.schools, { id: createId('school'), name, color }],
+    }));
+  }, []);
+
+  const handleUpdateSchool = useCallback((id: string, name: string, color: string) => {
+    setData((prev) => ({
+      ...prev,
+      schools: prev.schools.map((s) => (s.id === id ? { ...s, name, color } : s)),
+    }));
+  }, []);
+
+  const handleDeleteSchool = useCallback((id: string) => {
+    setData((prev) => ({
+      ...prev,
+      schools: prev.schools.filter((s) => s.id !== id),
+    }));
+  }, []);
+
+  // App Lock handlers
+  const handleSaveAppLock = useCallback((nextLock: AppLockConfig) => {
+    saveStandaloneAppLock(nextLock);
+    markAppUnlockedForSession();
+    setData((prev) => ({ ...prev, appLock: nextLock }));
+  }, []);
+
+  const handleToggleAppLockEnabled = useCallback(
+    (enabled: boolean) => {
+      const current = data.appLock;
+      if (enabled && (!current || !current.credentialHash)) {
+        setPinSetupState({ open: true, intent: 'setup' });
+        return;
+      }
+      if (!current) return;
+      const updated: AppLockConfig = {
+        ...current,
+        enabled,
+        updatedAt: new Date().toISOString(),
+      };
+      saveStandaloneAppLock(updated);
+      setData((prev) => ({ ...prev, appLock: updated }));
+      notify(enabled ? 'Đã bật khóa bảo vệ ứng dụng.' : 'Đã tạm tắt khóa ứng dụng.');
+    },
+    [data.appLock, notify]
+  );
+
+  const handleToggleAutoLockOnLeave = useCallback(
+    (autoLockOnLeave: boolean) => {
+      const current = data.appLock;
+      if (!current) return;
+      const updated: AppLockConfig = {
+        ...current,
+        autoLockOnLeave,
+        updatedAt: new Date().toISOString(),
+      };
+      saveStandaloneAppLock(updated);
+      setData((prev) => ({ ...prev, appLock: updated }));
+      notify(
+        autoLockOnLeave
+          ? 'Đã bật tự động khóa khi rời app hoặc tải lại trang.'
+          : 'Đã tắt tự động khóa khi chuyển ứng dụng.'
+      );
+    },
+    [data.appLock, notify]
+  );
+
+  const handleRegenerateRecoveryCode = useCallback(async () => {
+    const current = data.appLock;
+    if (!current) return;
+    const { config, recoveryCode } = await regenerateAppLockRecoveryCode(current);
+    saveStandaloneAppLock(config);
+    setData((prev) => ({ ...prev, appLock: config }));
+    setPinSetupState({
+      open: true,
+      intent: 'recovery_only',
+      recoveryCode,
+    });
+    notify('Đã tạo mã khôi phục dự phòng mới.');
+  }, [data.appLock, notify]);
+
+  const handleLockNow = useCallback(() => {
+    if (!data.appLock?.enabled) return;
+    clearAppUnlockedForSession();
+    setIsLocked(true);
+  }, [data.appLock]);
+
+  const handleUnlockApp = useCallback(() => {
+    markAppUnlockedForSession();
+    setIsLocked(false);
+  }, []);
+
+  const handleRecoverUnlock = useCallback(() => {
+    markAppUnlockedForSession();
+    setData((prev) => {
+      if (!prev.appLock) return prev;
+      const updated: AppLockConfig = {
+        ...prev.appLock,
+        enabled: false,
+        updatedAt: new Date().toISOString(),
+      };
+      saveStandaloneAppLock(updated);
+      return { ...prev, appLock: updated };
+    });
+    setIsLocked(false);
+    setPinSetupState({
+      open: true,
+      intent: 'setup',
+      afterRecoveryUnlock: true,
+    });
+    notify('Đã mở khóa bằng mã khôi phục. Dữ liệu lịch dạy được giữ nguyên.');
+  }, [notify]);
+
+  const navItems: { id: AppTab; label: string; icon: React.FC<{ className?: string }> }[] = [
+    { id: 'schedule', label: 'Lịch dạy', icon: CalendarDays },
+    { id: 'courses', label: 'Môn học', icon: BookOpen },
+    { id: 'stats', label: 'Thống kê', icon: BarChart3 },
+  ];
+
+  if (isLocked && data.appLock?.enabled) {
+    return (
+      <AppLockScreen
+        config={data.appLock}
+        isDark={isDark}
+        onToggleDark={() => setIsDark((v) => !v)}
+        onUnlock={handleUnlockApp}
+        onRecoverSuccess={handleRecoverUnlock}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] text-slate-900 dark:text-slate-100 transition-colors duration-200">
+      {/* Compact Sticky Top Header */}
+      <header className="sticky top-0 z-30 h-14 border-b border-slate-200/80 dark:border-slate-800/80 bg-[#F8FAFC]/90 dark:bg-[#0F172A]/90 backdrop-blur-md pt-safe">
+        <div className="mx-auto flex h-full max-w-5xl items-center justify-between px-4 sm:px-6">
+          <div className="min-w-0 leading-tight">
+            <h1 className="text-[17px] font-bold tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap">
+              LGD HUNG
+            </h1>
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 -mt-0.5 whitespace-nowrap">
+              Lịch giảng dạy
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {data.appLock?.enabled && (
+              <button
+                type="button"
+                onClick={handleLockNow}
+                aria-label="Khóa ứng dụng ngay"
+                title="Khóa ứng dụng ngay"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors cursor-pointer"
+              >
+                <Lock className="h-[18px] w-[18px]" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsDark((v) => !v)}
+              aria-label={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 text-slate-700 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors cursor-pointer"
+            >
+              {isDark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-5xl px-4 sm:px-6 pt-4 pb-24">
+        {activeTab === 'schedule' && (
+          <ScheduleTab
+            mode={calendarMode}
+            onModeChange={setCalendarMode}
+            weekStart={weekStart}
+            onWeekStartChange={setWeekStart}
+            monthKey={monthKey}
+            onMonthKeyChange={setMonthKey}
+            selectedDate={selectedDate}
+            onSelectedDateChange={setSelectedDate}
+            schools={data.schools}
+            courses={data.courses}
+            sessions={data.sessions}
+            onSelectSession={(ses) => setEditingSessionId(ses.id)}
+            onOpenQuickAdd={(prefillDate) => {
+              setStandalonePrefillDate(prefillDate);
+              setStandaloneOpen(true);
+            }}
+          />
+        )}
+
+        {activeTab === 'courses' && (
+          <CoursesTab
+            schools={data.schools}
+            courses={data.courses}
+            sessions={data.sessions}
+            availableAcademicYears={availableAcademicYears}
+            yearFilter={courseYearFilter}
+            onYearFilterChange={setCourseYearFilter}
+            semesterFilter={courseSemesterFilter}
+            onSemesterFilterChange={setCourseSemesterFilter}
+            selectedCourseId={selectedCourseId}
+            onSelectCourseId={setSelectedCourseId}
+            onSelectSession={(ses) => setEditingSessionId(ses.id)}
+            onOpenCreateCourse={() => {
+              setEditingCourse(null);
+              setDuplicateCourse(null);
+              setCourseFormOpen(true);
+            }}
+            onOpenCreateStandalone={() => {
+              setStandalonePrefillDate(todayISO);
+              setStandaloneOpen(true);
+            }}
+            onOpenEditCourse={(course) => {
+              setDuplicateCourse(null);
+              setEditingCourse(course);
+              setCourseFormOpen(true);
+            }}
+            onOpenDuplicateCourse={(course) => {
+              setEditingCourse(null);
+              setDuplicateCourse(course);
+              setCourseFormOpen(true);
+            }}
+            onOpenRescheduleCourse={(course) => setRescheduleCourse(course)}
+            onDeleteCourse={handleDeleteCourse}
+          />
+        )}
+
+        {activeTab === 'stats' && (
+          <StatsSettingsTab
+            data={data}
+            schools={data.schools}
+            courses={data.courses}
+            sessions={data.sessions}
+            availableAcademicYears={availableAcademicYears}
+            statYear={statYear}
+            onStatYearChange={setStatYear}
+            statSemester={statSemester}
+            onStatSemesterChange={setStatSemester}
+            onAddAcademicYear={handleAddAcademicYear}
+            onDeleteAcademicYear={handleDeleteAcademicYear}
+            onAddSchool={handleAddSchool}
+            onUpdateSchool={handleUpdateSchool}
+            onDeleteSchool={handleDeleteSchool}
+            onImportData={(nextData) => {
+              suppressAutoLockRef.current = false;
+              setData((prev) => ({
+                ...nextData,
+                appLock: nextData.appLock ?? prev.appLock,
+              }));
+              setSelectedCourseId(null);
+            }}
+            onLoadSampleData={() => {
+              setData((prev) => ({
+                ...createSampleData(),
+                ...(prev.appLock ? { appLock: prev.appLock } : {}),
+              }));
+              setSelectedCourseId(null);
+            }}
+            onClearAllData={() => {
+              setData((prev) => ({
+                ...prev,
+                schools: prev.schools.length > 0 ? prev.schools : DEFAULT_SCHOOLS,
+                courses: [],
+                sessions: [],
+                academicYears: mergeAcademicYears(prev.academicYears, [], []),
+              }));
+              setSelectedCourseId(null);
+            }}
+            syncId={syncId}
+            firebaseConfigured={isFirebaseConfigured}
+            syncError={syncError}
+            onChangeSyncId={handleChangeSyncId}
+            appLock={data.appLock}
+            onToggleAppLockEnabled={handleToggleAppLockEnabled}
+            onToggleAutoLockOnLeave={handleToggleAutoLockOnLeave}
+            onOpenPinSetup={(intent) => setPinSetupState({ open: true, intent })}
+            onRegenerateRecoveryCode={() => {
+              void handleRegenerateRecoveryCode();
+            }}
+            onLockNow={handleLockNow}
+            onFilePickerActiveChange={(active) => {
+              suppressAutoLockRef.current = active;
+              if (active) {
+                window.setTimeout(() => {
+                  suppressAutoLockRef.current = false;
+                }, 8000);
+              }
+            }}
+            onNotify={notify}
+          />
+        )}
+      </main>
+
+      {/* Compact Fixed 3-Tab Bottom Navigation Bar */}
+      <nav
+        aria-label="Điều hướng chính"
+        className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md pb-safe"
+      >
+        <div className="mx-auto grid max-w-5xl grid-cols-3 h-[58px]">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  if (item.id !== 'courses') setSelectedCourseId(null);
+                }}
+                className={`flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                  active
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+                <span className="text-[11px] font-semibold tracking-tight whitespace-nowrap">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 dark:bg-slate-100 px-4 py-2.5 text-xs font-medium text-white dark:text-slate-900 shadow-lg whitespace-nowrap animate-fade-in"
+        >
+          {toast}
+        </div>
+      )}
+
+      {/* Sheets / Modals */}
+      <EditSessionSheet
+        open={!!editingSession}
+        onClose={() => setEditingSessionId(null)}
+        session={editingSession}
+        school={editingSessionSchool}
+        course={editingSessionCourse}
+        availableAcademicYears={availableAcademicYears}
+        onAddAcademicYear={handleAddAcademicYear}
+        onSaveSession={handleSaveSession}
+        onOpenOffMakeup={(sessionId) => setOffMakeupSessionId(sessionId)}
+        onRestoreOff={handleRestoreOff}
+        onDeleteSession={handleDeleteSession}
+      />
+
+      <OffMakeupSheet
+        open={!!offMakeupSession}
+        onClose={() => setOffMakeupSessionId(null)}
+        session={offMakeupSession}
+        course={offMakeupCourse}
+        allSessions={data.sessions}
+        onConfirm={handleMarkOffWithMakeup}
+      />
+
+      <CourseFormSheet
+        open={courseFormOpen}
+        onClose={() => {
+          setCourseFormOpen(false);
+          setEditingCourse(null);
+          setDuplicateCourse(null);
+        }}
+        schools={data.schools}
+        availableAcademicYears={availableAcademicYears}
+        onAddAcademicYear={handleAddAcademicYear}
+        editingCourse={editingCourse}
+        duplicateCourse={duplicateCourse}
+        onSaveCreate={handleCreateCourse}
+        onSaveEditMeta={handleEditCourseMeta}
+      />
+
+      <RescheduleSheet
+        open={!!rescheduleCourse}
+        onClose={() => setRescheduleCourse(null)}
+        course={rescheduleCourse}
+        sessions={data.sessions}
+        onConfirmReschedule={handleRescheduleCourse}
+      />
+
+      <StandaloneSessionSheet
+        open={standaloneOpen}
+        onClose={() => setStandaloneOpen(false)}
+        schools={data.schools}
+        availableAcademicYears={availableAcademicYears}
+        onAddAcademicYear={handleAddAcademicYear}
+        initialDate={standalonePrefillDate}
+        onCreateSession={handleCreateStandalone}
+      />
+
+      <ConflictWarningSheet
+        open={!!pendingConflict}
+        conflicts={pendingConflict?.conflicts ?? []}
+        schools={data.schools}
+        onBackToEdit={() => setPendingConflict(null)}
+        onForceSave={() => {
+          const action = pendingConflict?.onForceSave;
+          setPendingConflict(null);
+          action?.();
+        }}
+      />
+
+      <PinSetupSheet
+        open={pinSetupState.open}
+        intent={pinSetupState.intent}
+        existingConfig={data.appLock}
+        initialRecoveryCode={pinSetupState.recoveryCode}
+        afterRecoveryUnlock={pinSetupState.afterRecoveryUnlock}
+        onClose={() => setPinSetupState((s) => ({ ...s, open: false }))}
+        onSaveConfig={handleSaveAppLock}
+        onNotify={notify}
+      />
+    </div>
+  );
+}

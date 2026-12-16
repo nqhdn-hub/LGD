@@ -1,0 +1,421 @@
+import React, { useMemo } from 'react';
+import { CalendarDays, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import type { CalendarMode, Course, School, TeachingSession } from '../types/schedule';
+import {
+  addDays,
+  formatDateWithDay,
+  formatMonthLabel,
+  formatShortDate,
+  getCurrentMinutes,
+  getMonthGridDates,
+  getTodayISO,
+  getWeekDays,
+  shiftMonthKey,
+  timeToMinutes,
+} from '../utils/date';
+import {
+  getDayLabel,
+  getShiftBadgeClass,
+  getShiftDotColor,
+} from '../utils/periods';
+import { SessionCard } from './SessionCard';
+import { SessionTable } from './SessionTable';
+
+interface ScheduleTabProps {
+  mode: CalendarMode;
+  onModeChange: (mode: CalendarMode) => void;
+  weekStart: string;
+  onWeekStartChange: (nextMonday: string) => void;
+  monthKey: string;
+  onMonthKeyChange: (nextMonthKey: string) => void;
+  selectedDate: string;
+  onSelectedDateChange: (iso: string) => void;
+  schools: School[];
+  courses: Course[];
+  sessions: TeachingSession[];
+  onSelectSession: (session: TeachingSession) => void;
+  onOpenQuickAdd: (prefillDate?: string) => void;
+}
+
+const WEEKDAY_HEADERS = [1, 2, 3, 4, 5, 6, 0];
+
+export const ScheduleTab: React.FC<ScheduleTabProps> = ({
+  mode,
+  onModeChange,
+  weekStart,
+  onWeekStartChange,
+  monthKey,
+  onMonthKeyChange,
+  selectedDate,
+  onSelectedDateChange,
+  schools,
+  courses,
+  sessions,
+  onSelectSession,
+  onOpenQuickAdd,
+}) => {
+  const todayISO = getTodayISO();
+  const currentMins = getCurrentMinutes();
+
+  const schoolMap = useMemo(() => new Map(schools.map((s) => [s.id, s])), [schools]);
+  const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
+
+  const courseActiveCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of sessions) {
+      if (s.courseId && s.status !== 'off') {
+        counts.set(s.courseId, (counts.get(s.courseId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [sessions]);
+
+  const sessionsByDate = useMemo(() => {
+    const map = new Map<string, TeachingSession[]>();
+    for (const s of sessions) {
+      const list = map.get(s.date) ?? [];
+      list.push(s);
+      map.set(s.date, list);
+    }
+    return map;
+  }, [sessions]);
+
+  const todaySessions = useMemo(() => sessionsByDate.get(todayISO) ?? [], [sessionsByDate, todayISO]);
+
+  // Identify next upcoming session today
+  const nextUpcomingTodayId = useMemo(() => {
+    const activeToday = todaySessions.filter((s) => s.status !== 'off');
+    const upcoming = activeToday.find((s) => timeToMinutes(s.endTime) >= currentMins);
+    return upcoming?.id ?? activeToday[0]?.id ?? null;
+  }, [todaySessions, currentMins]);
+
+  const weekDays = useMemo(() => getWeekDays(weekStart), [weekStart]);
+  const monthGrid = useMemo(() => getMonthGridDates(monthKey), [monthKey]);
+  const selectedDaySessions = useMemo(
+    () => sessionsByDate.get(selectedDate) ?? [],
+    [sessionsByDate, selectedDate]
+  );
+
+  const renderSessionCard = (session: TeachingSession, highlightUpcoming = false) => {
+    const course = session.courseId ? courseMap.get(session.courseId) : undefined;
+    const totalSessions = session.courseId ? courseActiveCounts.get(session.courseId) : undefined;
+    return (
+      <SessionCard
+        key={session.id}
+        session={session}
+        school={schoolMap.get(session.schoolId)}
+        totalSessions={totalSessions}
+        totalCoursePeriods={course?.totalPeriods}
+        highlightUpcoming={highlightUpcoming}
+        onClick={() => onSelectSession(session)}
+      />
+    );
+  };
+
+  const thisWeekStart = useMemo(() => {
+    const d = new Date();
+    const dow = d.getDay();
+    const diff = dow === 0 ? -6 : 1 - dow;
+    d.setDate(d.getDate() + diff);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }, []);
+
+  return (
+    <div className="space-y-5 pb-4">
+      {/* Segmented Mode Control (Blue Accent) */}
+      <div className="flex items-center justify-between gap-3">
+        <div
+          className="inline-grid grid-cols-2 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 p-1 w-full max-w-[260px]"
+          role="tablist"
+          aria-label="Chế độ xem lịch"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'week'}
+            onClick={() => onModeChange('week')}
+            className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              mode === 'week'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+            }`}
+          >
+            Theo Tuần
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'month'}
+            onClick={() => onModeChange('month')}
+            className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              mode === 'month'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+            }`}
+          >
+            Theo Tháng
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onOpenQuickAdd(mode === 'month' ? selectedDate : todayISO)}
+          className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+        >
+          <Plus className="h-4 w-4" />
+          Thêm buổi
+        </button>
+      </div>
+
+      {mode === 'week' ? (
+        <div className="space-y-3">
+          {/* Compact Week Navigation Bar */}
+          <div className="flex items-center justify-between gap-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1.5">
+            <button
+              type="button"
+              onClick={() => onWeekStartChange(addDays(weekStart, -7))}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-3 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <ChevronLeft className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Tuần trước</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onWeekStartChange(thisWeekStart)}
+              className={`min-h-[38px] min-w-0 flex-1 rounded-xl px-2 text-center text-xs font-semibold tabular-nums transition-colors whitespace-nowrap truncate cursor-pointer ${
+                weekStart === thisWeekStart
+                  ? 'bg-blue-50 text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-400'
+                  : 'text-slate-800 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title="Quay về tuần này"
+            >
+              Tuần này ({formatShortDate(weekDays[0])} – {formatShortDate(weekDays[6])})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onWeekStartChange(addDays(weekStart, 7))}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-3 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <span className="hidden sm:inline">Tuần sau</span>
+              <ChevronRight className="h-4 w-4 shrink-0" />
+            </button>
+          </div>
+
+          {/* 3-Column Weekly Schedule Table (shared component, zero horizontal overflow) */}
+          <SessionTable
+            groups={weekDays.map((date) => ({
+              date,
+              sessions: sessionsByDate.get(date) ?? [],
+            }))}
+            schoolMap={schoolMap}
+            courseMap={courseMap}
+            showCourseInfo
+            onSelectSession={onSelectSession}
+          />
+        </div>
+      ) : (
+        /* Month View: Optimized for big bold Class Codes inside spacious cells */
+        <div className="space-y-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0">
+          <div className="space-y-3 lg:col-span-8">
+            {/* Month Navigator */}
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {formatMonthLabel(monthKey)}
+              </h2>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onMonthKeyChange(shiftMonthKey(monthKey, -1))}
+                  aria-label="Tháng trước"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onMonthKeyChange(todayISO.slice(0, 7));
+                    onSelectedDateChange(todayISO);
+                  }}
+                  className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Hôm nay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onMonthKeyChange(shiftMonthKey(monthKey, 1))}
+                  aria-label="Tháng sau"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Compact Shift Legend (Sáng · Chiều · Tối) */}
+            <div className="flex items-center gap-4 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('morning')}`} />
+                Sáng
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('afternoon')}`} />
+                Chiều
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('evening')}`} />
+                Tối
+              </span>
+            </div>
+
+            {/* Month Grid */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              {/* Weekday Header Row */}
+              <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60">
+                {WEEKDAY_HEADERS.map((dow) => (
+                  <div
+                    key={dow}
+                    className="py-2 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    {getDayLabel(dow, true)}
+                  </div>
+                ))}
+              </div>
+
+              {/* Day Cells — zero school dots, full-width bold class-code badges */}
+              <div className="grid grid-cols-7">
+                {monthGrid.map((cell, idx) => {
+                  const daySessions = sessionsByDate.get(cell.date) ?? [];
+                  const isToday = cell.date === todayISO;
+                  const isSelected = cell.date === selectedDate;
+                  const dayNum = Number(cell.date.slice(8, 10));
+                  const isLastRow = idx >= monthGrid.length - 7;
+                  const isLastCol = (idx + 1) % 7 === 0;
+
+                  return (
+                    <div
+                      key={cell.date}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectedDateChange(cell.date)}
+                      onKeyDown={(e) => {
+                        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          onSelectedDateChange(cell.date);
+                        }
+                      }}
+                      className={`min-h-[82px] sm:min-h-[96px] p-1 flex flex-col items-stretch text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
+                        !isLastRow ? 'border-b border-slate-100 dark:border-slate-800/80' : ''
+                      } ${!isLastCol ? 'border-r border-slate-100 dark:border-slate-800/80' : ''} ${
+                        isSelected
+                          ? 'bg-blue-50/75 dark:bg-blue-950/40 ring-1 ring-inset ring-blue-500/70'
+                          : cell.inCurrentMonth
+                          ? 'bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                          : 'bg-slate-50/50 dark:bg-slate-950/40 text-slate-400 dark:text-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center mb-1">
+                        <span
+                          className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-1 text-xs tabular-nums ${
+                            isToday
+                              ? 'bg-blue-600 font-bold text-white'
+                              : isSelected
+                              ? 'font-bold text-blue-700 dark:text-blue-300'
+                              : cell.inCurrentMonth
+                              ? 'font-medium text-slate-700 dark:text-slate-200'
+                              : 'font-normal text-slate-400 dark:text-slate-600'
+                          }`}
+                        >
+                          {dayNum}
+                        </span>
+                      </div>
+
+                      {/* 3 Fixed Vertical Shift Slots: Sáng (Row 1) · Chiều (Row 2) · Tối (Row 3) */}
+                      <div className="flex flex-col gap-1 w-full min-w-0">
+                        {(['morning', 'afternoon', 'evening'] as const).map((slotShift) => {
+                          const slotSessions = daySessions.filter((s) => s.shift === slotShift);
+                          return (
+                            <div
+                              key={slotShift}
+                              className="min-h-[20px] sm:min-h-[22px] flex flex-col gap-0.5 w-full min-w-0"
+                            >
+                              {slotSessions.map((ses) => (
+                                <button
+                                  key={ses.id}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelectSession(ses);
+                                  }}
+                                  aria-label={`Chỉnh sửa buổi dạy ${ses.classCode} — ${ses.courseName}`}
+                                  className={`h-[20px] sm:h-[22px] w-full rounded px-0.5 flex items-center justify-center text-center text-[10.5px] sm:text-[11.5px] font-semibold leading-none tracking-tight cursor-pointer transition-all hover:brightness-95 dark:hover:brightness-110 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${getShiftBadgeClass(
+                                    ses.shift,
+                                    ses.status === 'off'
+                                  )} ${!cell.inCurrentMonth ? 'opacity-50' : ''}`}
+                                  title={`Chạm để sửa: ${ses.classCode} — ${ses.courseName}`}
+                                >
+                                  <span className="truncate w-full">
+                                    {ses.classCode || ses.courseName.slice(0, 6)}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Selected Day Detail Panel */}
+          <section className="space-y-3 lg:col-span-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {formatDateWithDay(selectedDate)}
+                {selectedDate === todayISO && (
+                  <span className="ml-1.5 text-xs font-medium text-blue-600 dark:text-blue-400">
+                    (Hôm nay)
+                  </span>
+                )}
+              </h3>
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {selectedDaySessions.filter((s) => s.status !== 'off').length} buổi
+              </span>
+            </div>
+
+            {selectedDaySessions.length > 0 ? (
+              <div className="space-y-2.5">
+                {selectedDaySessions.map((s) =>
+                  renderSessionCard(s, selectedDate === todayISO && s.id === nextUpcomingTodayId)
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-4 py-8 text-center">
+                <CalendarDays className="mx-auto h-6 w-6 text-slate-300 dark:text-slate-600" />
+                <p className="mt-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Không có buổi dạy nào trong ngày này
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenQuickAdd(selectedDate)}
+                  className="mt-3 inline-flex min-h-[38px] items-center gap-1 rounded-lg px-3 text-xs font-semibold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40 transition-colors cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Thêm buổi lẻ vào {formatShortDate(selectedDate)}
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+};
