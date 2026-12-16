@@ -1,0 +1,964 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Cloud,
+  Copy,
+  Download,
+  KeyRound,
+  Lock,
+  Pencil,
+  Plus,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type {
+  AppData,
+  AppLockConfig,
+  Course,
+  School,
+  TeachingSession,
+} from '../types/schedule';
+import {
+  getCourseAcademicTerm,
+  getCurrentSystemAcademicTerm,
+  getSemesterLabel,
+  getSessionAcademicTerm,
+  getSuggestedAcademicYears,
+  parseAcademicYearInput,
+} from '../utils/academic';
+import { getAppLockModeLabel } from '../utils/appLock';
+import { SCHOOL_COLOR_PALETTE } from '../utils/periods';
+import {
+  DEFAULT_SYNC_ID,
+  downloadBackupJSON,
+  sanitizeSyncId,
+  validateBackupData,
+} from '../utils/storage';
+import { PWAInstallButton } from './PWAInstallButton';
+
+interface SettingsTabProps {
+  data: AppData;
+  schools: School[];
+  courses: Course[];
+  sessions: TeachingSession[];
+  availableAcademicYears: string[];
+  onAddAcademicYear: (year: string) => void;
+  onDeleteAcademicYear: (year: string) => void;
+  onAddSchool: (name: string, color: string) => void;
+  onUpdateSchool: (id: string, name: string, color: string) => void;
+  onDeleteSchool: (id: string) => void;
+  onImportData: (nextData: AppData) => void;
+  onLoadSampleData: () => void;
+  onClearAllData: () => void;
+  syncId: string;
+  firebaseConfigured: boolean;
+  syncError: string | null;
+  onChangeSyncId: (nextSyncId: string) => boolean;
+  appLock?: AppLockConfig;
+  onToggleAppLockEnabled: (enabled: boolean) => void;
+  onToggleAutoLockOnLeave: (autoLock: boolean) => void;
+  onOpenPinSetup: (intent: 'setup' | 'change') => void;
+  onRegenerateRecoveryCode: () => void;
+  onLockNow: () => void;
+  onFilePickerActiveChange?: (active: boolean) => void;
+  onNotify: (msg: string) => void;
+}
+
+export const SettingsTab: React.FC<SettingsTabProps> = ({
+  data,
+  schools,
+  courses,
+  sessions,
+  availableAcademicYears,
+  onAddAcademicYear,
+  onDeleteAcademicYear,
+  onAddSchool,
+  onUpdateSchool,
+  onDeleteSchool,
+  onImportData,
+  onLoadSampleData,
+  onClearAllData,
+  syncId,
+  firebaseConfigured,
+  syncError,
+  onChangeSyncId,
+  appLock,
+  onToggleAppLockEnabled,
+  onToggleAutoLockOnLeave,
+  onOpenPinSetup,
+  onRegenerateRecoveryCode,
+  onLockNow,
+  onFilePickerActiveChange,
+  onNotify,
+}) => {
+  const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
+
+  // Sync ID state
+  const [syncIdInput, setSyncIdInput] = useState(syncId);
+  const [syncIdError, setSyncIdError] = useState<string | null>(null);
+  const [copiedSyncId, setCopiedSyncId] = useState(false);
+
+  React.useEffect(() => {
+    setSyncIdInput(syncId);
+  }, [syncId]);
+
+  // Academic year management state
+  const [showAddYear, setShowAddYear] = useState(false);
+  const [newYearInput, setNewYearInput] = useState('');
+  const [yearError, setYearError] = useState<string | null>(null);
+
+  // School management state
+  const [showAddSchool, setShowAddSchool] = useState(false);
+  const [newSchoolName, setNewSchoolName] = useState('');
+  const [newSchoolColor, setNewSchoolColor] = useState(SCHOOL_COLOR_PALETTE[3].hex);
+  const [editingSchoolId, setEditingSchoolId] = useState<string | null>(null);
+  const [editSchoolName, setEditSchoolName] = useState('');
+  const [editSchoolColor, setEditSchoolColor] = useState('');
+  const [schoolError, setSchoolError] = useState<string | null>(null);
+
+  // Backup import state
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [pendingImport, setPendingImport] = useState<AppData | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'sample' | 'clear' | null>(null);
+
+  const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
+
+  const yearOptions = useMemo(() => {
+    const set = new Set(availableAcademicYears);
+    set.add(currentTerm.academicYear);
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [availableAcademicYears, currentTerm.academicYear]);
+
+  const suggestedYears = useMemo(
+    () => getSuggestedAcademicYears(yearOptions),
+    [yearOptions]
+  );
+
+  const parsedYearPreview = useMemo(
+    () => (newYearInput.trim() ? parseAcademicYearInput(newYearInput) : null),
+    [newYearInput]
+  );
+
+  const yearUsageMap = useMemo(() => {
+    const map = new Map<string, { courses: number; standaloneSessions: number }>();
+    for (const c of courses) {
+      const y = getCourseAcademicTerm(c).academicYear;
+      const entry = map.get(y) ?? { courses: 0, standaloneSessions: 0 };
+      entry.courses += 1;
+      map.set(y, entry);
+    }
+    for (const s of sessions) {
+      if (!s.courseId) {
+        const y = getSessionAcademicTerm(s, courseMap).academicYear;
+        const entry = map.get(y) ?? { courses: 0, standaloneSessions: 0 };
+        entry.standaloneSessions += 1;
+        map.set(y, entry);
+      }
+    }
+    return map;
+  }, [courses, sessions, courseMap]);
+
+  const schoolUsageCount = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of courses) {
+      map.set(c.schoolId, (map.get(c.schoolId) ?? 0) + 1);
+    }
+    for (const s of sessions) {
+      if (!s.courseId) {
+        map.set(s.schoolId, (map.get(s.schoolId) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [courses, sessions]);
+
+  const handleSaveNewYear = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseAcademicYearInput(newYearInput);
+    if (!parsed) {
+      setYearError('Vui lòng nhập năm bắt đầu gồm 4 chữ số (VD: 2027 → 2027-2028).');
+      return;
+    }
+    if (yearOptions.includes(parsed)) {
+      setYearError(`Năm học ${parsed} đã có trong danh sách.`);
+      return;
+    }
+    onAddAcademicYear(parsed);
+    setNewYearInput('');
+    setYearError(null);
+    setShowAddYear(false);
+    onNotify(`Đã thêm năm học ${parsed}.`);
+  };
+
+  const handleQuickAddYear = (year: string) => {
+    onAddAcademicYear(year);
+    setNewYearInput('');
+    setYearError(null);
+    setShowAddYear(false);
+    onNotify(`Đã thêm năm học ${year}.`);
+  };
+
+  const handleApplySyncId = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = sanitizeSyncId(syncIdInput);
+    if (clean.length < 3) {
+      setSyncIdError('Mã đồng bộ cần tối thiểu 3 ký tự (chữ, số hoặc dấu gạch ngang).');
+      return;
+    }
+    setSyncIdError(null);
+    setSyncIdInput(clean);
+    onChangeSyncId(clean);
+  };
+
+  const handleCopySyncId = async () => {
+    try {
+      await navigator.clipboard.writeText(syncId);
+      setCopiedSyncId(true);
+      onNotify(`Đã sao chép mã "${syncId}".`);
+      window.setTimeout(() => setCopiedSyncId(false), 1800);
+    } catch {
+      onNotify('Không thể sao chép tự động, vui lòng bôi đen mã để chép.');
+    }
+  };
+
+  const handleSaveNewSchool = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newSchoolName.trim();
+    if (!trimmed) {
+      setSchoolError('Vui lòng nhập tên trường.');
+      return;
+    }
+    onAddSchool(trimmed, newSchoolColor);
+    setNewSchoolName('');
+    setNewSchoolColor(SCHOOL_COLOR_PALETTE[(schools.length + 1) % SCHOOL_COLOR_PALETTE.length].hex);
+    setShowAddSchool(false);
+    setSchoolError(null);
+    onNotify('Đã thêm trường dạy mới.');
+  };
+
+  const handleSaveEditSchool = (id: string) => {
+    const trimmed = editSchoolName.trim();
+    if (!trimmed) {
+      setSchoolError('Tên trường không được để trống.');
+      return;
+    }
+    onUpdateSchool(id, trimmed, editSchoolColor);
+    setEditingSchoolId(null);
+    setSchoolError(null);
+    onNotify('Đã cập nhật thông tin trường.');
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    onFilePickerActiveChange?.(false);
+    setImportError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        const res = validateBackupData(parsed);
+        if (res.valid) {
+          setPendingImport(res.data);
+        } else {
+          setImportError(res.error);
+          setPendingImport(null);
+        }
+      } catch {
+        setImportError('Không thể đọc file JSON. Vui lòng kiểm tra lại file sao lưu.');
+        setPendingImport(null);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  return (
+    <div className="space-y-6 pb-8 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0">
+      {/* Column 1: Security + Academic Years + Schools */}
+      <div className="space-y-6 lg:col-span-6">
+        {/* Security & App Lock */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+              Bảo mật &amp; Khóa ứng dụng
+            </h2>
+            <span className="text-xs font-medium text-slate-500 dark:text-[#A1A1AA]">
+              {appLock?.enabled
+                ? `Đang bật · ${getAppLockModeLabel(appLock.mode)}`
+                : appLock
+                ? 'Đang tắt'
+                : 'Chưa thiết lập'}
+            </span>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3.5">
+            {/* Toggle: Enable / Disable App Lock */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900 dark:text-[#F4F4F5]">
+                  Khóa ứng dụng khi mở
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                  {appLock
+                    ? `Bảo vệ bằng ${getAppLockModeLabel(appLock.mode)} (mã hóa SHA-256)`
+                    : 'Bật để yêu cầu mã PIN 4–6 số hoặc mật khẩu trước khi vào lịch dạy'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(appLock?.enabled)}
+                aria-label="Bật hoặc tắt khóa ứng dụng"
+                onClick={() => onToggleAppLockEnabled(!appLock?.enabled)}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  appLock?.enabled
+                    ? 'bg-blue-600'
+                    : 'bg-slate-300 dark:bg-[#3A3A3C]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                    appLock?.enabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Toggle: Auto-lock on leave / reload */}
+            <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-800 dark:text-[#F4F4F5]">
+                  Tự động khóa khi rời app / tải lại trang
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                  Tự khóa lại ngay khi chuyển sang ứng dụng khác hoặc tải lại trình duyệt
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                disabled={!appLock}
+                aria-checked={appLock ? appLock.autoLockOnLeave : true}
+                aria-label="Tự động khóa lại khi rời ứng dụng hoặc tải lại trang"
+                onClick={() => {
+                  if (!appLock) return;
+                  onToggleAutoLockOnLeave(!appLock.autoLockOnLeave);
+                }}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  (appLock ? appLock.autoLockOnLeave : true)
+                    ? 'bg-blue-600'
+                    : 'bg-slate-300 dark:bg-[#3A3A3C]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                    (appLock ? appLock.autoLockOnLeave : true) ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Primary setup / change PIN button */}
+            <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 space-y-2">
+              <button
+                type="button"
+                onClick={() => onOpenPinSetup(appLock ? 'change' : 'setup')}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/30 px-4 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/50 transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                {appLock ? 'Thiết lập / Đổi mã PIN' : 'Thiết lập mã PIN / Mật khẩu'}
+              </button>
+
+              {appLock && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={onRegenerateRecoveryCode}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 text-slate-600 hover:text-blue-600 dark:text-[#A1A1AA] dark:hover:text-blue-400 cursor-pointer"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Tạo lại mã khôi phục
+                  </button>
+
+                  {appLock.enabled && (
+                    <button
+                      type="button"
+                      onClick={onLockNow}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 cursor-pointer"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      Khóa ngay
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Academic Year Management */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+              Quản lý năm học
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setYearError(null);
+                setShowAddYear((v) => !v);
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Thêm năm học
+            </button>
+          </div>
+
+          {yearError && (
+            <p className="text-xs text-rose-600 dark:text-rose-400">{yearError}</p>
+          )}
+
+          {showAddYear && (
+            <form
+              onSubmit={handleSaveNewYear}
+              className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-white dark:bg-[#2C2C2E] p-3.5 space-y-3"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600 dark:text-[#A1A1AA]">
+                    Nhập năm bắt đầu
+                  </span>
+                  {parsedYearPreview && (
+                    <span className="text-xs font-semibold tabular-nums text-blue-600 dark:text-blue-400">
+                      Định dạng: {parsedYearPreview}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="VD: 2027 (tự thành 2027-2028)"
+                  value={newYearInput}
+                  onChange={(e) => {
+                    setNewYearInput(e.target.value);
+                    if (yearError) setYearError(null);
+                  }}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+              </div>
+
+              {suggestedYears.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
+                    Chọn nhanh năm học:
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {suggestedYears.map((y) => (
+                      <button
+                        key={y}
+                        type="button"
+                        onClick={() => handleQuickAddYear(y)}
+                        className="min-h-[32px] rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-slate-50/70 dark:bg-[#3A3A3C] px-2.5 text-xs font-semibold tabular-nums text-slate-700 dark:text-[#F4F4F5] hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                      >
+                        + {y}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddYear(false);
+                    setYearError(null);
+                  }}
+                  className="min-h-[38px] rounded-xl px-3 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[38px] rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                >
+                  {parsedYearPreview ? `Lưu ${parsedYearPreview}` : 'Lưu năm học'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="divide-y divide-slate-100 dark:divide-[#3F3F42] rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] overflow-hidden">
+            {yearOptions.map((y) => {
+              const isCurrent = y === currentTerm.academicYear;
+              const usage = yearUsageMap.get(y);
+              const totalUsage = (usage?.courses ?? 0) + (usage?.standaloneSessions ?? 0);
+              const canDelete = !isCurrent && totalUsage === 0 && yearOptions.length > 1;
+
+              const usageText = totalUsage > 0
+                ? [
+                    usage?.courses ? `${usage.courses} môn học` : '',
+                    usage?.standaloneSessions ? `${usage.standaloneSessions} buổi lẻ` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'Chưa có dữ liệu';
+
+              return (
+                <div key={y} className="flex items-center justify-between gap-2 p-3.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5]">
+                        Năm học {y}
+                      </span>
+                      {isCurrent && (
+                        <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                          · Hiện tại ({getSemesterLabel(currentTerm.semester)})
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA] tabular-nums">
+                      {usageText}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canDelete}
+                    onClick={() => {
+                      onDeleteAcademicYear(y);
+                      onNotify(`Đã xóa năm học ${y}.`);
+                    }}
+                    aria-label={`Xóa năm học ${y}`}
+                    title={
+                      isCurrent
+                        ? 'Không thể xóa năm học hiện tại của hệ thống'
+                        : totalUsage > 0
+                        ? 'Không thể xóa năm học đang có môn học hoặc buổi dạy'
+                        : 'Xóa năm học'
+                    }
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:cursor-not-allowed dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* School Management */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+              Danh sách Trường dạy &amp; Màu sắc
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setSchoolError(null);
+                setShowAddSchool((v) => !v);
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Thêm trường
+            </button>
+          </div>
+
+          {schoolError && (
+            <p className="text-xs text-rose-600 dark:text-rose-400">{schoolError}</p>
+          )}
+
+          {showAddSchool && (
+            <form
+              onSubmit={handleSaveNewSchool}
+              className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-white dark:bg-[#2C2C2E] p-3.5 space-y-3"
+            >
+              <input
+                type="text"
+                placeholder="Tên trường mới..."
+                value={newSchoolName}
+                onChange={(e) => setNewSchoolName(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+              <div className="flex flex-wrap gap-2">
+                {SCHOOL_COLOR_PALETTE.map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    aria-label={c.name}
+                    onClick={() => setNewSchoolColor(c.hex)}
+                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-transform cursor-pointer ${
+                      newSchoolColor === c.hex
+                        ? 'ring-2 ring-offset-2 ring-blue-500 dark:ring-offset-[#2C2C2E] scale-105'
+                        : 'hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                  >
+                    {newSchoolColor === c.hex && <Check className="h-4 w-4 text-white" />}
+                  </button>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddSchool(false)}
+                  className="min-h-[38px] rounded-xl px-3 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[38px] rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                >
+                  Lưu trường
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="divide-y divide-slate-100 dark:divide-[#3F3F42] rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] overflow-hidden">
+            {schools.map((sc) => {
+              const usedCount = schoolUsageCount.get(sc.id) ?? 0;
+              const isEditing = editingSchoolId === sc.id;
+
+              return (
+                <div key={sc.id} className="p-3.5">
+                  {isEditing ? (
+                    <div className="space-y-2.5">
+                      <input
+                        type="text"
+                        value={editSchoolName}
+                        onChange={(e) => setEditSchoolName(e.target.value)}
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        {SCHOOL_COLOR_PALETTE.map((c) => (
+                          <button
+                            key={c.hex}
+                            type="button"
+                            aria-label={c.name}
+                            onClick={() => setEditSchoolColor(c.hex)}
+                            className={`flex h-7 w-7 items-center justify-center rounded-full cursor-pointer ${
+                              editSchoolColor === c.hex
+                                ? 'ring-2 ring-offset-2 ring-blue-500 dark:ring-offset-[#2C2C2E]'
+                                : ''
+                            }`}
+                            style={{ backgroundColor: c.hex }}
+                          >
+                            {editSchoolColor === c.hex && <Check className="h-3.5 w-3.5 text-white" />}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSchoolId(null);
+                            setSchoolError(null);
+                          }}
+                          className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-500 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveEditSchool(sc.id)}
+                          className="min-h-[34px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                        >
+                          Cập nhật
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="h-3 w-3 rounded-full shrink-0"
+                          style={{ backgroundColor: sc.color }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 dark:text-[#F4F4F5] truncate">
+                            {sc.name}
+                          </p>
+                          <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA] tabular-nums">
+                            {usedCount > 0 ? `${usedCount} môn / buổi` : 'Chưa có dữ liệu'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchoolError(null);
+                            setEditingSchoolId(sc.id);
+                            setEditSchoolName(sc.name);
+                            setEditSchoolColor(sc.color);
+                          }}
+                          aria-label={`Sửa ${sc.name}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] cursor-pointer"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={usedCount > 0 || schools.length <= 1}
+                          onClick={() => {
+                            onDeleteSchool(sc.id);
+                            onNotify('Đã xóa trường dạy.');
+                          }}
+                          aria-label={`Xóa ${sc.name}`}
+                          title={
+                            usedCount > 0
+                              ? 'Không thể xóa trường đang có dữ liệu'
+                              : schools.length <= 1
+                              ? 'Cần giữ ít nhất 1 trường'
+                              : 'Xóa trường'
+                          }
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:cursor-not-allowed dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Column 2: Data Backup + Cloud Sync + PWA */}
+      <div className="space-y-6 lg:col-span-6">
+        {/* Data Backup & Restore */}
+        <section className="space-y-3">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+            Tiện ích Dữ liệu (Sao lưu JSON)
+          </h2>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3">
+            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+              Dữ liệu được lưu trực tiếp trên thiết bị ({courses.length} môn học ·{' '}
+              {sessions.length} buổi dạy). Nên xuất file sao lưu định kỳ.
+            </p>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  downloadBackupJSON(data);
+                  onNotify('Đã xuất file sao lưu JSON.');
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                Xuất JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onFilePickerActiveChange?.(true);
+                  fileInputRef.current?.click();
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] transition-colors cursor-pointer"
+              >
+                <Upload className="h-4 w-4 shrink-0" />
+                Nhập JSON
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </div>
+
+            {importError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">{importError}</p>
+            )}
+
+            {pendingImport && (
+              <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 p-3 space-y-2">
+                <p className="text-xs text-blue-900 dark:text-blue-200">
+                  Sẵn sàng nhập <strong>{pendingImport.schools.length}</strong> trường,{' '}
+                  <strong>{pendingImport.courses.length}</strong> môn và{' '}
+                  <strong>{pendingImport.sessions.length}</strong> buổi dạy. Dữ liệu hiện tại sẽ được thay thế.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingImport(null)}
+                    className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onImportData(pendingImport);
+                      setPendingImport(null);
+                      onNotify('Đã khôi phục dữ liệu từ file sao lưu.');
+                    }}
+                    className="min-h-[34px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                  >
+                    Xác nhận nhập
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 flex items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setConfirmAction('sample')}
+                className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Nạp dữ liệu mẫu
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmAction('clear')}
+                className="text-rose-600 hover:text-rose-700 dark:text-rose-400 cursor-pointer"
+              >
+                Xóa trắng lịch
+              </button>
+            </div>
+
+            {confirmAction && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-amber-900 dark:text-amber-200">
+                  {confirmAction === 'sample'
+                    ? 'Thay thế dữ liệu hiện tại bằng 3 môn học mẫu?'
+                    : 'Xóa toàn bộ môn học và buổi dạy (giữ lại danh sách trường)?'}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction(null)}
+                    className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (confirmAction === 'sample') {
+                        onLoadSampleData();
+                        onNotify('Đã nạp dữ liệu mẫu.');
+                      } else {
+                        onClearAllData();
+                        onNotify('Đã xóa trắng môn học và lịch dạy.');
+                      }
+                      setConfirmAction(null);
+                    }}
+                    className="min-h-[34px] rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                  >
+                    Xác nhận
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Cloud Sync (Sync ID) */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+              Đồng bộ Cloud (Sync ID)
+            </h2>
+            {syncId !== DEFAULT_SYNC_ID && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncIdInput(DEFAULT_SYNC_ID);
+                  setSyncIdError(null);
+                  onChangeSyncId(DEFAULT_SYNC_ID);
+                }}
+                className="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 cursor-pointer"
+              >
+                Về mặc định
+              </button>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3">
+            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+              {firebaseConfigured
+                ? 'Nhập cùng một Mã đồng bộ cá nhân trên điện thoại và máy tính để tự động đồng bộ lịch dạy theo thời gian thực qua Firebase Firestore.'
+                : 'Ứng dụng hiện lưu cục bộ bằng localStorage. Để bật đồng bộ Cloud giữa các thiết bị, hãy cấu hình các biến môi trường VITE_FIREBASE_* trên Vercel hoặc máy chủ.'}
+            </p>
+
+            <form onSubmit={handleApplySyncId} className="space-y-2.5">
+              <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Cloud className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-[#A1A1AA]" />
+                  <input
+                    type="text"
+                    value={syncIdInput}
+                    onChange={(e) => {
+                      setSyncIdInput(e.target.value);
+                      if (syncIdError) setSyncIdError(null);
+                    }}
+                    placeholder={DEFAULT_SYNC_ID}
+                    aria-label="Mã đồng bộ cá nhân"
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] pl-9 pr-3 text-sm font-mono font-medium text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopySyncId}
+                  aria-label="Sao chép mã đồng bộ"
+                  title="Sao chép mã đồng bộ"
+                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] text-slate-600 hover:bg-slate-50 dark:text-[#F4F4F5] dark:hover:bg-[#48484A] cursor-pointer"
+                >
+                  {copiedSyncId ? (
+                    <Check className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+
+              {sanitizeSyncId(syncIdInput) !== syncId && (
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                >
+                  Lưu &amp; kết nối mã đồng bộ mới
+                </button>
+              )}
+            </form>
+
+            {syncIdError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">{syncIdError}</p>
+            )}
+
+            {syncError && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                {syncError}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Install PWA Section */}
+        <section className="space-y-2.5">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+            Thêm vào màn hình chính
+          </h2>
+          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4">
+            <PWAInstallButton />
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

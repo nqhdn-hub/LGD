@@ -188,7 +188,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const keypadDigits = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-between bg-[#F8FAFC] dark:bg-[#0F172A] text-slate-900 dark:text-slate-100 px-5 pt-safe pb-safe transition-colors duration-200 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex flex-col justify-between bg-[#F8FAFC] dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] px-5 pt-safe pb-safe transition-colors duration-200 overflow-y-auto">
       {/* Top Bar */}
       <div className="mx-auto flex w-full max-w-md items-center justify-between pt-3">
         {viewMode === 'recovery' ? (
@@ -200,13 +200,13 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
               setPinValue('');
               setPasswordValue('');
             }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-200/60 dark:text-[#A1A1AA] dark:hover:bg-[#2C2C2E] transition-colors cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
             Quay lại
           </button>
         ) : (
-          <span className="text-xs font-medium text-slate-400 dark:text-slate-500 pl-1">
+          <span className="text-xs font-medium text-slate-400 dark:text-[#A1A1AA] pl-1">
             {getAppLockModeLabel(config.mode)}
           </span>
         )}
@@ -215,7 +215,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
           type="button"
           onClick={onToggleDark}
           aria-label={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
-          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 text-slate-700 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors cursor-pointer"
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] text-slate-700 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
         >
           {isDark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
         </button>
@@ -235,7 +235,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
           <h1 className="mt-4 text-xl font-bold tracking-tight text-blue-600 dark:text-blue-400">
             LGD HUNG
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+          <p className="mt-1 text-sm text-slate-600 dark:text-[#A1A1AA]">
             {viewMode === 'recovery'
               ? 'Mở khóa bằng mã khôi phục dự phòng'
               : config.mode === 'pin4'
@@ -267,7 +267,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                         ? 'border-rose-500 bg-rose-500 scale-105'
                         : filled
                         ? 'border-blue-600 bg-blue-600 dark:border-blue-500 dark:bg-blue-500 scale-110'
-                        : 'border-slate-300 dark:border-slate-600 bg-transparent'
+                        : 'border-slate-300 dark:border-[#52525B] bg-transparent'
                     }`}
                   />
                 );
@@ -281,7 +281,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                   {errorMsg}
                 </p>
               ) : failedCount >= 3 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-[#A1A1AA]">
                   Quên mã PIN? Chạm &ldquo;Quên mã?&rdquo; bên dưới để dùng mã khôi phục.
                 </p>
               ) : null}
@@ -295,7 +295,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                   type="button"
                   disabled={isVerifying}
                   onClick={() => handleDigitPress(digit)}
-                  className="mx-auto flex h-[68px] w-[68px] items-center justify-center rounded-full border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100 shadow-xs hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 active:bg-blue-50 dark:active:bg-blue-950/60 active:border-blue-300 dark:active:border-blue-700 transition-all cursor-pointer select-none"
+                  className="mx-auto flex h-[68px] w-[68px] items-center justify-center rounded-full border border-slate-200/90 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] text-2xl font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5] shadow-xs hover:bg-slate-50 dark:hover:bg-[#3A3A3C] active:scale-95 active:bg-blue-50 dark:active:bg-blue-950/60 active:border-blue-300 dark:active:border-blue-700 transition-all cursor-pointer select-none"
                 >
                   {digit}
                 </button>
@@ -319,7 +319,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 type="button"
                 disabled={isVerifying}
                 onClick={() => handleDigitPress('0')}
-                className="mx-auto flex h-[68px] w-[68px] items-center justify-center rounded-full border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100 shadow-xs hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 active:bg-blue-50 dark:active:bg-blue-950/60 active:border-blue-300 dark:active:border-blue-700 transition-all cursor-pointer select-none"
+                className="mx-auto flex h-[68px] w-[68px] items-center justify-center rounded-full border border-slate-200/90 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] text-2xl font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5] shadow-xs hover:bg-slate-50 dark:hover:bg-[#3A3A3C] active:scale-95 active:bg-blue-50 dark:active:bg-blue-950/60 active:border-blue-300 dark:active:border-blue-700 transition-all cursor-pointer select-none"
               >
                 0
               </button>
@@ -330,7 +330,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 disabled={isVerifying || pinValue.length === 0}
                 onClick={handleBackspace}
                 aria-label="Xóa một chữ số"
-                className="mx-auto flex h-[68px] w-[68px] items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
+                className="mx-auto flex h-[68px] w-[68px] items-center justify-center rounded-full text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-200/70 dark:hover:bg-[#2C2C2E] active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
               >
                 <Delete className="h-6 w-6" />
               </button>
@@ -353,17 +353,17 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                   }}
                   placeholder="Nhập mật khẩu mở khóa..."
                   autoComplete="current-password"
-                  className={`w-full min-h-[48px] rounded-xl border bg-white dark:bg-slate-900 pl-4 pr-12 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 ${
+                  className={`w-full min-h-[48px] rounded-xl border bg-white dark:bg-[#3A3A3C] pl-4 pr-12 text-sm text-slate-900 dark:text-[#F4F4F5] focus:outline-none focus:ring-2 ${
                     isErrorFlash
                       ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/20'
-                      : 'border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-blue-500/20'
+                      : 'border-slate-200 dark:border-[#3F3F42] focus:border-blue-500 focus:ring-blue-500/20'
                   }`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -403,9 +403,9 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
         {/* Mode 3: Recovery Code Form */}
         {viewMode === 'recovery' && (
           <form onSubmit={handleSubmitRecovery} className="mt-7 w-full max-w-sm space-y-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Nhập <strong>Mã khôi phục dự phòng</strong> đã được cấp lúc thiết lập khóa. Toàn bộ lịch giảng dạy sẽ được giữ nguyên an toàn.
+            <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3">
+              <p className="text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
+                Nhập <strong className="text-slate-900 dark:text-[#F4F4F5]">Mã khôi phục dự phòng</strong> đã được cấp lúc thiết lập khóa. Toàn bộ lịch giảng dạy sẽ được giữ nguyên an toàn.
               </p>
 
               <div key={shakeCount} className={shakeCount > 0 ? 'animate-pin-shake' : ''}>
@@ -421,10 +421,10 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                   autoCapitalize="characters"
                   autoCorrect="off"
                   spellCheck={false}
-                  className={`w-full min-h-[48px] rounded-xl border bg-slate-50/70 dark:bg-slate-950 px-3.5 text-center font-mono text-base font-semibold tracking-wider text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 ${
+                  className={`w-full min-h-[48px] rounded-xl border bg-slate-50/70 dark:bg-[#3A3A3C] px-3.5 text-center font-mono text-base font-semibold tracking-wider text-slate-900 dark:text-[#F4F4F5] focus:outline-none focus:ring-2 ${
                     isErrorFlash
                       ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/20'
-                      : 'border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-blue-500/20'
+                      : 'border-slate-200 dark:border-[#3F3F42] focus:border-blue-500 focus:ring-blue-500/20'
                   }`}
                 />
               </div>
@@ -449,7 +449,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
 
       {/* Quiet Footer */}
       <div className="pb-4 text-center">
-        <p className="text-[11px] text-slate-400 dark:text-slate-500">
+        <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA]">
           Dữ liệu được bảo vệ cục bộ trên thiết bị bằng mã hóa SHA-256
         </p>
       </div>

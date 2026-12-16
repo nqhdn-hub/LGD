@@ -140,7 +140,7 @@ export const SCHOOL_COLOR_PALETTE: { name: string; hex: string }[] = [
 // Month grid badge styles optimized for bold class code visibility on Light & Dark modes
 export function getShiftBadgeClass(shift: ShiftType, isOff?: boolean): string {
   if (isOff) {
-    return 'bg-slate-100 text-slate-400 line-through dark:bg-slate-800/70 dark:text-slate-500';
+    return 'bg-slate-100 text-slate-400 line-through dark:bg-[#3A3A3C] dark:text-[#A1A1AA]';
   }
   switch (shift) {
     case 'morning':

@@ -46,13 +46,13 @@ export const ConflictWarningSheet: React.FC<ConflictWarningSheetProps> = ({
       aria-labelledby="conflict-dialog-title"
     >
       <div
-        className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
         onClick={onBackToEdit}
         aria-hidden="true"
       />
-      <div className="relative z-10 flex w-full sm:max-w-lg flex-col max-h-[88vh] rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-amber-300/80 dark:border-amber-700/70 shadow-2xl animate-sheet-up">
+      <div className="relative z-10 flex w-full sm:max-w-lg flex-col max-h-[88vh] rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#2C2C2E] border border-amber-300/80 dark:border-amber-700/70 shadow-2xl animate-sheet-up">
         <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
-          <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+          <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-[#3F3F42]" />
         </div>
 
         {/* Header */}
@@ -93,20 +93,20 @@ export const ConflictWarningSheet: React.FC<ConflictWarningSheetProps> = ({
             return (
               <div
                 key={conflict.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-1"
+                className="rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/70 dark:bg-[#1C1C1E] p-3 space-y-1"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                  <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                  <span className="font-semibold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                     {formatDateWithDay(ex.date)}
                   </span>
                   <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                     {reasonText}
                   </span>
                 </div>
-                <p className="text-xs text-slate-700 dark:text-slate-300 tabular-nums">
+                <p className="text-xs text-slate-700 dark:text-[#A1A1AA] tabular-nums">
                   {SHIFT_MAP[ex.shift].shortLabel} · {formatPeriodLabel(ex.startPeriod, ex.endPeriod)} ({ex.startTime}–{ex.endTime})
                 </p>
-                <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                <p className="text-xs font-medium text-slate-900 dark:text-[#F4F4F5]">
                   {ex.courseName} - <span className="font-semibold">{ex.classCode}</span>
                 </p>
                 <p className="text-[11px] font-medium" style={{ color: exSchool?.color ?? '#64748B' }}>
@@ -117,14 +117,14 @@ export const ConflictWarningSheet: React.FC<ConflictWarningSheetProps> = ({
           })}
 
           {remainingCount > 0 && (
-            <p className="pt-1 text-center text-xs text-slate-500 dark:text-slate-400">
+            <p className="pt-1 text-center text-xs text-slate-500 dark:text-[#A1A1AA]">
               Và {remainingCount} xung đột khác...
             </p>
           )}
         </div>
 
         {/* Actions */}
-        <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-3.5 pb-safe bg-white dark:bg-slate-900 sm:rounded-b-2xl flex flex-col-reverse sm:flex-row gap-2.5">
+        <div className="border-t border-slate-100 dark:border-[#3F3F42] px-5 py-3.5 pb-safe bg-white dark:bg-[#2C2C2E] sm:rounded-b-2xl flex flex-col-reverse sm:flex-row gap-2.5">
           <button
             type="button"
             onClick={onForceSave}

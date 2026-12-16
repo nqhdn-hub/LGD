@@ -199,7 +199,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
         <form onSubmit={handleVerifyCurrent} className="space-y-4">
           {verifyMode === 'credential' ? (
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]">
                 Nhập {getAppLockModeLabel(existingConfig.mode)} hiện tại
               </label>
               <input
@@ -222,12 +222,12 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
                     : 'Nhập mật khẩu hiện tại...'
                 }
                 autoFocus
-                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3.5 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
           ) : (
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]">
                 Nhập mã khôi phục dự phòng
               </label>
               <input
@@ -239,7 +239,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
                 }}
                 placeholder="LGD-XXXX-XXXX"
                 autoFocus
-                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 text-center font-mono text-sm font-semibold tracking-wider text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3.5 text-center font-mono text-sm font-semibold tracking-wider text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
           )}
@@ -265,7 +265,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[42px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="min-h-[42px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
             >
               Hủy
             </button>
@@ -290,10 +290,10 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
 
           {/* Mode Selector */}
           <div className="space-y-1.5">
-            <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <span className="block text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]">
               Kiểu khóa bảo vệ
             </span>
-            <div className="grid grid-cols-3 rounded-xl bg-slate-100 dark:bg-slate-800/90 p-1 gap-1">
+            <div className="grid grid-cols-3 rounded-xl bg-slate-100 dark:bg-[#1C1C1E] p-1 gap-1">
               {(
                 [
                   { id: 'pin4', label: 'PIN 4 số' },
@@ -307,8 +307,8 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
                   onClick={() => handleModeSwitch(opt.id)}
                   className={`min-h-[36px] rounded-lg px-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     mode === opt.id
-                      ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-xs'
+                      : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
                   }`}
                 >
                   {opt.label}
@@ -322,12 +322,12 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             <div className="flex items-center justify-between">
               <label
                 htmlFor="pin-setup-secret"
-                className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                className="text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]"
               >
                 {isPinMode ? `Nhập mã PIN mới (${pinLen} chữ số)` : 'Nhập mật khẩu mới'}
               </label>
               {isPinMode && (
-                <span className="text-[11px] font-medium tabular-nums text-slate-400 dark:text-slate-500">
+                <span className="text-[11px] font-medium tabular-nums text-slate-400 dark:text-[#A1A1AA]">
                   {secret.length}/{pinLen}
                 </span>
               )}
@@ -354,7 +354,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
                     : 'Tối thiểu 4 ký tự chữ hoặc số'
                 }
                 autoComplete="new-password"
-                className={`w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 pl-3.5 pr-11 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${
+                className={`w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] pl-3.5 pr-11 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${
                   isPinMode ? 'font-mono tracking-[0.25em] tabular-nums' : ''
                 }`}
               />
@@ -362,7 +362,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
                 type="button"
                 onClick={() => setShowSecret((v) => !v)}
                 aria-label={showSecret ? 'Ẩn mã' : 'Hiện mã'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] cursor-pointer"
               >
                 {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -373,7 +373,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
           <div className="space-y-1.5">
             <label
               htmlFor="pin-setup-confirm"
-              className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+              className="block text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]"
             >
               {isPinMode ? 'Xác nhận lại mã PIN' : 'Xác nhận lại mật khẩu'}
             </label>
@@ -392,23 +392,23 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
               }}
               placeholder={isPinMode ? 'Nhập lại mã PIN giống trên' : 'Nhập lại mật khẩu giống trên'}
               autoComplete="new-password"
-              className={`w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${
+              className={`w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3.5 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${
                 isPinMode ? 'font-mono tracking-[0.25em] tabular-nums' : ''
               }`}
             />
           </div>
 
           {/* Auto-lock checkbox */}
-          <label className="flex items-start gap-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 cursor-pointer">
+          <label className="flex items-start gap-3 rounded-xl border border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/70 dark:bg-[#1C1C1E] p-3 cursor-pointer">
             <input
               type="checkbox"
               checked={autoLockOnLeave}
               onChange={(e) => setAutoLockOnLeave(e.target.checked)}
               className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
             />
-            <span className="text-xs leading-relaxed text-slate-700 dark:text-slate-200">
+            <span className="text-xs leading-relaxed text-slate-700 dark:text-[#F4F4F5]">
               <strong>Tự động khóa lại khi rời ứng dụng / tải lại trang</strong>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="block text-[11px] text-slate-500 dark:text-[#A1A1AA]">
                 Yêu cầu nhập lại mã khóa mỗi khi bạn rời app hoặc tải lại trình duyệt.
               </span>
             </span>
@@ -420,7 +420,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="min-h-[44px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
             >
               Hủy
             </button>
@@ -444,8 +444,8 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
               <span className="text-xs font-semibold">Mã khôi phục dự phòng của bạn</span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/80 dark:border-blue-800/80 bg-white dark:bg-slate-900 px-3.5 py-3">
-              <span className="font-mono text-lg font-bold tracking-wider text-slate-900 dark:text-slate-100 tabular-nums select-all">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/80 dark:border-blue-800/80 bg-white dark:bg-[#1C1C1E] px-3.5 py-3">
+              <span className="font-mono text-lg font-bold tracking-wider text-slate-900 dark:text-[#F4F4F5] tabular-nums select-all">
                 {generatedRecoveryCode}
               </span>
               <button
@@ -467,8 +467,8 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Mã PIN và mã khôi phục chỉ được lưu dưới dạng băm bảo mật <strong>SHA-256</strong>. Hãy lưu lại mã này ở nơi an toàn để mở khóa khi lỡ quên mã PIN mà không làm mất lịch dạy.
+            <p className="text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
+              Mã PIN và mã khôi phục chỉ được lưu dưới dạng băm bảo mật <strong className="text-slate-900 dark:text-[#F4F4F5]">SHA-256</strong>. Hãy lưu lại mã này ở nơi an toàn để mở khóa khi lỡ quên mã PIN mà không làm mất lịch dạy.
             </p>
           </div>
         </div>

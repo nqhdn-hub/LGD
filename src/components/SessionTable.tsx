@@ -1,8 +1,9 @@
 import React from 'react';
-import { StickyNote } from 'lucide-react';
+import { Check, StickyNote } from 'lucide-react';
 import type { Course, School, TeachingSession } from '../types/schedule';
-import { formatShortDate, getTodayISO } from '../utils/date';
+import { formatShortDate, getCurrentMinutes, getTodayISO } from '../utils/date';
 import { formatPeriodLabel, getDayLabel, getShiftBadgeClass, SHIFT_MAP } from '../utils/periods';
+import { isSessionTaught } from '../utils/scheduleEngine';
 
 export interface SessionTableDayGroup {
   date: string;
@@ -14,7 +15,9 @@ interface SessionTableProps {
   schoolMap: Map<string, School>;
   courseMap: Map<string, Course>;
   showCourseInfo?: boolean; // true for Week View (Tab 1), false for Course Detail (Tab 2)
+  showStatusColumn?: boolean; // 4th column (Tình trạng) for Course Detail (Tab 2)
   onSelectSession: (session: TeachingSession) => void;
+  onToggleSessionStatus?: (session: TeachingSession) => void;
   showEmptyRowLabel?: string; // e.g., "Trống" for empty days in Week View
 }
 
@@ -23,57 +26,93 @@ export const SessionTable: React.FC<SessionTableProps> = ({
   schoolMap,
   courseMap,
   showCourseInfo = true,
+  showStatusColumn = false,
   onSelectSession,
+  onToggleSessionStatus,
   showEmptyRowLabel = 'Trống',
 }) => {
   const todayISO = getTodayISO();
+  const nowMinutes = getCurrentMinutes();
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+    <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E]">
       <table className="w-full table-fixed border-collapse text-left">
         <thead>
-          <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            <th className="w-[58px] sm:w-[76px] py-2.5 pl-2.5 pr-1.5 font-semibold whitespace-nowrap">
+          <tr className="border-b border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/80 dark:bg-[#2C2C2E] text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
+            <th
+              className={`${
+                showStatusColumn ? 'w-[54px] sm:w-[76px]' : 'w-[58px] sm:w-[76px]'
+              } py-2.5 pl-2.5 pr-1 font-semibold whitespace-nowrap`}
+            >
               Thứ/Ngày
             </th>
-            <th className="py-2.5 px-2 font-semibold">Buổi dạy</th>
-            <th className="w-[74px] sm:w-[96px] py-2.5 pl-1 pr-2.5 text-right font-semibold whitespace-nowrap">
+            <th className={`py-2.5 ${showStatusColumn ? 'px-1.5' : 'px-2'} font-semibold`}>
+              {showStatusColumn ? 'Buổi dạy & Phòng' : 'Buổi dạy'}
+            </th>
+            <th
+              className={`${
+                showStatusColumn
+                  ? 'w-[54px] sm:w-[76px] py-2.5 px-1'
+                  : 'w-[74px] sm:w-[96px] py-2.5 pl-1 pr-2.5'
+              } text-right font-semibold whitespace-nowrap`}
+            >
               Tiến độ
             </th>
+            {showStatusColumn && (
+              <th className="w-[82px] sm:w-[98px] py-2.5 pl-1 pr-2.5 text-right font-semibold whitespace-nowrap">
+                Tình trạng
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
           {groups.map((group, groupIdx) => {
             const isToday = group.date === todayISO;
+            const isAltGroup = groupIdx % 2 === 1;
             const dow = new Date(`${group.date}T12:00:00`).getDay();
             const isLastGroup = groupIdx === groups.length - 1;
             const dayBorderClass = !isLastGroup
-              ? 'border-b border-slate-200/80 dark:border-slate-800'
+              ? 'border-b border-slate-200 dark:border-[#3F3F42]'
               : '';
 
-            const dayCell = (rowSpan = 1) => (
+            const dayBgClass = isToday
+              ? 'bg-blue-50/80 dark:bg-blue-950/40'
+              : isAltGroup
+              ? 'bg-slate-100/70 dark:bg-[#3A3A3C]'
+              : 'bg-white dark:bg-[#2C2C2E]';
+
+            const rowHoverClass = isToday
+              ? 'hover:bg-blue-100/60 active:bg-blue-100/80 dark:hover:bg-blue-900/40 dark:active:bg-blue-900/60'
+              : isAltGroup
+              ? 'hover:bg-slate-200/60 active:bg-blue-50/70 dark:hover:bg-[#48484A] dark:active:bg-blue-950/40'
+              : 'hover:bg-slate-50 active:bg-blue-50/60 dark:hover:bg-[#3A3A3C]/80 dark:active:bg-blue-950/30';
+
+            const dayCell = (rowSpan = 1, firstSession?: TeachingSession) => (
               <td
                 rowSpan={rowSpan}
-                className={`py-2.5 pl-2.5 pr-1.5 align-top border-r border-slate-100 dark:border-slate-800/70 ${dayBorderClass} ${
-                  isToday
-                    ? 'bg-blue-50/75 dark:bg-blue-950/35'
-                    : 'bg-slate-50/30 dark:bg-slate-950/20'
+                onClick={
+                  showStatusColumn && firstSession
+                    ? () => onSelectSession(firstSession)
+                    : undefined
+                }
+                className={`py-2.5 pl-2.5 pr-1 align-top border-r border-slate-200/70 dark:border-[#3F3F42] ${dayBorderClass} ${dayBgClass} ${
+                  showStatusColumn && firstSession ? 'cursor-pointer' : ''
                 }`}
               >
                 <div
                   className={`text-[11px] leading-tight whitespace-nowrap ${
                     isToday
                       ? 'font-semibold text-[#2563EB] dark:text-blue-400'
-                      : 'font-medium text-slate-500 dark:text-slate-400'
+                      : 'font-medium text-slate-500 dark:text-[#A1A1AA]'
                   }`}
                 >
                   {getDayLabel(dow)}
                 </div>
                 <div
-                  className={`mt-0.5 text-[13px] font-bold leading-tight tabular-nums whitespace-nowrap ${
+                  className={`mt-0.5 text-[12px] sm:text-[13px] font-bold leading-tight tabular-nums whitespace-nowrap ${
                     isToday
                       ? 'text-[#2563EB] dark:text-blue-400'
-                      : 'text-slate-900 dark:text-slate-100'
+                      : 'text-slate-900 dark:text-[#F4F4F5]'
                   }`}
                 >
                   {formatShortDate(group.date)}
@@ -83,16 +122,11 @@ export const SessionTable: React.FC<SessionTableProps> = ({
 
             if (group.sessions.length === 0) {
               return (
-                <tr
-                  key={group.date}
-                  className={`${dayBorderClass} ${
-                    isToday ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''
-                  }`}
-                >
+                <tr key={group.date} className={`${dayBorderClass} ${dayBgClass}`}>
                   {dayCell(1)}
                   <td
-                    colSpan={2}
-                    className="py-3 px-2.5 align-middle text-xs text-slate-400 dark:text-slate-500"
+                    colSpan={showStatusColumn ? 3 : 2}
+                    className="py-3 px-2.5 align-middle text-xs text-slate-400 dark:text-[#A1A1AA]"
                   >
                     {showEmptyRowLabel}
                   </td>
@@ -104,6 +138,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
               const isFirst = sesIdx === 0;
               const isLastSes = sesIdx === group.sessions.length - 1;
               const isOff = ses.status === 'off';
+              const isTaught = isSessionTaught(ses, todayISO, nowMinutes);
               const school = schoolMap.get(ses.schoolId);
               const course = ses.courseId ? courseMap.get(ses.courseId) : undefined;
               const shiftInfo = SHIFT_MAP[ses.shift];
@@ -113,28 +148,38 @@ export const SessionTable: React.FC<SessionTableProps> = ({
               );
               const rowBorderClass = isLastSes
                 ? dayBorderClass
-                : 'border-b border-slate-100 dark:border-slate-800/70';
+                : 'border-b border-slate-200/60 dark:border-[#3F3F42]/70';
+
+              const handleSelectKeyDown = (e: React.KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectSession(ses);
+                }
+              };
 
               return (
                 <tr
                   key={ses.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onSelectSession(ses)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectSession(ses);
-                    }
-                  }}
-                  className={`cursor-pointer transition-colors hover:bg-slate-50/90 active:bg-blue-50/60 dark:hover:bg-slate-800/50 dark:active:bg-blue-950/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
-                    isToday && !isOff ? 'bg-blue-50/35 dark:bg-blue-950/15' : ''
-                  }`}
+                  role={showStatusColumn ? undefined : 'button'}
+                  tabIndex={showStatusColumn ? undefined : 0}
+                  onClick={showStatusColumn ? undefined : () => onSelectSession(ses)}
+                  onKeyDown={showStatusColumn ? undefined : handleSelectKeyDown}
+                  className={`${
+                    showStatusColumn
+                      ? ''
+                      : 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500'
+                  } transition-colors ${dayBgClass} ${rowHoverClass}`}
                 >
-                  {isFirst && dayCell(group.sessions.length)}
+                  {isFirst && dayCell(group.sessions.length, group.sessions[0])}
 
-                  {/* Col 2: Buổi dạy */}
-                  <td className={`py-2.5 px-2 align-middle ${rowBorderClass}`}>
+                  {/* Col 2: Buổi dạy (& Phòng) */}
+                  <td
+                    role={showStatusColumn ? 'button' : undefined}
+                    tabIndex={showStatusColumn ? 0 : undefined}
+                    onClick={showStatusColumn ? () => onSelectSession(ses) : undefined}
+                    onKeyDown={showStatusColumn ? handleSelectKeyDown : undefined}
+                    className={`py-2.5 ${showStatusColumn ? 'px-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500' : 'px-2'} align-middle ${rowBorderClass}`}
+                  >
                     <div
                       className={`relative min-w-0 ${showCourseInfo ? 'pl-2.5' : ''} ${
                         isOff ? 'opacity-55' : ''
@@ -145,12 +190,12 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                           aria-hidden="true"
                           className="absolute left-0 top-0.5 bottom-0.5 w-[3px] rounded-full"
                           style={{
-                            backgroundColor: isOff ? '#94A3B8' : school?.color ?? '#2563EB',
+                            backgroundColor: isOff ? '#A1A1AA' : school?.color ?? '#2563EB',
                           }}
                         />
                       )}
 
-                      {/* Line 1: Shift badge + Period & Time + Room */}
+                      {/* Line 1: Shift badge + Period & Time (+ inline Room in Week View) */}
                       <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-tight tabular-nums">
                         <span
                           className={`inline-block rounded px-1.5 py-[1px] text-[10px] font-semibold ${getShiftBadgeClass(
@@ -161,15 +206,15 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                           {shiftInfo.shortLabel}
                         </span>
                         <span
-                          className={`text-slate-700 dark:text-slate-200 ${
+                          className={`text-slate-700 dark:text-[#F4F4F5] ${
                             showCourseInfo ? 'font-normal' : 'font-medium'
                           } ${isOff ? 'line-through' : ''}`}
                         >
                           {shortPeriod} · {ses.startTime}–{ses.endTime}
                         </span>
-                        {ses.room && (
+                        {!showStatusColumn && ses.room && (
                           <span
-                            className={`font-medium text-slate-600 dark:text-slate-300 ${
+                            className={`font-medium text-slate-600 dark:text-[#A1A1AA] ${
                               isOff ? 'line-through' : ''
                             }`}
                           >
@@ -178,46 +223,66 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                         )}
                       </div>
 
+                      {/* Room line in 4-column Course Detail */}
+                      {showStatusColumn && ses.room && (
+                        <div
+                          className={`mt-0.5 text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA] truncate ${
+                            isOff ? 'line-through' : ''
+                          }`}
+                        >
+                          Phòng {ses.room}
+                        </div>
+                      )}
+
                       {/* Line 2: Course info (Week view) or optional Note (Course detail) */}
                       {showCourseInfo ? (
                         <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-snug">
                           <span
-                            className={`text-[13px] font-semibold text-slate-900 dark:text-slate-100 ${
-                              isOff ? 'line-through text-slate-500 dark:text-slate-400' : ''
+                            className={`text-[13px] font-semibold text-slate-900 dark:text-[#F4F4F5] ${
+                              isOff ? 'line-through text-slate-500 dark:text-[#A1A1AA]' : ''
                             }`}
                           >
                             {ses.courseName}
                           </span>
-                          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          <span className="text-[11px] font-semibold text-slate-600 dark:text-[#A1A1AA]">
                             {ses.classCode}
                           </span>
-                          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                          <span className="text-[10px] font-medium text-slate-400 dark:text-[#A1A1AA]">
                             {ses.scheduleType === 'fixed' ? 'CĐ' : 'TG'}
                           </span>
                         </div>
                       ) : ses.note ? (
-                        <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          <StickyNote className="h-3 w-3 shrink-0 text-slate-400" />
+                        <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#A1A1AA]">
+                          <StickyNote className="h-3 w-3 shrink-0 text-slate-400 dark:text-[#A1A1AA]" />
                           <span className="truncate">{ses.note}</span>
                         </div>
                       ) : null}
                     </div>
                   </td>
 
-                  {/* Col 3: Tiến độ / Trạng thái */}
+                  {/* Col 3: Tiến độ */}
                   <td
-                    className={`py-2.5 pl-1 pr-2.5 align-middle text-right tabular-nums ${rowBorderClass}`}
+                    onClick={showStatusColumn ? () => onSelectSession(ses) : undefined}
+                    className={`py-2.5 ${
+                      showStatusColumn ? 'px-1 cursor-pointer' : 'pl-1 pr-2.5'
+                    } align-middle text-right tabular-nums ${rowBorderClass}`}
                   >
                     {isOff ? (
-                      <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 line-through whitespace-nowrap">
-                        Đã nghỉ
-                      </span>
+                      showStatusColumn ? (
+                        <span className="text-[11px] text-slate-400 dark:text-[#A1A1AA]/70 line-through">
+                          —
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-medium text-slate-400 dark:text-[#A1A1AA] line-through whitespace-nowrap">
+                          Đã nghỉ
+                        </span>
+                      )
                     ) : ses.courseId && ses.sessionNumber && course ? (
                       <div className="leading-tight">
-                        <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                        <div className="text-[11px] font-semibold text-slate-800 dark:text-[#F4F4F5] whitespace-nowrap">
                           Buổi {ses.sessionNumber}
                         </div>
-                        <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        <div className="mt-0.5 text-[10px] text-slate-500 dark:text-[#A1A1AA] whitespace-nowrap">
                           {ses.cumulativePeriods}/{course.totalPeriods}t
                         </div>
                         {ses.isMakeup && (
@@ -228,15 +293,59 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                       </div>
                     ) : (
                       <div className="leading-tight">
-                        <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                        <div className="text-[11px] font-semibold text-slate-700 dark:text-[#F4F4F5] whitespace-nowrap">
                           {ses.periodCount}t
                         </div>
-                        <div className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                        <div className="mt-0.5 text-[10px] text-slate-400 dark:text-[#A1A1AA] whitespace-nowrap">
                           {ses.isMakeup ? 'Dạy bù' : 'Lẻ'}
                         </div>
                       </div>
                     )}
                   </td>
+
+                  {/* Col 4: Tình trạng (Course Detail 4-column mode) */}
+                  {showStatusColumn && (
+                    <td
+                      onClick={isOff ? () => onSelectSession(ses) : undefined}
+                      className={`py-1.5 pl-1 pr-2.5 align-middle text-right ${rowBorderClass} ${
+                        isOff ? 'cursor-pointer' : ''
+                      }`}
+                    >
+                      {isOff ? (
+                        <span className="inline-block py-2 text-[11px] font-medium text-slate-400 dark:text-[#A1A1AA]/70 line-through opacity-75 whitespace-nowrap">
+                          Đã nghỉ
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleSessionStatus?.(ses);
+                          }}
+                          aria-pressed={isTaught}
+                          aria-label={
+                            isTaught
+                              ? `Đánh dấu buổi ${formatShortDate(ses.date)} là chưa dạy`
+                              : `Đánh dấu buổi ${formatShortDate(ses.date)} là đã dạy`
+                          }
+                          className="inline-flex min-h-[38px] w-full items-center justify-end rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+                        >
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] leading-none whitespace-nowrap border transition-colors ${
+                              isTaught
+                                ? 'font-semibold bg-emerald-50 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 dark:hover:bg-emerald-500/25'
+                                : 'font-medium bg-slate-100 text-slate-600 border-slate-200/80 hover:bg-slate-200/70 dark:bg-[#3A3A3C] dark:text-[#A1A1AA] dark:border-[#3F3F42] dark:hover:bg-[#48484A] dark:hover:text-[#F4F4F5]'
+                            }`}
+                          >
+                            {isTaught && (
+                              <Check className="h-3 w-3 shrink-0 stroke-[2.5]" aria-hidden="true" />
+                            )}
+                            <span>{isTaught ? 'Đã dạy' : 'Chưa dạy'}</span>
+                          </span>
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               );
             });

@@ -8,7 +8,7 @@ export const PWAInstallButton: React.FC = () => {
 
   if (isInstalled) {
     return (
-      <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+      <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-[#A1A1AA]">
         <Smartphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
         <span>Ứng dụng đang chạy ở chế độ cài đặt trên màn hình chính.</span>
       </div>
@@ -33,14 +33,14 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => setShowGuide((v) => !v)}
-        className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+        className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-4 py-2 text-xs font-medium text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] transition-colors cursor-pointer"
       >
         <Smartphone className="h-4 w-4 text-blue-600 dark:text-blue-400" />
         Hướng dẫn thêm vào màn hình chính ({isIOS ? 'Safari iOS' : 'Chrome Android'})
       </button>
 
       {showGuide && (
-        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-1">
+        <div className="rounded-xl bg-slate-50 dark:bg-[#1C1C1E] p-3.5 text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed space-y-1">
           {isIOS ? (
             <>
               <p>1. Chạm nút <strong>Chia sẻ</strong> ở thanh dưới Safari.</p>

@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Lock,
   Moon,
+  Settings,
   Sun,
 } from 'lucide-react';
 import type {
@@ -31,6 +32,7 @@ import {
   rescheduleCourseFromDate,
   restoreOffSession,
   sortSessions,
+  toggleSessionTaughtStatus,
   type CustomMakeupOption,
 } from './utils/scheduleEngine';
 import {
@@ -68,8 +70,9 @@ import { OffMakeupSheet } from './components/OffMakeupSheet';
 import { PinSetupSheet, type PinSetupSheetIntent } from './components/PinSetupSheet';
 import { RescheduleSheet } from './components/RescheduleSheet';
 import { ScheduleTab } from './components/ScheduleTab';
+import { SettingsTab } from './components/SettingsTab';
 import { StandaloneSessionSheet } from './components/StandaloneSessionSheet';
-import { StatsSettingsTab } from './components/StatsSettingsTab';
+import { StatsTab } from './components/StatsTab';
 
 export default function App() {
   const initialHadLocalRef = React.useRef<boolean>(hasStoredLocalData());
@@ -128,7 +131,7 @@ export default function App() {
     } catch {}
     const meta = document.getElementById('theme-color-meta');
     if (meta) {
-      meta.setAttribute('content', isDark ? '#0F172A' : '#F8FAFC');
+      meta.setAttribute('content', isDark ? '#1C1C1E' : '#F8FAFC');
     }
   }, [isDark]);
 
@@ -655,6 +658,25 @@ export default function App() {
     [notify]
   );
 
+  const handleToggleSessionStatus = useCallback(
+    (session: TeachingSession) => {
+      if (session.status === 'off') return;
+      const toggled = toggleSessionTaughtStatus(session);
+      setData((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) =>
+          s.id === session.id && s.status !== 'off' ? toggleSessionTaughtStatus(s) : s
+        ),
+      }));
+      notify(
+        toggled.status === 'completed'
+          ? 'Đã đánh dấu đã dạy.'
+          : 'Đã chuyển về chưa dạy.'
+      );
+    },
+    [notify]
+  );
+
   const handleDeleteSession = useCallback(
     (sessionId: string) => {
       setData((prev) => {
@@ -794,6 +816,7 @@ export default function App() {
     { id: 'schedule', label: 'Lịch dạy', icon: CalendarDays },
     { id: 'courses', label: 'Môn học', icon: BookOpen },
     { id: 'stats', label: 'Thống kê', icon: BarChart3 },
+    { id: 'settings', label: 'Cài đặt', icon: Settings },
   ];
 
   if (isLocked && data.appLock?.enabled) {
@@ -809,15 +832,15 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] text-slate-900 dark:text-slate-100 transition-colors duration-200">
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200">
       {/* Compact Sticky Top Header */}
-      <header className="sticky top-0 z-30 h-14 border-b border-slate-200/80 dark:border-slate-800/80 bg-[#F8FAFC]/90 dark:bg-[#0F172A]/90 backdrop-blur-md pt-safe">
+      <header className="sticky top-0 z-30 h-14 border-b border-slate-200/80 dark:border-[#3F3F42] bg-[#F8FAFC]/90 dark:bg-[#1C1C1E]/90 backdrop-blur-md pt-safe">
         <div className="mx-auto flex h-full max-w-5xl items-center justify-between px-4 sm:px-6">
           <div className="min-w-0 leading-tight">
             <h1 className="text-[17px] font-bold tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap">
               LGD HUNG
             </h1>
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 -mt-0.5 whitespace-nowrap">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] -mt-0.5 whitespace-nowrap">
               Lịch giảng dạy
             </p>
           </div>
@@ -829,7 +852,7 @@ export default function App() {
                 onClick={handleLockNow}
                 aria-label="Khóa ứng dụng ngay"
                 title="Khóa ứng dụng ngay"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors cursor-pointer"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
               >
                 <Lock className="h-[18px] w-[18px]" />
               </button>
@@ -838,7 +861,7 @@ export default function App() {
               type="button"
               onClick={() => setIsDark((v) => !v)}
               aria-label={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 text-slate-700 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors cursor-pointer"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] text-slate-700 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
             >
               {isDark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
             </button>
@@ -882,6 +905,7 @@ export default function App() {
             selectedCourseId={selectedCourseId}
             onSelectCourseId={setSelectedCourseId}
             onSelectSession={(ses) => setEditingSessionId(ses.id)}
+            onToggleSessionStatus={handleToggleSessionStatus}
             onOpenCreateCourse={() => {
               setEditingCourse(null);
               setDuplicateCourse(null);
@@ -907,8 +931,7 @@ export default function App() {
         )}
 
         {activeTab === 'stats' && (
-          <StatsSettingsTab
-            data={data}
+          <StatsTab
             schools={data.schools}
             courses={data.courses}
             sessions={data.sessions}
@@ -917,6 +940,20 @@ export default function App() {
             onStatYearChange={setStatYear}
             statSemester={statSemester}
             onStatSemesterChange={setStatSemester}
+            onOpenCourseDetail={(courseId) => {
+              setSelectedCourseId(courseId);
+              setActiveTab('courses');
+            }}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsTab
+            data={data}
+            schools={data.schools}
+            courses={data.courses}
+            sessions={data.sessions}
+            availableAcademicYears={availableAcademicYears}
             onAddAcademicYear={handleAddAcademicYear}
             onDeleteAcademicYear={handleDeleteAcademicYear}
             onAddSchool={handleAddSchool}
@@ -972,12 +1009,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Compact Fixed 3-Tab Bottom Navigation Bar */}
+      {/* Compact Fixed 4-Tab Bottom Navigation Bar */}
       <nav
         aria-label="Điều hướng chính"
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md pb-safe"
+        className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200/90 dark:border-[#3F3F42] bg-white/95 dark:bg-[#2C2C2E]/95 backdrop-blur-md pb-safe"
       >
-        <div className="mx-auto grid max-w-5xl grid-cols-3 h-[58px]">
+        <div className="mx-auto grid max-w-5xl grid-cols-4 h-[58px]">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -992,7 +1029,7 @@ export default function App() {
                 className={`flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                   active
                     ? 'text-blue-600 dark:text-blue-400'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
                 }`}
               >
                 <Icon className="h-5 w-5" />
@@ -1009,7 +1046,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 dark:bg-slate-100 px-4 py-2.5 text-xs font-medium text-white dark:text-slate-900 shadow-lg whitespace-nowrap animate-fade-in"
+          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 dark:bg-[#F4F4F5] px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg whitespace-nowrap animate-fade-in"
         >
           {toast}
         </div>

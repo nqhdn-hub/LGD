@@ -38,17 +38,17 @@ export const SessionCard: React.FC<SessionCardProps> = ({
     <button
       type="button"
       onClick={onClick}
-      className={`group relative w-full text-left rounded-2xl bg-white dark:bg-slate-900 p-3.5 pl-4 transition-colors cursor-pointer active:scale-[0.995] ${
+      className={`group relative w-full text-left rounded-2xl bg-white dark:bg-[#2C2C2E] p-3.5 pl-4 transition-colors cursor-pointer active:scale-[0.995] ${
         highlightUpcoming && !isOff
           ? 'border border-blue-500 dark:border-blue-500 ring-1 ring-blue-500/15'
-          : 'border border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+          : 'border border-slate-200/90 dark:border-[#3F3F42] hover:border-slate-300 dark:hover:border-[#52525B]'
       } ${isOff ? 'opacity-60' : ''}`}
     >
       {/* Thin vertical school color bar on the left */}
       <span
         aria-hidden="true"
         className="absolute left-2 top-3 bottom-3 w-[3px] rounded-full"
-        style={{ backgroundColor: isOff ? '#94A3B8' : schoolColor }}
+        style={{ backgroundColor: isOff ? '#A1A1AA' : schoolColor }}
       />
 
       <div className="flex items-start justify-between gap-2">
@@ -57,57 +57,57 @@ export const SessionCard: React.FC<SessionCardProps> = ({
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums">
             {showDateLabel && (
               <>
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                <span className="font-semibold text-slate-900 dark:text-[#F4F4F5]">
                   {showDateLabel}
                 </span>
-                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">·</span>
               </>
             )}
-            <span className={`font-semibold ${isOff ? 'text-slate-500 line-through' : shiftTextClass}`}>
+            <span className={`font-semibold ${isOff ? 'text-slate-500 dark:text-[#A1A1AA] line-through' : shiftTextClass}`}>
               {shiftInfo.shortLabel}
             </span>
-            <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-            <span className={`text-slate-600 dark:text-slate-300 ${isOff ? 'line-through' : ''}`}>
+            <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">·</span>
+            <span className={`text-slate-600 dark:text-[#A1A1AA] ${isOff ? 'line-through' : ''}`}>
               {formatPeriodLabel(session.startPeriod, session.endPeriod)} ({session.startTime} – {session.endTime})
             </span>
           </div>
 
           {/* Row 2: Course Name */}
           <h3
-            className={`mt-1 text-[15px] font-semibold leading-snug text-slate-900 dark:text-slate-100 ${
-              isOff ? 'line-through text-slate-500 dark:text-slate-400' : ''
+            className={`mt-1 text-[15px] font-semibold leading-snug text-slate-900 dark:text-[#F4F4F5] ${
+              isOff ? 'line-through text-slate-500 dark:text-[#A1A1AA]' : ''
             }`}
           >
             {session.courseName}
           </h3>
 
           {/* Row 3: Class Code - Room */}
-          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
-            <span className="font-semibold text-slate-800 dark:text-slate-200">
+          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600 dark:text-[#A1A1AA]">
+            <span className="font-semibold text-slate-800 dark:text-[#F4F4F5]">
               {session.classCode}
             </span>
             {session.room && (
               <>
-                <span className="text-slate-400" aria-hidden="true">-</span>
+                <span className="text-slate-400 dark:text-[#A1A1AA]" aria-hidden="true">-</span>
                 <span>Phòng {session.room}</span>
               </>
             )}
             {session.isMakeup && !isOff && (
               <>
-                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">·</span>
                 <span className="font-medium text-amber-700 dark:text-amber-300">Dạy bù</span>
               </>
             )}
             {isOff && (
               <>
-                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">·</span>
                 <span className="font-semibold text-rose-600 dark:text-rose-400">Nghỉ</span>
               </>
             )}
           </div>
 
           {/* Row 4: School + Schedule Type + Progress */}
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-[#A1A1AA]">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="truncate font-medium" style={{ color: isOff ? undefined : schoolColor }}>
                 {school?.name ?? 'Chưa phân trường'}
@@ -117,12 +117,12 @@ export const SessionCard: React.FC<SessionCardProps> = ({
             </div>
 
             {!isOff && session.courseId && session.sessionNumber && totalCoursePeriods ? (
-              <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
+              <span className="shrink-0 tabular-nums text-slate-500 dark:text-[#A1A1AA]">
                 Buổi {session.sessionNumber}/{totalSessions ?? session.sessionNumber} ·{' '}
                 {session.cumulativePeriods}/{totalCoursePeriods} tiết
               </span>
             ) : !isOff ? (
-              <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
+              <span className="shrink-0 tabular-nums text-slate-500 dark:text-[#A1A1AA]">
                 {session.periodCount} tiết{session.isStandalone ? ' · Lẻ' : ''}
               </span>
             ) : null}
@@ -130,8 +130,8 @@ export const SessionCard: React.FC<SessionCardProps> = ({
 
           {/* Row 5: Optional note */}
           {session.note && (
-            <div className="mt-2 flex items-start gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800/80 pt-1.5">
-              <StickyNote className="h-3.5 w-3.5 mt-0.5 shrink-0 text-slate-400" />
+            <div className="mt-2 flex items-start gap-1.5 text-[11px] text-slate-500 dark:text-[#A1A1AA] border-t border-slate-100 dark:border-[#3F3F42] pt-1.5">
+              <StickyNote className="h-3.5 w-3.5 mt-0.5 shrink-0 text-slate-400 dark:text-[#A1A1AA]" />
               <span className="line-clamp-1">{session.note}</span>
             </div>
           )}

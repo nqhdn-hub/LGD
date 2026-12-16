@@ -7,6 +7,7 @@ import {
   inferAcademicTerm,
   normalizeAcademicYear,
 } from '../utils/academic';
+import { isSessionElapsed, isSessionTaught } from '../utils/scheduleEngine';
 import { AcademicTermPicker } from './AcademicTermPicker';
 import { BottomSheet } from './BottomSheet';
 import { ShiftPeriodPicker, type ShiftTimeValue } from './ShiftPeriodPicker';
@@ -62,7 +63,13 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
     setDate(session.date);
     setRoom(session.room);
     setNote(session.note ?? '');
-    setStatus(session.status);
+    setStatus(
+      session.status === 'off'
+        ? 'off'
+        : isSessionTaught(session)
+        ? 'completed'
+        : 'scheduled'
+    );
     setAcademicYear(session.academicYear?.trim() || inferred.academicYear);
     setSemester(session.semester || inferred.semester);
     setShiftVal({
@@ -90,12 +97,16 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
             normalizeAcademicYear(academicYear) || inferAcademicTerm(date).academicYear,
           semester,
         };
+    const nextStatus = isOff ? 'off' : status;
+    const elapsedAfterEdit = isSessionElapsed({ date, endTime: shiftVal.endTime });
     const updated: TeachingSession = {
       ...session,
       date,
       room: room.trim(),
       note: note.trim() || undefined,
-      status: isOff ? 'off' : status,
+      status: nextStatus,
+      manualUntaught:
+        nextStatus === 'scheduled' && elapsedAfterEdit ? true : undefined,
       academicYear: resolvedTerm.academicYear,
       semester: resolvedTerm.semester,
       shift: shiftVal.shift,
@@ -127,7 +138,7 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] text-sm font-medium text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#3A3A3C] cursor-pointer"
           >
             Hủy
           </button>
@@ -153,7 +164,7 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
                 onRestoreOff(session.id);
                 onClose();
               }}
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 cursor-pointer"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg bg-white dark:bg-[#2C2C2E] border border-rose-200 dark:border-rose-800 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-[#3A3A3C] cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Khôi phục
@@ -164,18 +175,18 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
         {/* Date + Room */}
         <div className="grid grid-cols-2 gap-3">
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Ngày dạy
             </span>
             <input
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Phòng học
             </span>
             <input
@@ -183,7 +194,7 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
               placeholder="VD: A204"
               value={room}
               onChange={(e) => setRoom(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </label>
         </div>
@@ -205,10 +216,10 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
 
         {/* Shared 3-Shift Quick Picker */}
         <div className="space-y-1.5">
-          <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Ca dạy & Tiết học
           </span>
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 p-3">
+          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/60 dark:bg-[#1C1C1E] p-3">
             <ShiftPeriodPicker value={shiftVal} onChange={setShiftVal} />
           </div>
           {course && !isOff && periodChanged && (
@@ -221,28 +232,28 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
         {/* Status toggle (if not off) */}
         {!isOff && (
           <div>
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Trạng thái buổi dạy
             </span>
-            <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+            <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-[#1C1C1E] p-1">
               <button
                 type="button"
                 onClick={() => setStatus('scheduled')}
                 className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   status === 'scheduled'
-                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'bg-white dark:bg-[#3A3A3C] text-slate-900 dark:text-[#F4F4F5] shadow-sm'
+                    : 'text-slate-500 dark:text-[#A1A1AA]'
                 }`}
               >
-                Theo lịch
+                Chưa dạy
               </button>
               <button
                 type="button"
                 onClick={() => setStatus('completed')}
                 className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   status === 'completed'
-                    ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-sm'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'bg-white dark:bg-[#3A3A3C] text-emerald-600 dark:text-emerald-400 shadow-sm'
+                    : 'text-slate-500 dark:text-[#A1A1AA]'
                 }`}
               >
                 Đã dạy xong
@@ -253,7 +264,7 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
 
         {/* Quick Lesson Note */}
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Ghi chú bài giảng
           </span>
           <textarea
@@ -261,12 +272,12 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
             placeholder="Nội dung đã dạy, dặn dò sinh viên..."
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
+            className="w-full rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 py-2.5 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
           />
         </label>
 
         {/* Actions: Report Off + Auto Makeup / Delete */}
-        <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 flex flex-wrap items-center justify-between gap-2">
           {!isOff ? (
             <button
               type="button"
@@ -297,7 +308,7 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="min-h-[34px] rounded-lg px-2 text-xs text-slate-500 cursor-pointer"
+                className="min-h-[34px] rounded-lg px-2 text-xs text-slate-500 dark:text-[#A1A1AA] cursor-pointer"
               >
                 Hủy
               </button>

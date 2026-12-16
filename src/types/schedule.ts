@@ -58,6 +58,7 @@ export interface TeachingSession {
   startTime: string; // HH:mm
   endTime: string; // HH:mm
   status: SessionStatus;
+  manualUntaught?: boolean;
   sessionNumber?: number; // 1..N for active sessions of a course
   cumulativePeriods?: number; // running total for active sessions of a course
   note?: string;
@@ -88,5 +89,5 @@ export interface AppData {
   appLock?: AppLockConfig;
 }
 
-export type AppTab = 'schedule' | 'courses' | 'stats';
+export type AppTab = 'schedule' | 'courses' | 'stats' | 'settings';
 export type CalendarMode = 'week' | 'month';

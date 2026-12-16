@@ -69,7 +69,7 @@ export const AcademicTermPicker: React.FC<AcademicTermPickerProps> = ({
     <div className="space-y-2.5">
       <div className="grid grid-cols-2 gap-3">
         <div className="block">
-          <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-medium text-slate-700 dark:text-slate-300">
+          <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             <span>Năm học</span>
             <button
               type="button"
@@ -105,7 +105,7 @@ export const AcademicTermPicker: React.FC<AcademicTermPickerProps> = ({
                 onChange({ academicYear: e.target.value, semester });
               }
             }}
-            className={`w-full ${inputHeight} rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20`}
+            className={`w-full ${inputHeight} rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20`}
           >
             {yearOptions.map((y) => (
               <option key={y} value={y}>
@@ -117,7 +117,7 @@ export const AcademicTermPicker: React.FC<AcademicTermPickerProps> = ({
         </div>
 
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Học kỳ
           </span>
           <select
@@ -125,7 +125,7 @@ export const AcademicTermPicker: React.FC<AcademicTermPickerProps> = ({
             onChange={(e) =>
               onChange({ academicYear, semester: e.target.value as SemesterType })
             }
-            className={`w-full ${inputHeight} rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20`}
+            className={`w-full ${inputHeight} rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20`}
           >
             {SEMESTER_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -166,7 +166,7 @@ export const AcademicTermPicker: React.FC<AcademicTermPickerProps> = ({
                   handleConfirmInput();
                 }
               }}
-              className="min-w-0 flex-1 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="min-w-0 flex-1 min-h-[38px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
             <button
               type="button"
@@ -183,7 +183,7 @@ export const AcademicTermPicker: React.FC<AcademicTermPickerProps> = ({
 
           {suggestedYears.length > 0 && (
             <div className="space-y-1.5">
-              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span className="block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                 Chọn nhanh:
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -192,7 +192,7 @@ export const AcademicTermPicker: React.FC<AcademicTermPickerProps> = ({
                     key={y}
                     type="button"
                     onClick={() => commitNewYear(y)}
-                    className="min-h-[30px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200 hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                    className="min-h-[30px] rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] px-2.5 text-xs font-semibold tabular-nums text-slate-700 dark:text-[#F4F4F5] hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-400 transition-colors cursor-pointer"
                   >
                     + {y}
                   </button>

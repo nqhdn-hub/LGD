@@ -99,7 +99,7 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] text-sm font-medium text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#3A3A3C] cursor-pointer"
           >
             Hủy
           </button>
@@ -120,8 +120,8 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
           </div>
         )}
 
-        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-          Buổi ngày <strong className="text-slate-800 dark:text-slate-200">{formatFullDate(session.date)}</strong> ({SHIFT_MAP[session.shift].shortLabel} · {formatPeriodLabel(session.startPeriod, session.endPeriod)}, {session.periodCount} tiết) sẽ chuyển sang trạng thái <strong className="text-rose-600 dark:text-rose-400">Nghỉ</strong>. Chọn phương án tạo buổi bù:
+        <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+          Buổi ngày <strong className="text-slate-800 dark:text-[#F4F4F5]">{formatFullDate(session.date)}</strong> ({SHIFT_MAP[session.shift].shortLabel} · {formatPeriodLabel(session.startPeriod, session.endPeriod)}, {session.periodCount} tiết) sẽ chuyển sang trạng thái <strong className="text-rose-600 dark:text-rose-400">Nghỉ</strong>. Chọn phương án tạo buổi bù:
         </p>
 
         {/* Option A: Auto push to end */}
@@ -134,7 +134,7 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
           className={`w-full text-left rounded-2xl border p-3.5 transition-colors cursor-pointer ${
             option === 'auto'
               ? 'border-blue-600 bg-blue-50/70 dark:border-blue-500 dark:bg-blue-950/35'
-              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+              : 'border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#1C1C1E] hover:bg-slate-50 dark:hover:bg-[#3A3A3C]/50'
           }`}
         >
           <div className="flex items-start gap-3">
@@ -142,7 +142,7 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
               className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
                 option === 'auto'
                   ? 'border-blue-600 dark:border-blue-400'
-                  : 'border-slate-300 dark:border-slate-600'
+                  : 'border-slate-300 dark:border-[#52525B]'
               }`}
             >
               {option === 'auto' && (
@@ -150,11 +150,11 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
               )}
             </span>
             <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-[#F4F4F5]">
                 <CalendarPlus className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
                 Tự động đẩy xuống cuối
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
                 Sinh thêm 1 buổi bù cùng số tiết ({session.periodCount} tiết) vào ngày học kế tiếp sau buổi cuối cùng của môn.
               </p>
               {projectedAuto && (
@@ -172,7 +172,7 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
           className={`rounded-2xl border transition-colors ${
             option === 'custom'
               ? 'border-blue-600 bg-blue-50/40 dark:border-blue-500 dark:bg-blue-950/25'
-              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+              : 'border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#1C1C1E]'
           }`}
         >
           <button
@@ -188,7 +188,7 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
                 className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
                   option === 'custom'
                     ? 'border-blue-600 dark:border-blue-400'
-                    : 'border-slate-300 dark:border-slate-600'
+                    : 'border-slate-300 dark:border-[#52525B]'
                 }`}
               >
                 {option === 'custom' && (
@@ -196,11 +196,11 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
                 )}
               </span>
               <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-[#F4F4F5]">
                   <CalendarClock className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
                   Chọn ngày & ca dạy bù cụ thể
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
                   Tự chọn ngày, ca/tiết và phòng dạy bù; hệ thống tự sắp xếp lại thứ tự buổi và số tiết lũy kế.
                 </p>
               </div>
@@ -211,18 +211,18 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
             <div className="border-t border-blue-200/70 dark:border-blue-900/50 px-3.5 pb-3.5 pt-3 space-y-3">
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  <span className="mb-1 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
                     Ngày dạy bù
                   </span>
                   <input
                     type="date"
                     value={customDate}
                     onChange={(e) => setCustomDate(e.target.value)}
-                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  <span className="mb-1 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
                     Phòng học
                   </span>
                   <input
@@ -230,12 +230,12 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
                     placeholder="VD: A204"
                     value={customRoom}
                     onChange={(e) => setCustomRoom(e.target.value)}
-                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </label>
               </div>
 
-              <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-950/70 p-2.5">
+              <div className="rounded-xl border border-slate-200/90 dark:border-[#3F3F42] bg-white dark:bg-[#1C1C1E] p-2.5">
                 <ShiftPeriodPicker value={shiftVal} onChange={setShiftVal} />
               </div>
 

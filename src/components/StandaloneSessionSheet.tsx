@@ -125,7 +125,7 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] text-sm font-medium text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#3A3A3C] cursor-pointer"
           >
             Hủy
           </button>
@@ -148,7 +148,7 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
 
         <div className="grid grid-cols-2 gap-3">
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Ngày dạy
             </span>
             <input
@@ -163,11 +163,11 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
                   setSemester(inferred.semester);
                 }
               }}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
             />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Phòng học
             </span>
             <input
@@ -175,7 +175,7 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
               placeholder="VD: C102"
               value={room}
               onChange={(e) => setRoom(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
             />
           </label>
         </div>
@@ -192,13 +192,13 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
         />
 
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Trường dạy
           </span>
           <select
             value={schoolId}
             onChange={(e) => setSchoolId(e.target.value)}
-            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
           >
             {schools.map((sc) => (
               <option key={sc.id} value={sc.id}>
@@ -209,17 +209,17 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
         </label>
 
         <div>
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Kiểu lịch
           </span>
-          <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+          <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-[#1C1C1E] p-1">
             <button
               type="button"
               onClick={() => setScheduleType('fixed')}
               className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 scheduleType === 'fixed'
-                  ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-[#A1A1AA]'
               }`}
             >
               Cố định
@@ -229,8 +229,8 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
               onClick={() => setScheduleType('visiting')}
               className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 scheduleType === 'visiting'
-                  ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-[#A1A1AA]'
               }`}
             >
               Thỉnh giảng
@@ -240,7 +240,7 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
 
         <div className="grid grid-cols-5 gap-3">
           <label className="block col-span-3">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Tên môn học
             </span>
             <input
@@ -248,11 +248,11 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
               placeholder="VD: Ôn tập SQL"
               value={courseName}
               onChange={(e) => setCourseName(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
             />
           </label>
           <label className="block col-span-2">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Mã lớp
             </span>
             <input
@@ -260,22 +260,22 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
               placeholder="QT23B"
               value={classCode}
               onChange={(e) => setClassCode(e.target.value.toUpperCase())}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm font-semibold uppercase text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm font-semibold uppercase text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
             />
           </label>
         </div>
 
         <div className="space-y-1.5">
-          <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Ca dạy & Tiết học
           </span>
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 p-3">
+          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/60 dark:bg-[#1C1C1E] p-3">
             <ShiftPeriodPicker value={shiftVal} onChange={setShiftVal} />
           </div>
         </div>
 
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Ghi chú (tùy chọn)
           </span>
           <input
@@ -283,7 +283,7 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
             placeholder="VD: Dạy thay cô Lan"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
           />
         </label>
       </form>

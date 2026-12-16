@@ -35,6 +35,7 @@ interface CoursesTabProps {
   selectedCourseId: string | null;
   onSelectCourseId: (id: string | null) => void;
   onSelectSession: (session: TeachingSession) => void;
+  onToggleSessionStatus: (session: TeachingSession) => void;
   onOpenCreateCourse: () => void;
   onOpenCreateStandalone: () => void;
   onOpenEditCourse: (course: Course) => void;
@@ -55,6 +56,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   selectedCourseId,
   onSelectCourseId,
   onSelectSession,
+  onToggleSessionStatus,
   onOpenCreateCourse,
   onOpenCreateStandalone,
   onOpenEditCourse,
@@ -116,7 +118,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               setConfirmDeleteCourseId(null);
               onSelectCourseId(null);
             }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 -ml-1.5 px-2 text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-1.5 -ml-1.5 px-2 text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="h-4 w-4 shrink-0" />
             Danh sách môn học
@@ -125,7 +127,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           <button
             type="button"
             onClick={() => onOpenDuplicateCourse(selectedCourse)}
-            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Copy className="h-3.5 w-3.5 shrink-0" />
             Nhân bản môn
@@ -133,7 +135,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         </div>
 
         {/* Course Summary Card */}
-        <div className="relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 pl-5 space-y-3.5">
+        <div className="relative rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 pl-5 space-y-3.5">
           <span
             aria-hidden="true"
             className="absolute left-2.5 top-4 bottom-4 w-[3px] rounded-full"
@@ -142,17 +144,17 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                <span className="font-semibold text-slate-900 dark:text-[#F4F4F5]">
                   {selectedCourse.classCode}
                 </span>
-                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">·</span>
                 <span className="font-medium" style={{ color: school?.color ?? '#2563EB' }}>
                   {school?.name ?? 'Chưa phân trường'}
                 </span>
-                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-                <span className="text-slate-500 dark:text-slate-400">{typeLabel}</span>
+                <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">·</span>
+                <span className="text-slate-500 dark:text-[#A1A1AA]">{typeLabel}</span>
               </div>
-              <h2 className="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+              <h2 className="mt-1 text-lg font-semibold text-slate-900 dark:text-[#F4F4F5] leading-snug">
                 {selectedCourse.name}
               </h2>
             </div>
@@ -162,7 +164,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 type="button"
                 onClick={() => onOpenEditCourse(selectedCourse)}
                 aria-label="Sửa thông tin môn"
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] cursor-pointer"
               >
                 <Pencil className="h-4 w-4" />
               </button>
@@ -170,7 +172,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 type="button"
                 onClick={() => setConfirmDeleteCourseId(selectedCourse.id)}
                 aria-label="Xóa môn học"
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -186,7 +188,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteCourseId(null)}
-                  className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800 cursor-pointer"
+                  className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] hover:bg-white/60 dark:hover:bg-[#3A3A3C] cursor-pointer"
                 >
                   Hủy
                 </button>
@@ -208,14 +210,14 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           {/* Progress Bar */}
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between text-xs tabular-nums">
-              <span className="font-medium text-slate-700 dark:text-slate-200">
+              <span className="font-medium text-slate-700 dark:text-[#F4F4F5]">
                 Tiến độ: {progress.taughtPeriods}/{selectedCourse.totalPeriods} tiết ({progress.percent}%)
               </span>
-              <span className="text-slate-500 dark:text-slate-400">
+              <span className="text-slate-500 dark:text-[#A1A1AA]">
                 Còn {progress.remainingPeriods} tiết
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#3A3A3C]">
               <div
                 className="h-full rounded-full bg-blue-600 transition-all duration-300"
                 style={{ width: `${progress.percent}%` }}
@@ -224,26 +226,26 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           </div>
 
           {/* Dates & Weekly Pattern */}
-          <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1 pt-0.5 tabular-nums">
+          <div className="text-xs text-slate-500 dark:text-[#A1A1AA] space-y-1 pt-0.5 tabular-nums">
             <p>
               Năm học:{' '}
-              <span className="font-medium text-slate-700 dark:text-slate-200">
+              <span className="font-medium text-slate-700 dark:text-[#F4F4F5]">
                 {getCourseAcademicTerm(selectedCourse).academicYear}
               </span>
               <span className="mx-2" aria-hidden="true">·</span>
-              <span className="font-medium text-slate-700 dark:text-slate-200">
+              <span className="font-medium text-slate-700 dark:text-[#F4F4F5]">
                 {getSemesterLabel(getCourseAcademicTerm(selectedCourse).semester)}
               </span>
             </p>
             <p>
-              Bắt đầu: <span className="font-medium text-slate-700 dark:text-slate-200">{formatFullDate(selectedCourse.startDate)}</span>
+              Bắt đầu: <span className="font-medium text-slate-700 dark:text-[#F4F4F5]">{formatFullDate(selectedCourse.startDate)}</span>
               <span className="mx-2" aria-hidden="true">·</span>
-              Dự kiến kết thúc: <span className="font-medium text-slate-700 dark:text-slate-200">{formatFullDate(progress.endDate)}</span>
+              Dự kiến kết thúc: <span className="font-medium text-slate-700 dark:text-[#F4F4F5]">{formatFullDate(progress.endDate)}</span>
             </p>
             {selectedCourse.weeklySlots.length > 0 && (
               <p>
                 Lịch tuần:{' '}
-                <span className="text-slate-700 dark:text-slate-200">
+                <span className="text-slate-700 dark:text-[#F4F4F5]">
                   {selectedCourse.weeklySlots
                     .map((sl) => {
                       const fmt = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
@@ -276,12 +278,12 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
         {/* Full Session List */}
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5]">
               Danh sách các buổi ({progress.activeCount} buổi học)
             </h3>
-            <span className="text-[11px] text-slate-400 dark:text-slate-500">
-              Chạm để sửa ca / nghỉ bù
+            <span className="text-[11px] text-slate-400 dark:text-[#A1A1AA]">
+              Chạm tình trạng để đánh dấu · chạm hàng để sửa
             </span>
           </div>
 
@@ -302,7 +304,9 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                   schoolMap={schoolMap}
                   courseMap={courseMap}
                   showCourseInfo={false}
+                  showStatusColumn
                   onSelectSession={onSelectSession}
+                  onToggleSessionStatus={onToggleSessionStatus}
                 />
               );
             })()
@@ -321,21 +325,21 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
       {/* Quick Search + Filters */}
       <div className="space-y-2.5">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-[#A1A1AA]" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm theo tên môn hoặc mã lớp..."
             aria-label="Tìm theo tên môn hoặc mã lớp"
-            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-9 pr-9 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] pl-9 pr-9 text-sm text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 dark:placeholder:text-[#A1A1AA] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Xóa từ khóa tìm kiếm"
-              className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-[#A1A1AA] dark:hover:bg-[#2C2C2E] dark:hover:text-[#F4F4F5] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -348,7 +352,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             value={yearFilter}
             onChange={(e) => onYearFilterChange(e.target.value)}
             aria-label="Lọc theo năm học"
-            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           >
             <option value="all">Tất cả năm học</option>
             {yearOptions.map((y) => (
@@ -362,7 +366,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             value={semesterFilter}
             onChange={(e) => onSemesterFilterChange(e.target.value as 'all' | SemesterType)}
             aria-label="Lọc theo học kỳ"
-            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           >
             <option value="all">Tất cả học kỳ</option>
             {SEMESTER_OPTIONS.map((opt) => (
@@ -380,7 +384,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             className={`min-h-[36px] shrink-0 rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               schoolFilter === 'all'
                 ? 'bg-blue-600 text-white'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                : 'bg-white dark:bg-[#2C2C2E] border border-slate-200 dark:border-[#3F3F42] text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-50 dark:hover:bg-[#3A3A3C]'
             }`}
           >
             Tất cả trường
@@ -393,7 +397,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               className={`min-h-[36px] shrink-0 rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                 schoolFilter === sc.id
                   ? 'bg-blue-600 text-white'
-                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  : 'bg-white dark:bg-[#2C2C2E] border border-slate-200 dark:border-[#3F3F42] text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-50 dark:hover:bg-[#3A3A3C]'
               }`}
             >
               <span
@@ -405,7 +409,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           ))}
         </div>
 
-        <div className="inline-grid grid-cols-3 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 p-1">
+        <div className="inline-grid grid-cols-3 rounded-xl bg-slate-200/70 dark:bg-[#2C2C2E] p-1">
           {[
             { id: 'all' as const, label: 'Tất cả' },
             { id: 'fixed' as const, label: 'Cố định' },
@@ -417,8 +421,8 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               onClick={() => setTypeFilter(item.id)}
               className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 typeFilter === item.id
-                  ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
               }`}
             >
               {item.label}
@@ -429,10 +433,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
       {/* Compact 4-Column Minimalist Table */}
       {filteredCourses.length > 0 ? (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E]">
           <table className="w-full table-fixed border-collapse text-left">
             <thead>
-              <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <tr className="border-b border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/80 dark:bg-[#2C2C2E] text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
                 <th className="py-2.5 pl-3.5 pr-2 font-semibold">Môn &amp; Lớp</th>
                 <th className="w-[74px] sm:w-[104px] py-2.5 px-1.5 text-right font-semibold whitespace-nowrap">
                   Tiến độ
@@ -443,7 +447,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 <th className="w-[28px] sm:w-[36px] py-2.5 pr-2 pl-0" aria-label="Chi tiết" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <tbody className="divide-y divide-slate-100 dark:divide-[#3F3F42]">
               {filteredCourses.map((course) => {
                 const school = schoolMap.get(course.schoolId);
                 const progress = getCourseProgress(course, sessions);
@@ -461,21 +465,21 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                         onSelectCourseId(course.id);
                       }
                     }}
-                    className="group cursor-pointer transition-colors hover:bg-slate-50/90 active:bg-blue-50/60 dark:hover:bg-slate-800/50 dark:active:bg-blue-950/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                    className="group cursor-pointer transition-colors hover:bg-slate-50/90 active:bg-blue-50/60 dark:hover:bg-[#3A3A3C]/70 dark:active:bg-blue-950/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                   >
                     {/* Col 1: Môn & Lớp */}
                     <td className="py-3 pl-3.5 pr-2 align-middle">
                       <div className="min-w-0">
-                        <div className="text-[13px] sm:text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100 line-clamp-2">
+                        <div className="text-[13px] sm:text-sm font-semibold leading-snug text-slate-900 dark:text-[#F4F4F5] line-clamp-2">
                           {course.name}
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-tight text-slate-500 dark:text-slate-400">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
                           <span
                             className="h-2 w-2 rounded-full shrink-0"
                             style={{ backgroundColor: school?.color ?? '#2563EB' }}
                             aria-hidden="true"
                           />
-                          <span className="font-semibold text-slate-700 dark:text-slate-200">
+                          <span className="font-semibold text-slate-700 dark:text-[#F4F4F5]">
                             {course.classCode}
                           </span>
                           <span aria-hidden="true">·</span>
@@ -501,10 +505,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
                     {/* Col 2: Tiến độ */}
                     <td className="py-3 px-1.5 align-middle text-right">
-                      <div className="text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+                      <div className="text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5]">
                         {progress.taughtPeriods}/{course.totalPeriods}
                       </div>
-                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#3A3A3C]">
                         <div
                           className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
                           style={{ width: `${progress.percent}%` }}
@@ -514,14 +518,14 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
                     {/* Col 3: Kết thúc */}
                     <td className="py-3 px-1 align-middle text-center">
-                      <span className="text-xs font-medium tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      <span className="text-xs font-medium tabular-nums text-slate-600 dark:text-[#A1A1AA] whitespace-nowrap">
                         {formatShortDate(progress.endDate)}
                       </span>
                     </td>
 
                     {/* Col 4: Chi tiết */}
                     <td className="py-3 pr-2 pl-0 align-middle text-center">
-                      <ChevronRight className="mx-auto h-4 w-4 text-slate-400 dark:text-slate-500 transition-transform group-hover:translate-x-0.5" />
+                      <ChevronRight className="mx-auto h-4 w-4 text-slate-400 dark:text-[#A1A1AA] transition-transform group-hover:translate-x-0.5" />
                     </td>
                   </tr>
                 );
@@ -530,11 +534,11 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           </table>
         </div>
       ) : (
-        <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-4 py-10 text-center space-y-2">
-          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+        <div className="rounded-2xl border border-dashed border-slate-200 dark:border-[#3F3F42] bg-white/60 dark:bg-[#2C2C2E]/60 px-4 py-10 text-center space-y-2">
+          <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
             Chưa có môn học nào phù hợp
           </p>
-          <p className="text-xs text-slate-400 dark:text-slate-500">
+          <p className="text-xs text-slate-400 dark:text-[#A1A1AA]">
             {searchQuery
               ? 'Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc.'
               : 'Thử chọn học kỳ khác hoặc bấm nút "+" bên dưới để thêm môn học mới.'}
@@ -564,7 +568,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 setFabOpen(false);
                 onOpenCreateStandalone();
               }}
-              className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+              className="min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] px-4 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-lg hover:bg-slate-50 dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
             >
               Thêm buổi dạy lẻ
             </button>

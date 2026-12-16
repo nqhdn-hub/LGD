@@ -89,7 +89,7 @@ export const ShiftPeriodPicker: React.FC<ShiftPeriodPickerProps> = ({
     if (isInShift(shiftId)) {
       return 'bg-blue-50/70 border-blue-300 text-blue-800 dark:bg-blue-950/50 dark:border-blue-700 dark:text-blue-200';
     }
-    return 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800';
+    return 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 dark:bg-[#2C2C2E] dark:border-[#3F3F42] dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C]';
   };
 
   return (
@@ -116,13 +116,13 @@ export const ShiftPeriodPicker: React.FC<ShiftPeriodPickerProps> = ({
       {/* Start Period - End Period Selectors */}
       <div className="grid grid-cols-2 gap-2.5">
         <label className="block">
-          <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
             Tiết bắt đầu
           </span>
           <select
             value={value.startPeriod}
             onChange={(e) => handleStartPeriodChange(Number(e.target.value))}
-            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           >
             {PERIODS.map((p) => (
               <option key={p.number} value={p.number}>
@@ -133,13 +133,13 @@ export const ShiftPeriodPicker: React.FC<ShiftPeriodPickerProps> = ({
         </label>
 
         <label className="block">
-          <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
             Tiết kết thúc
           </span>
           <select
             value={value.endPeriod}
             onChange={(e) => handleEndPeriodChange(Number(e.target.value))}
-            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           >
             {PERIODS.filter((p) => p.number >= value.startPeriod).map((p) => (
               <option key={p.number} value={p.number}>
@@ -152,19 +152,19 @@ export const ShiftPeriodPicker: React.FC<ShiftPeriodPickerProps> = ({
 
       {/* Live Summary + Optional Manual Time Override */}
       <div className="flex items-center justify-between gap-2 text-xs">
-        <div className="text-slate-600 dark:text-slate-300 tabular-nums">
-          <span className="font-medium text-slate-900 dark:text-slate-100">
+        <div className="text-slate-600 dark:text-[#A1A1AA] tabular-nums">
+          <span className="font-medium text-slate-900 dark:text-[#F4F4F5]">
             {SHIFT_MAP[value.shift].label}
           </span>
-          <span className="mx-1.5 text-slate-400" aria-hidden="true">·</span>
+          <span className="mx-1.5 text-slate-400 dark:text-[#A1A1AA]" aria-hidden="true">·</span>
           <span>{formatPeriodLabel(value.startPeriod, value.endPeriod)}</span>
-          <span className="mx-1.5 text-slate-400" aria-hidden="true">·</span>
+          <span className="mx-1.5 text-slate-400 dark:text-[#A1A1AA]" aria-hidden="true">·</span>
           <span className="font-semibold text-blue-600 dark:text-blue-400">
             {value.periodCount} tiết
           </span>
           {!compact && (
             <>
-              <span className="mx-1.5 text-slate-400" aria-hidden="true">·</span>
+              <span className="mx-1.5 text-slate-400 dark:text-[#A1A1AA]" aria-hidden="true">·</span>
               <span>
                 {value.startTime}–{value.endTime}
               </span>
@@ -184,25 +184,25 @@ export const ShiftPeriodPicker: React.FC<ShiftPeriodPickerProps> = ({
       {showCustomTime && (
         <div className="grid grid-cols-2 gap-2.5 pt-1">
           <label className="block">
-            <span className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="mb-1 block text-[11px] text-slate-500 dark:text-[#A1A1AA]">
               Giờ bắt đầu
             </span>
             <input
               type="time"
               value={value.startTime}
               onChange={(e) => onChange({ ...value, startTime: e.target.value })}
-              className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="mb-1 block text-[11px] text-slate-500 dark:text-[#A1A1AA]">
               Giờ kết thúc
             </span>
             <input
               type="time"
               value={value.endTime}
               onChange={(e) => onChange({ ...value, endTime: e.target.value })}
-              className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </label>
         </div>

@@ -1,5 +1,5 @@
 import type { Course, TeachingSession, WeeklySlot } from '../types/schedule';
-import { addDays, getDayOfWeek, getTodayISO } from './date';
+import { addDays, getCurrentMinutes, getDayOfWeek, getTodayISO, timeToMinutes } from './date';
 import { getPeriodRangeDetails, inferShiftFromPeriod, PERIOD_MAP } from './periods';
 
 export function createId(prefix = 'id'): string {
@@ -389,7 +389,9 @@ export function restoreOffSession(
     .filter(
       (s) => !(s.makeupForSessionId === sessionId && s.isMakeup && s.status === 'scheduled')
     )
-    .map((s) => (s.id === sessionId ? { ...s, status: 'scheduled' as const } : s));
+    .map((s) =>
+      s.id === sessionId ? { ...s, status: 'scheduled' as const, manualUntaught: undefined } : s
+    );
 
   if (course) {
     return recalculateCourseSessions(course, updated, false);
@@ -397,19 +399,60 @@ export function restoreOffSession(
   return sortSessions(updated);
 }
 
+export function isSessionElapsed(
+  session: Pick<TeachingSession, 'date' | 'endTime'>,
+  todayISO = getTodayISO(),
+  nowMinutes = getCurrentMinutes()
+): boolean {
+  if (session.date < todayISO) return true;
+  if (session.date > todayISO) return false;
+  return Boolean(session.endTime) && nowMinutes >= timeToMinutes(session.endTime);
+}
+
+export function isSessionTaught(
+  session: TeachingSession,
+  todayISO = getTodayISO(),
+  nowMinutes = getCurrentMinutes()
+): boolean {
+  if (session.status === 'off') return false;
+  if (session.status === 'completed') return true;
+  if (session.manualUntaught) return false;
+  return isSessionElapsed(session, todayISO, nowMinutes);
+}
+
+export function toggleSessionTaughtStatus(
+  session: TeachingSession,
+  todayISO = getTodayISO(),
+  nowMinutes = getCurrentMinutes()
+): TeachingSession {
+  if (session.status === 'off') return session;
+  const taught = isSessionTaught(session, todayISO, nowMinutes);
+  if (taught) {
+    const elapsed = isSessionElapsed(session, todayISO, nowMinutes);
+    return {
+      ...session,
+      status: 'scheduled',
+      manualUntaught: elapsed ? true : undefined,
+    };
+  }
+  return {
+    ...session,
+    status: 'completed',
+    manualUntaught: undefined,
+  };
+}
+
 export function getCourseProgress(course: Course, allSessions: TeachingSession[]) {
   const today = getTodayISO();
+  const nowMinutes = getCurrentMinutes();
   const courseSessions = sortSessions(allSessions.filter((s) => s.courseId === course.id));
   const activeSessions = courseSessions.filter((s) => s.status !== 'off');
 
-  const taughtPeriods = activeSessions
-    .filter((s) => s.status === 'completed' || (s.status === 'scheduled' && s.date < today))
-    .reduce((acc, s) => acc + s.periodCount, 0);
+  const taughtSessions = activeSessions.filter((s) => isSessionTaught(s, today, nowMinutes));
+  const taughtPeriods = taughtSessions.reduce((acc, s) => acc + s.periodCount, 0);
 
   const scheduledTotal = activeSessions.reduce((acc, s) => acc + s.periodCount, 0);
-  const completedCount = activeSessions.filter(
-    (s) => s.status === 'completed' || (s.status === 'scheduled' && s.date < today)
-  ).length;
+  const completedCount = taughtSessions.length;
 
   const endDate = activeSessions[activeSessions.length - 1]?.date ?? course.startDate;
   const percent =
@@ -425,12 +468,7 @@ export function getCourseProgress(course: Course, allSessions: TeachingSession[]
     endDate,
     percent,
     isFinished: taughtPeriods >= course.totalPeriods && course.totalPeriods > 0,
-    isNotStarted: taughtPeriods === 0 && courseSessions.every((s) => s.date > today),
+    isNotStarted:
+      taughtPeriods === 0 && courseSessions.every((s) => !isSessionTaught(s, today, nowMinutes)),
   };
-}
-
-export function isSessionTaught(session: TeachingSession, todayISO = getTodayISO()): boolean {
-  if (session.status === 'off') return false;
-  if (session.status === 'completed') return true;
-  return session.date < todayISO;
 }

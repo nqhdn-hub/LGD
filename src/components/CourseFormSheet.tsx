@@ -279,7 +279,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] text-sm font-medium text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#3A3A3C] cursor-pointer"
           >
             Hủy
           </button>
@@ -302,13 +302,13 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
 
         {/* School selector */}
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Trường dạy
           </span>
           <select
             value={schoolId}
             onChange={(e) => setSchoolId(e.target.value)}
-            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           >
             {schools.map((sc) => (
               <option key={sc.id} value={sc.id}>
@@ -320,17 +320,17 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
 
         {/* Independent Schedule Type Toggle */}
         <div>
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Kiểu lịch
           </span>
-          <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+          <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-[#1C1C1E] p-1">
             <button
               type="button"
               onClick={() => setScheduleType('fixed')}
               className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 scheduleType === 'fixed'
-                  ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-[#A1A1AA]'
               }`}
             >
               Cố định
@@ -340,8 +340,8 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
               onClick={() => setScheduleType('visiting')}
               className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 scheduleType === 'visiting'
-                  ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-[#A1A1AA]'
               }`}
             >
               Thỉnh giảng
@@ -351,7 +351,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
 
         {/* Course Name */}
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Tên môn học
           </span>
           <input
@@ -359,14 +359,14 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
             placeholder="VD: Lập trình Web cơ bản"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
         </label>
 
         {/* Class Code + Total Periods */}
         <div className="grid grid-cols-2 gap-3">
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Mã lớp
             </span>
             <input
@@ -375,11 +375,11 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
               placeholder="VD: CNTT24A"
               value={classCode}
               onChange={(e) => setClassCode(e.target.value.toUpperCase())}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm font-semibold text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm font-semibold text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Tổng số tiết
             </span>
             <input
@@ -388,7 +388,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
               max={500}
               value={totalPeriods}
               onChange={(e) => setTotalPeriods(Number(e.target.value))}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </label>
         </div>
@@ -396,14 +396,14 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
         {/* Start Date (create only) */}
         {!isEditing && (
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Ngày bắt đầu
             </span>
             <input
               type="date"
               value={startDate}
               onChange={(e) => handleMainStartDateChange(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </label>
         )}
@@ -424,7 +424,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
         {!isEditing && (
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              <span className="text-xs font-semibold text-slate-800 dark:text-[#F4F4F5]">
                 Khung giờ trong tuần ({weeklySlots.length} buổi/tuần)
               </span>
               <button
@@ -441,10 +441,10 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
               {weeklySlots.map((slot, index) => (
                 <div
                   key={slot.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-3"
+                  className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/70 dark:bg-[#1C1C1E] p-3 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    <span className="text-xs font-semibold text-slate-600 dark:text-[#F4F4F5]">
                       Buổi tuần #{index + 1}
                     </span>
                     {weeklySlots.length > 1 && (
@@ -454,7 +454,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
                           setWeeklySlots((prev) => prev.filter((s) => s.id !== slot.id))
                         }
                         aria-label="Xóa buổi trong tuần"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 dark:text-[#A1A1AA] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -463,7 +463,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <label className="block">
-                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                         Thứ trong tuần
                       </span>
                       <select
@@ -475,7 +475,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
                             )
                           )
                         }
-                        className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                       >
                         {DAY_OF_WEEK_LABELS.map((d) => (
                           <option key={d.value} value={d.value}>
@@ -485,7 +485,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
                       </select>
                     </label>
                     <label className="block">
-                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                         Phòng học
                       </span>
                       <input
@@ -499,14 +499,14 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
                             )
                           )
                         }
-                        className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                       />
                     </label>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <label className="block">
-                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                         Từ ngày
                       </span>
                       <input
@@ -527,11 +527,11 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
                             )
                           );
                         }}
-                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                       />
                     </label>
                     <label className="block">
-                      <span className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <span className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                         <span>Đến ngày (tùy chọn)</span>
                         {slot.endDate && (
                           <button
@@ -560,7 +560,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
                             )
                           );
                         }}
-                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                       />
                     </label>
                   </div>

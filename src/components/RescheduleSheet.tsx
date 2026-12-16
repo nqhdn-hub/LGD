@@ -140,7 +140,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="min-h-[46px] flex-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] text-sm font-medium text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#3A3A3C] cursor-pointer"
           >
             Hủy
           </button>
@@ -162,22 +162,22 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
         )}
 
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Ngày bắt đầu áp dụng lịch mới
           </span>
           <input
             type="date"
             value={effectiveDate}
             onChange={(e) => handleEffectiveDateChange(e.target.value)}
-            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
         </label>
 
         {calc && (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1 tabular-nums">
+          <div className="rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50 dark:bg-[#1C1C1E] p-3 text-xs text-slate-600 dark:text-[#A1A1AA] space-y-1 tabular-nums">
             <p>
               Giữ nguyên trước ngày {formatFullDate(effectiveDate)}:{' '}
-              <strong className="text-slate-900 dark:text-slate-100">
+              <strong className="text-slate-900 dark:text-[#F4F4F5]">
                 {calc.keptCount} buổi ({calc.keptPeriods} tiết)
               </strong>
             </p>
@@ -192,7 +192,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
 
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+            <span className="text-xs font-semibold text-slate-800 dark:text-[#F4F4F5]">
               Lịch tuần mới ({slots.length} buổi/tuần)
             </span>
             <button
@@ -212,10 +212,10 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
           {slots.map((slot, idx) => (
             <div
               key={slot.id}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 p-3 space-y-3"
+              className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/60 dark:bg-[#1C1C1E] p-3 space-y-3"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <span className="text-xs font-semibold text-slate-600 dark:text-[#F4F4F5]">
                   Buổi tuần #{idx + 1}
                 </span>
                 {slots.length > 1 && (
@@ -223,7 +223,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
                     type="button"
                     onClick={() => setSlots((prev) => prev.filter((s) => s.id !== slot.id))}
                     aria-label="Xóa buổi"
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 cursor-pointer"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 dark:text-[#A1A1AA] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -232,7 +232,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="block">
-                  <span className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="mb-1 block text-[11px] text-slate-500 dark:text-[#A1A1AA]">
                     Thứ trong tuần
                   </span>
                   <select
@@ -244,7 +244,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
                         )
                       )
                     }
-                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                   >
                     {DAY_OF_WEEK_LABELS.map((d) => (
                       <option key={d.value} value={d.value}>
@@ -255,7 +255,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
                 </label>
 
                 <label className="block">
-                  <span className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="mb-1 block text-[11px] text-slate-500 dark:text-[#A1A1AA]">
                     Phòng học
                   </span>
                   <input
@@ -267,14 +267,14 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
                         prev.map((s) => (s.id === slot.id ? { ...s, room: e.target.value } : s))
                       )
                     }
-                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                   />
                 </label>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="block">
-                  <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                     Từ ngày
                   </span>
                   <input
@@ -295,11 +295,11 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
                         )
                       );
                     }}
-                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <span className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                     <span>Đến ngày (tùy chọn)</span>
                     {slot.endDate && (
                       <button
@@ -328,7 +328,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
                         )
                       );
                     }}
-                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 text-xs sm:text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                   />
                 </label>
               </div>
