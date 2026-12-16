@@ -117,7 +117,7 @@ export function buildMorningNotificationPayload(
   }
 
   const lines = activeSessions.map((ses) => {
-    const shiftLabel = SHIFT_MAP[ses.shift]?.label ?? 'Sáng';
+    const shiftLabel = SHIFT_MAP[ses.shift]?.shortLabel ?? 'Sáng';
     const periodLabel = formatPeriodLabel(ses.startPeriod, ses.endPeriod);
     const schoolName = schoolMap.get(ses.schoolId)?.name ?? 'Chưa phân trường';
     const roomPart = ses.room ? `Phòng ${ses.room}` : 'Chưa xếp phòng';

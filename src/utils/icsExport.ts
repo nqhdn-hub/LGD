@@ -105,7 +105,7 @@ export function buildScheduleIcsContent(
   for (const ses of activeSessions) {
     const school = schoolMap.get(ses.schoolId);
     const schoolName = school?.name ?? 'Chưa phân trường';
-    const shiftLabel = SHIFT_MAP[ses.shift]?.label ?? 'Sáng';
+    const shiftLabel = SHIFT_MAP[ses.shift]?.shortLabel ?? 'Sáng';
     const periodLabel = formatPeriodLabel(ses.startPeriod, ses.endPeriod);
     const summary = `[${ses.classCode}] ${ses.courseName} (Ca ${shiftLabel} · ${periodLabel})`;
     const location = ses.room ? `Phòng ${ses.room} - ${schoolName}` : schoolName;

@@ -195,68 +195,98 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                         />
                       )}
 
-                      {/* Line 1: Shift badge + Period & Time (+ inline Room in Week View) */}
-                      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-tight tabular-nums">
-                        <span
-                          className={`inline-block rounded px-1.5 py-[1px] text-[10px] font-semibold ${getShiftBadgeClass(
-                            ses.shift,
-                            isOff
-                          )}`}
-                        >
-                          {shiftInfo.shortLabel}
-                        </span>
-                        <span
-                          className={`text-slate-700 dark:text-[#F4F4F5] ${
-                            showCourseInfo ? 'font-normal' : 'font-medium'
-                          } ${isOff ? 'line-through' : ''}`}
-                        >
-                          {shortPeriod} · {ses.startTime}–{ses.endTime}
-                        </span>
-                        {!showStatusColumn && ses.room && (
-                          <span
-                            className={`font-medium text-slate-600 dark:text-[#A1A1AA] ${
-                              isOff ? 'line-through' : ''
-                            }`}
-                          >
-                            · {ses.room}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Room line in 4-column Course Detail */}
-                      {showStatusColumn && ses.room && (
-                        <div
-                          className={`mt-0.5 text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA] truncate ${
-                            isOff ? 'line-through' : ''
-                          }`}
-                        >
-                          Phòng {ses.room}
-                        </div>
-                      )}
-
-                      {/* Line 2: Course info (Week view) or optional Note (Course detail) */}
                       {showCourseInfo ? (
-                        <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-snug">
-                          <span
-                            className={`text-[13px] font-semibold text-slate-900 dark:text-[#F4F4F5] ${
-                              isOff ? 'line-through text-slate-500 dark:text-[#A1A1AA]' : ''
-                            }`}
-                          >
-                            {ses.courseName}
-                          </span>
-                          <span className="text-[11px] font-semibold text-slate-600 dark:text-[#A1A1AA]">
-                            {ses.classCode}
-                          </span>
-                          <span className="text-[10px] font-medium text-slate-400 dark:text-[#A1A1AA]">
-                            {ses.scheduleType === 'fixed' ? 'CĐ' : 'TG'}
-                          </span>
-                        </div>
-                      ) : ses.note ? (
-                        <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#A1A1AA]">
-                          <StickyNote className="h-3 w-3 shrink-0 text-slate-400 dark:text-[#A1A1AA]" />
-                          <span className="truncate">{ses.note}</span>
-                        </div>
-                      ) : null}
+                        <>
+                          {/* Line 1 (Week View): Bold Class Code · School */}
+                          <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 leading-snug">
+                            <span
+                              className={`text-[14px] font-semibold text-slate-900 dark:text-[#F4F4F5] ${
+                                isOff ? 'line-through text-slate-500 dark:text-[#A1A1AA]' : ''
+                              }`}
+                            >
+                              {ses.classCode || ses.courseName}
+                            </span>
+                            <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+                              {school?.name.replace(/^Trường\s+/i, '') ?? 'Chưa phân trường'}
+                            </span>
+                          </div>
+
+                          {/* Line 2 (Week View): Shift badge + Room */}
+                          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight">
+                            <span
+                              className={`inline-block rounded px-1.5 py-[1px] text-[10px] font-semibold ${getShiftBadgeClass(
+                                ses.shift,
+                                isOff
+                              )}`}
+                            >
+                              {shiftInfo.shortLabel}
+                            </span>
+                            {ses.room && (
+                              <span
+                                className={`font-medium text-slate-600 dark:text-[#A1A1AA] ${
+                                  isOff ? 'line-through' : ''
+                                }`}
+                              >
+                                {/^(phòng|p\.?\s*\d|lab)/i.test(ses.room)
+                                  ? ses.room
+                                  : `Phòng ${ses.room}`}
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          {/* Line 1 (Course Detail): Shift badge + Period & Time */}
+                          <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-tight tabular-nums">
+                            <span
+                              className={`inline-block rounded px-1.5 py-[1px] text-[10px] font-semibold ${getShiftBadgeClass(
+                                ses.shift,
+                                isOff
+                              )}`}
+                            >
+                              {shiftInfo.shortLabel}
+                            </span>
+                            <span
+                              className={`font-medium text-slate-700 dark:text-[#F4F4F5] ${
+                                isOff ? 'line-through' : ''
+                              }`}
+                            >
+                              {shortPeriod} · {ses.startTime}–{ses.endTime}
+                            </span>
+                            {!showStatusColumn && ses.room && (
+                              <span
+                                className={`font-medium text-slate-600 dark:text-[#A1A1AA] ${
+                                  isOff ? 'line-through' : ''
+                                }`}
+                              >
+                                · {ses.room}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Room line in 4-column Course Detail */}
+                          {showStatusColumn && ses.room && (
+                            <div
+                              className={`mt-0.5 text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA] truncate ${
+                                isOff ? 'line-through' : ''
+                              }`}
+                            >
+                              Phòng {ses.room}
+                            </div>
+                          )}
+
+                          {/* Optional Note (Course detail) */}
+                          {ses.note && (
+                            <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#A1A1AA]">
+                              <StickyNote className="h-3 w-3 shrink-0 text-slate-400 dark:text-[#A1A1AA]" />
+                              <span className="truncate">{ses.note}</span>
+                            </div>
+                          )}
+                        </>
+                      )}
                     </div>
                   </td>
 
