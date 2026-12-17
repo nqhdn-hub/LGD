@@ -447,6 +447,7 @@ export function getCourseProgress(course: Course, allSessions: TeachingSession[]
   const nowMinutes = getCurrentMinutes();
   const courseSessions = sortSessions(allSessions.filter((s) => s.courseId === course.id));
   const activeSessions = courseSessions.filter((s) => s.status !== 'off');
+  const offCount = courseSessions.filter((s) => s.status === 'off').length;
 
   const taughtSessions = activeSessions.filter((s) => isSessionTaught(s, today, nowMinutes));
   const taughtPeriods = taughtSessions.reduce((acc, s) => acc + s.periodCount, 0);
@@ -462,6 +463,7 @@ export function getCourseProgress(course: Course, allSessions: TeachingSession[]
     sessions: courseSessions,
     activeCount: activeSessions.length,
     completedCount,
+    offCount,
     taughtPeriods,
     scheduledTotal,
     remainingPeriods: Math.max(0, course.totalPeriods - taughtPeriods),

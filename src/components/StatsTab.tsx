@@ -1,14 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
-import type { Course, School, SemesterType, TeachingSession } from '../types/schedule';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import type { Course, ScheduleType, School, SemesterType, TeachingSession } from '../types/schedule';
 import {
+  formatTermShort,
   getCourseAcademicTerm,
   getCurrentSystemAcademicTerm,
   getSemesterLabel,
   getSessionAcademicTerm,
   SEMESTER_OPTIONS,
 } from '../utils/academic';
-import { formatMonthLabel, getCurrentMinutes, getTodayISO, shiftMonthKey } from '../utils/date';
+import {
+  formatMonthLabel,
+  getCurrentMinutes,
+  getTodayISO,
+  shiftMonthKey,
+} from '../utils/date';
 import { getCourseProgress, isSessionTaught } from '../utils/scheduleEngine';
 
 type StatsPerspective = 'school' | 'year' | 'course';
@@ -46,6 +52,10 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   const [countMode, setCountMode] = useState<'taught_only' | 'all_scheduled'>('taught_only');
   const [yearPerspectiveSelection, setYearPerspectiveSelection] = useState<string>(statYear);
   const [courseYear, setCourseYear] = useState<string>(statYear);
+  const [courseSchoolFilter, setCourseSchoolFilter] = useState<string>('all');
+  const [courseTypeFilter, setCourseTypeFilter] = useState<'all' | ScheduleType>('all');
+  const [courseStatusFilter, setCourseStatusFilter] = useState<'all' | 'teaching' | 'finished'>('all');
+  const [expandedCourseGroups, setExpandedCourseGroups] = useState<Record<string, boolean>>({});
 
   React.useEffect(() => {
     setYearPerspectiveSelection((prev) =>
@@ -180,33 +190,135 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     currentTerm.academicYear,
   ]);
 
-  // 3. Perspective: Theo Môn học
+  // 3. Perspective: Theo Môn học (Gom nhóm theo Tên môn học chuẩn hóa trim + case-insensitive)
   const courseStats = useMemo(() => {
-    const filtered = courses.filter((c) => {
+    const filteredClasses = courses.filter((c) => {
       const term = getCourseAcademicTerm(c);
       if (courseYear !== 'all' && term.academicYear !== courseYear) return false;
       if (statSemester !== 'all' && term.semester !== statSemester) return false;
+      if (courseSchoolFilter !== 'all' && c.schoolId !== courseSchoolFilter) return false;
+      if (courseTypeFilter !== 'all' && c.scheduleType !== courseTypeFilter) return false;
       return true;
     });
 
-    const items = filtered.map((course) => {
+    interface GroupBucket {
+      key: string;
+      name: string;
+      classes: {
+        course: Course;
+        school: School | undefined;
+        progress: ReturnType<typeof getCourseProgress>;
+        term: ReturnType<typeof getCourseAcademicTerm>;
+      }[];
+      taughtPeriods: number;
+      totalPeriods: number;
+      fixedTaught: number;
+      fixedTotal: number;
+      visitingTaught: number;
+      visitingTotal: number;
+    }
+
+    const groupMap = new Map<string, GroupBucket>();
+
+    for (const course of filteredClasses) {
+      const trimmedName = course.name.trim().replace(/\s+/g, ' ');
+      const normalizedKey = (trimmedName || course.classCode.trim()).toLowerCase();
       const school = schoolMap.get(course.schoolId);
       const progress = getCourseProgress(course, sessions);
-      return { course, school, progress };
+      const term = getCourseAcademicTerm(course);
+
+      let bucket = groupMap.get(normalizedKey);
+      if (!bucket) {
+        bucket = {
+          key: normalizedKey,
+          name: trimmedName || course.classCode,
+          classes: [],
+          taughtPeriods: 0,
+          totalPeriods: 0,
+          fixedTaught: 0,
+          fixedTotal: 0,
+          visitingTaught: 0,
+          visitingTotal: 0,
+        };
+        groupMap.set(normalizedKey, bucket);
+      }
+
+      bucket.classes.push({ course, school, progress, term });
+      bucket.taughtPeriods += progress.taughtPeriods;
+      bucket.totalPeriods += course.totalPeriods;
+      if (course.scheduleType === 'fixed') {
+        bucket.fixedTaught += progress.taughtPeriods;
+        bucket.fixedTotal += course.totalPeriods;
+      } else {
+        bucket.visitingTaught += progress.taughtPeriods;
+        bucket.visitingTotal += course.totalPeriods;
+      }
+    }
+
+    const allGroups = Array.from(groupMap.values())
+      .map((g) => {
+        const sortedClasses = [...g.classes].sort((a, b) => {
+          if (a.term.academicYear !== b.term.academicYear) {
+            return b.term.academicYear.localeCompare(a.term.academicYear);
+          }
+          if (a.course.startDate !== b.course.startDate) {
+            return b.course.startDate.localeCompare(a.course.startDate);
+          }
+          return a.course.classCode.localeCompare(b.course.classCode);
+        });
+        const percent =
+          g.totalPeriods > 0
+            ? Math.min(100, Math.round((g.taughtPeriods / g.totalPeriods) * 100))
+            : 0;
+        const isFinished =
+          sortedClasses.length > 0 && sortedClasses.every((item) => item.progress.isFinished);
+        const uniqueSchools = Array.from(
+          new Map(
+            sortedClasses
+              .filter((c) => c.school)
+              .map((c) => [c.school!.id, c.school!])
+          ).values()
+        );
+
+        return {
+          ...g,
+          classes: sortedClasses,
+          classCount: sortedClasses.length,
+          percent,
+          isFinished,
+          uniqueSchools,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+
+    const totalGroupCount = allGroups.length;
+    const totalClassCount = filteredClasses.length;
+    const finishedGroupCount = allGroups.filter((g) => g.isFinished).length;
+    const teachingGroupCount = totalGroupCount - finishedGroupCount;
+
+    const groups = allGroups.filter((g) => {
+      if (courseStatusFilter === 'finished') return g.isFinished;
+      if (courseStatusFilter === 'teaching') return !g.isFinished;
+      return true;
     });
 
-    const finishedCount = items.filter((i) => i.progress.isFinished).length;
-    const totalTaught = items.reduce((sum, i) => sum + i.progress.taughtPeriods, 0);
-    const totalPlanned = items.reduce((sum, i) => sum + i.course.totalPeriods, 0);
-
     return {
-      items,
-      finishedCount,
-      inProgressCount: items.filter((i) => !i.progress.isFinished && i.progress.taughtPeriods > 0).length,
-      totalTaught,
-      totalPlanned,
+      totalGroupCount,
+      totalClassCount,
+      teachingGroupCount,
+      finishedGroupCount,
+      groups,
     };
-  }, [courses, sessions, schoolMap, courseYear, statSemester]);
+  }, [
+    courses,
+    sessions,
+    schoolMap,
+    courseYear,
+    statSemester,
+    courseSchoolFilter,
+    courseTypeFilter,
+    courseStatusFilter,
+  ]);
 
   return (
     <div className="space-y-4 pb-8">
@@ -585,178 +697,380 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       )}
 
       {/* ================================================================= */}
-      {/* PERSPECTIVE 3: THEO MÔN HỌC                                       */}
+      {/* PERSPECTIVE 3: THEO MÔN HỌC (GOM NHÓM THEO TÊN MÔN)               */}
       {/* ================================================================= */}
       {perspective === 'course' && (
         <div className="space-y-3.5 animate-fade-in">
-          {/* Term Filter */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <select
-              value={courseYear}
-              onChange={(e) => {
-                const val = e.target.value;
-                setCourseYear(val);
-                if (val !== 'all') onStatYearChange(val);
-              }}
-              aria-label="Lọc môn học theo năm học"
-              className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="all">Tất cả năm học</option>
-              {yearOptions.map((y) => (
-                <option key={y} value={y}>
-                  Năm học {y}
-                </option>
-              ))}
-            </select>
-            <select
-              value={statSemester}
-              onChange={(e) => onStatSemesterChange(e.target.value as 'all' | SemesterType)}
-              aria-label="Lọc môn học theo học kỳ"
-              className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="all">Cả năm học (Tất cả HK)</option>
-              {SEMESTER_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Summary Strip */}
+          {/* 3 Compact Liquid Glass KPI Cards */}
           <div className="grid grid-cols-3 gap-2.5">
             <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Tổng môn</p>
-              <p className="mt-1 text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
-                {courseStats.items.length}
+              <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+                Tổng môn học
               </p>
-            </div>
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Hoàn thành</p>
-              <p className="mt-1 text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                {courseStats.finishedCount}
-              </p>
-            </div>
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Tiết đã dạy</p>
-              <p className="mt-1 text-lg sm:text-xl font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-                {courseStats.totalTaught}
-                <span className="text-xs font-medium text-slate-400 dark:text-[#A1A1AA]">
-                  /{courseStats.totalPlanned}
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className="text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+                  {courseStats.totalGroupCount}
                 </span>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+                  ({courseStats.totalClassCount} lớp)
+                </span>
+              </div>
+            </div>
+            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+                Đang dạy
+              </p>
+              <p className="mt-1 text-xl font-bold text-[#2563EB] dark:text-blue-400 tabular-nums">
+                {courseStats.teachingGroupCount}
+              </p>
+            </div>
+            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+                Đã hoàn thành
+              </p>
+              <p className="mt-1 text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {courseStats.finishedGroupCount}
               </p>
             </div>
           </div>
 
-          {/* Course Progress Table */}
-          {courseStats.items.length > 0 ? (
+          {/* Filter Panel: Năm học, Học kỳ, Trường dạy, Kiểu lịch, Trạng thái */}
+          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/70 dark:bg-[#2C2C2E]/70 p-2.5 space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={courseYear}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCourseYear(val);
+                  if (val !== 'all') onStatYearChange(val);
+                }}
+                aria-label="Lọc môn học theo năm học"
+                className="w-full min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              >
+                <option value="all">Tất cả năm học</option>
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    Năm học {y}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={statSemester}
+                onChange={(e) => onStatSemesterChange(e.target.value as 'all' | SemesterType)}
+                aria-label="Lọc môn học theo học kỳ"
+                className="w-full min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              >
+                <option value="all">Tất cả học kỳ</option>
+                {SEMESTER_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={courseSchoolFilter}
+                onChange={(e) => setCourseSchoolFilter(e.target.value)}
+                aria-label="Lọc môn học theo trường dạy"
+                className="w-full min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              >
+                <option value="all">Tất cả trường</option>
+                {schools.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={courseTypeFilter}
+                onChange={(e) => setCourseTypeFilter(e.target.value as 'all' | ScheduleType)}
+                aria-label="Lọc môn học theo kiểu lịch"
+                className="w-full min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              >
+                <option value="all">Tất cả kiểu lịch</option>
+                <option value="fixed">Cố định</option>
+                <option value="visiting">Thỉnh giảng</option>
+              </select>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Lọc theo trạng thái môn học"
+              className="grid grid-cols-3 rounded-xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#1C1C1E]/65 p-1 gap-1"
+            >
+              {(
+                [
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'teaching', label: 'Đang dạy' },
+                  { id: 'finished', label: 'Đã hoàn thành' },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={courseStatusFilter === st.id}
+                  onClick={() => setCourseStatusFilter(st.id)}
+                  className={`min-h-[32px] rounded-lg px-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    courseStatusFilter === st.id
+                      ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-[#2563EB] dark:text-blue-400 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Grouped-by-Subject Statistics Table (Expandable Rows) */}
+          {courseStats.groups.length > 0 ? (
             <div className="glass-panel overflow-hidden rounded-2xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85">
               <table className="w-full table-fixed border-collapse text-left">
                 <thead>
                   <tr className="border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/75 dark:bg-[#2C2C2E]/90 text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
-                    <th className="py-2.5 pl-3 pr-1.5 font-semibold">Môn · Lớp · Trường</th>
-                    <th className="w-[68px] sm:w-[92px] py-2.5 px-1.5 text-right font-semibold whitespace-nowrap">
-                      Đã dạy
+                    <th className="py-2.5 pl-3 pr-1.5 font-semibold">Môn học · Số lớp</th>
+                    <th className="w-[106px] sm:w-[144px] py-2.5 px-1.5 text-right font-semibold whitespace-nowrap">
+                      Tổng số tiết
                     </th>
-                    <th className="w-[92px] sm:w-[112px] py-2.5 pl-1 pr-3 text-right font-semibold whitespace-nowrap">
-                      Trạng thái
+                    <th className="w-[82px] sm:w-[112px] py-2.5 pl-1.5 pr-2.5 text-right font-semibold whitespace-nowrap">
+                      Tiến độ
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200/70 dark:divide-[#3F3F42]">
-                  {courseStats.items.map(({ course, school, progress }) => {
-                    const isFinished = progress.isFinished;
-                    const isInProgress = !isFinished && progress.taughtPeriods > 0;
-                    const shortSchool =
-                      school?.name.replace(/^Trường\s+/i, '') ?? 'Chưa phân trường';
+                <tbody>
+                  {courseStats.groups.map((group, groupIdx) => {
+                    const isExpanded = Boolean(expandedCourseGroups[group.key]);
+                    const isAlt = groupIdx % 2 === 1;
+                    const rowBgClass = isAlt
+                      ? 'bg-slate-100/75 dark:bg-[#3A3A3C]/85'
+                      : 'bg-white/85 dark:bg-[#2C2C2E]/85';
+                    const isLastGroup = groupIdx === courseStats.groups.length - 1;
+
+                    const toggleExpand = () => {
+                      setExpandedCourseGroups((prev) => ({
+                        ...prev,
+                        [group.key]: !prev[group.key],
+                      }));
+                    };
 
                     return (
-                      <tr
-                        key={course.id}
-                        role={onOpenCourseDetail ? 'button' : undefined}
-                        tabIndex={onOpenCourseDetail ? 0 : undefined}
-                        onClick={onOpenCourseDetail ? () => onOpenCourseDetail(course.id) : undefined}
-                        onKeyDown={
-                          onOpenCourseDetail
-                            ? (e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  onOpenCourseDetail(course.id);
-                                }
-                              }
-                            : undefined
-                        }
-                        className={`odd:bg-white/85 even:bg-slate-100/75 dark:odd:bg-[#2C2C2E]/85 dark:even:bg-[#3A3A3C]/85 ${
-                          onOpenCourseDetail
-                            ? 'cursor-pointer transition-colors hover:bg-slate-200/55 active:bg-blue-50/70 dark:hover:bg-[#48484A]/80 dark:active:bg-blue-950/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500'
-                            : ''
-                        }`}
-                      >
-                        <td className="py-3 pl-3 pr-1.5 align-middle">
-                          <div className="min-w-0">
-                            <div className="text-[13px] font-semibold leading-snug text-slate-900 dark:text-[#F4F4F5] line-clamp-2">
-                              {course.name}
+                      <React.Fragment key={group.key}>
+                        <tr
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={isExpanded}
+                          onClick={toggleExpand}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleExpand();
+                            }
+                          }}
+                          className={`group cursor-pointer transition-colors hover:bg-slate-200/55 active:bg-blue-50/70 dark:hover:bg-[#48484A]/80 dark:active:bg-blue-950/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${rowBgClass} ${
+                            !isLastGroup || isExpanded
+                              ? 'border-b border-slate-200/70 dark:border-[#3F3F42]'
+                              : ''
+                          }`}
+                        >
+                          {/* Col 1: Tên môn học (in đậm) + Tổng số lớp */}
+                          <td className="py-3 pl-3 pr-1.5 align-middle">
+                            <div className="min-w-0">
+                              <div className="text-[13px] sm:text-sm font-bold leading-snug text-slate-900 dark:text-[#F4F4F5] line-clamp-2">
+                                {group.name}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
+                                <span className="font-semibold text-[#2563EB] dark:text-blue-400 tabular-nums">
+                                  {group.classCount} lớp
+                                </span>
+                                {group.uniqueSchools.length > 0 && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                      {group.uniqueSchools.map((sc) => (
+                                        <span
+                                          key={sc.id}
+                                          className="h-2 w-2 rounded-full shrink-0"
+                                          style={{ backgroundColor: sc.color }}
+                                          aria-hidden="true"
+                                        />
+                                      ))}
+                                      <span className="truncate">
+                                        {group.uniqueSchools
+                                          .map((sc) => sc.name.replace(/^Trường\s+/i, ''))
+                                          .join(', ')}
+                                      </span>
+                                    </span>
+                                  </>
+                                )}
+                              </div>
                             </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
-                              <span
-                                className="h-2 w-2 rounded-full shrink-0"
-                                style={{ backgroundColor: school?.color ?? '#2563EB' }}
+                          </td>
+
+                          {/* Col 2: Tổng số tiết (cộng dồn + tách nhỏ Cố định / Thỉnh giảng) */}
+                          <td className="py-3 px-1.5 align-middle text-right tabular-nums">
+                            <div className="text-xs font-bold text-slate-900 dark:text-[#F4F4F5] whitespace-nowrap">
+                              {group.taughtPeriods}/{group.totalPeriods} tiết
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-[10.5px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
+                              {group.fixedTotal > 0 && (
+                                <span className="whitespace-nowrap">
+                                  CĐ {group.fixedTaught}/{group.fixedTotal}
+                                </span>
+                              )}
+                              {group.fixedTotal > 0 && group.visitingTotal > 0 && (
+                                <span aria-hidden="true">·</span>
+                              )}
+                              {group.visitingTotal > 0 && (
+                                <span className="whitespace-nowrap">
+                                  TG {group.visitingTaught}/{group.visitingTotal}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Col 3: Tiến độ chung (%) + thanh #2563EB + Expand Chevron */}
+                          <td className="py-3 pl-1.5 pr-2.5 align-middle text-right tabular-nums">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <div className="flex-1 min-w-0">
+                                <div className="text-xs font-bold text-[#2563EB] dark:text-blue-400 whitespace-nowrap">
+                                  {group.percent}%
+                                </div>
+                                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-[#3A3A3C]">
+                                  <div
+                                    className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
+                                    style={{ width: `${group.percent}%` }}
+                                  />
+                                </div>
+                              </div>
+                              <ChevronDown
+                                className={`h-4 w-4 shrink-0 text-slate-400 dark:text-[#A1A1AA] transition-transform duration-200 ${
+                                  isExpanded ? 'rotate-180 text-[#2563EB] dark:text-blue-400' : ''
+                                }`}
                                 aria-hidden="true"
                               />
-                              <span className="font-semibold text-slate-700 dark:text-[#F4F4F5]">
-                                {course.classCode}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate">{shortSchool}</span>
                             </div>
-                          </div>
-                        </td>
+                          </td>
+                        </tr>
 
-                        <td className="py-3 px-1.5 align-middle text-right tabular-nums">
-                          <div className="text-xs font-semibold text-slate-900 dark:text-[#F4F4F5] whitespace-nowrap">
-                            {progress.taughtPeriods}/{course.totalPeriods}
-                          </div>
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#3A3A3C]">
-                            <div
-                              className={`h-full rounded-full transition-all duration-300 ${
-                                isFinished ? 'bg-emerald-500' : 'bg-[#2563EB]'
-                              }`}
-                              style={{ width: `${progress.percent}%` }}
-                            />
-                          </div>
-                        </td>
+                        {/* Expandable Child Class List */}
+                        {isExpanded && (
+                          <tr
+                            className={`bg-slate-50/75 dark:bg-[#1C1C1E]/55 ${
+                              !isLastGroup ? 'border-b border-slate-200/80 dark:border-[#3F3F42]' : ''
+                            }`}
+                          >
+                            <td colSpan={3} className="p-0">
+                              <div className="divide-y divide-slate-200/60 dark:divide-white/8">
+                                {group.classes.map(({ course, school, progress, term }) => {
+                                  const shortSchool =
+                                    school?.name.replace(/^Trường\s+/i, '') ?? 'Chưa phân trường';
+                                  const typeShort = course.scheduleType === 'fixed' ? 'CĐ' : 'TG';
+                                  const termLabel = formatTermShort(term.academicYear, term.semester);
 
-                        <td className="py-3 pl-1 pr-3 align-middle text-right">
-                          {isFinished ? (
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200/80 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap">
-                              <Check className="h-3 w-3 shrink-0 stroke-[2.5]" aria-hidden="true" />
-                              Hoàn thành
-                            </span>
-                          ) : isInProgress ? (
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-blue-200/80 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 whitespace-nowrap">
-                              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                              Đang dạy
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600 dark:border-[#3F3F42] dark:bg-[#3A3A3C] dark:text-[#A1A1AA] whitespace-nowrap">
-                              Chưa dạy
-                            </span>
-                          )}
-                        </td>
-                      </tr>
+                                  return (
+                                    <button
+                                      key={course.id}
+                                      type="button"
+                                      onClick={() => onOpenCourseDetail?.(course.id)}
+                                      className="flex w-full min-h-[48px] items-center justify-between gap-2.5 pl-5 pr-2.5 py-2.5 text-left transition-colors hover:bg-blue-50/60 active:bg-blue-100/70 dark:hover:bg-white/5 dark:active:bg-blue-950/35 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                                    >
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-snug">
+                                          <span
+                                            className="h-2 w-2 rounded-full shrink-0"
+                                            style={{ backgroundColor: school?.color ?? '#2563EB' }}
+                                            aria-hidden="true"
+                                          />
+                                          <span className="font-semibold text-slate-900 dark:text-[#F4F4F5]">
+                                            {course.classCode}
+                                          </span>
+                                          <span
+                                            className="text-slate-300 dark:text-[#3F3F42]"
+                                            aria-hidden="true"
+                                          >
+                                            ·
+                                          </span>
+                                          <span className="truncate text-slate-600 dark:text-[#A1A1AA]">
+                                            {shortSchool}
+                                          </span>
+                                          <span
+                                            className="text-slate-300 dark:text-[#3F3F42]"
+                                            aria-hidden="true"
+                                          >
+                                            ·
+                                          </span>
+                                          <span className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums whitespace-nowrap">
+                                            {termLabel} ({typeShort})
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                                        <div className="text-right">
+                                          <div className="text-[11px] font-semibold text-slate-800 dark:text-[#F4F4F5] whitespace-nowrap">
+                                            {progress.taughtPeriods}/{course.totalPeriods}t ·{' '}
+                                            <span className="text-[#2563EB] dark:text-blue-400">
+                                              {progress.percent}%
+                                            </span>
+                                          </div>
+                                          <div className="mt-1 h-1 w-16 overflow-hidden rounded-full bg-slate-200/80 dark:bg-[#3A3A3C] ml-auto">
+                                            <div
+                                              className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
+                                              style={{ width: `${progress.percent}%` }}
+                                            />
+                                          </div>
+                                        </div>
+                                        <ChevronRight
+                                          className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-[#A1A1AA]"
+                                          aria-hidden="true"
+                                        />
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
               </table>
             </div>
           ) : (
-            <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-1.5">
+            <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2">
               <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
-                Chưa có môn học nào trong học kỳ này
+                Chưa có môn học nào phù hợp
               </p>
               <p className="text-xs text-slate-400 dark:text-[#A1A1AA]">
-                Chọn Năm học hoặc Học kỳ khác để xem thống kê chi tiết theo môn.
+                Thử đổi bộ lọc Năm học, Học kỳ, Trường, Kiểu lịch hoặc Trạng thái.
               </p>
+              {(courseYear !== 'all' ||
+                statSemester !== 'all' ||
+                courseSchoolFilter !== 'all' ||
+                courseTypeFilter !== 'all' ||
+                courseStatusFilter !== 'all') &&
+                courses.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCourseYear('all');
+                      onStatSemesterChange('all');
+                      setCourseSchoolFilter('all');
+                      setCourseTypeFilter('all');
+                      setCourseStatusFilter('all');
+                    }}
+                    className="mt-1 inline-flex min-h-[36px] items-center rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-950/60 cursor-pointer"
+                  >
+                    Đặt lại tất cả bộ lọc
+                  </button>
+                )}
             </div>
           )}
         </div>
