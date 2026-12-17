@@ -282,7 +282,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           <SessionTable
             groups={weekDays.map((date) => ({
               date,
-              sessions: sessionsByDate.get(date) ?? [],
+              sessions: (sessionsByDate.get(date) ?? []).filter((s) => s.status !== 'off'),
             }))}
             schoolMap={schoolMap}
             courseMap={courseMap}
@@ -363,8 +363,18 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               <div className="grid grid-cols-7">
                 {monthGrid.map((cell, idx) => {
                   const daySessions = sessionsByDate.get(cell.date) ?? [];
+                  const activeSessions = daySessions.filter((s) => s.status !== 'off');
+                  const hasDayConflict = activeSessions.some((s, sIdx) => {
+                    return activeSessions.some((other, oIdx) => {
+                      if (oIdx === sIdx) return false;
+                      const periodOverlap =
+                        s.startPeriod <= other.endPeriod && s.endPeriod >= other.startPeriod;
+                      const timeOverlap = s.startTime < other.endTime && s.endTime > other.startTime;
+                      return periodOverlap || timeOverlap;
+                    });
+                  });
+
                   const isToday = cell.date === todayISO;
-                  const hasActiveToday = isToday && daySessions.some((s) => s.status !== 'off');
                   const isSelected = cell.date === selectedDate;
                   const dayNum = Number(cell.date.slice(8, 10));
                   const isLastRow = idx >= monthGrid.length - 7;
@@ -385,11 +395,17 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                       className={`min-h-[82px] sm:min-h-[96px] p-1 flex flex-col items-stretch text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
                         !isLastRow ? 'border-b border-slate-200/70 dark:border-[#3F3F42]' : ''
                       } ${!isLastCol ? 'border-r border-slate-200/70 dark:border-[#3F3F42]' : ''} ${
-                        hasActiveToday
-                          ? `bg-red-50/85 dark:bg-red-500/15 hover:bg-red-100/75 dark:hover:bg-red-500/20 ring-1 ring-inset ${
+                        hasDayConflict
+                          ? `bg-red-200/80 dark:bg-red-950/80 hover:bg-red-300/80 dark:hover:bg-red-900/80 ring-1 ring-inset ${
                               isSelected
-                                ? 'ring-red-500/80 dark:ring-red-400/75'
-                                : 'ring-red-400/60 dark:ring-red-400/50'
+                                ? 'ring-red-600 dark:ring-red-500'
+                                : 'ring-red-400 dark:ring-red-500/80'
+                            }`
+                          : isToday
+                          ? `bg-blue-50/85 dark:bg-blue-950/45 hover:bg-blue-100/75 dark:hover:bg-blue-900/50 ring-1 ring-inset ${
+                              isSelected
+                                ? 'ring-blue-600 dark:ring-blue-400'
+                                : 'ring-blue-400/60 dark:ring-blue-500/50'
                             }`
                           : isSelected
                           ? 'bg-blue-50/85 dark:bg-blue-950/45 ring-1 ring-inset ring-blue-500/75'
@@ -398,11 +414,12 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                           : 'bg-slate-100/65 dark:bg-[#1C1C1E]/65 text-slate-400 dark:text-[#A1A1AA]/60'
                       }`}
                     >
-                      <div className="flex items-center justify-center mb-1">
+                      <div className="flex items-center justify-between mb-1 px-0.5">
+                        <span className="w-3" aria-hidden="true" />
                         <span
                           className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-1 text-xs tabular-nums ${
-                            hasActiveToday
-                              ? 'font-bold text-red-600 dark:text-red-400'
+                            hasDayConflict
+                              ? 'font-bold text-red-900 dark:text-red-100 bg-red-300/80 dark:bg-red-900/80'
                               : isToday
                               ? 'bg-blue-600 font-bold text-white'
                               : isSelected
@@ -414,6 +431,15 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                         >
                           {dayNum}
                         </span>
+                        {hasDayConflict ? (
+                          <span
+                            className="h-2 w-2 rounded-full bg-red-600 dark:bg-red-500 shadow-xs shrink-0"
+                            title="Có buổi dạy bị trùng lịch"
+                            aria-label="Có buổi dạy bị trùng lịch"
+                          />
+                        ) : (
+                          <span className="w-2" aria-hidden="true" />
+                        )}
                       </div>
 
                       {/* 3 Fixed Vertical Shift Slots: Sáng (Row 1) · Chiều (Row 2) · Tối (Row 3) */}

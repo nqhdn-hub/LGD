@@ -78,7 +78,20 @@ export const SessionTable: React.FC<SessionTableProps> = ({
               ? 'border-b border-slate-200/80 dark:border-[#3F3F42]'
               : '';
 
-            const dayBgClass = isTodayActive
+            const hasGroupConflict = group.sessions.some((s, idx) => {
+              if (s.status === 'off') return false;
+              return group.sessions.some((other, oIdx) => {
+                if (oIdx === idx || other.status === 'off') return false;
+                const periodOverlap =
+                  s.startPeriod <= other.endPeriod && s.endPeriod >= other.startPeriod;
+                const timeOverlap = s.startTime < other.endTime && s.endTime > other.startTime;
+                return periodOverlap || timeOverlap;
+              });
+            });
+
+            const dayBgClass = hasGroupConflict
+              ? 'bg-red-200/80 dark:bg-red-950/80'
+              : isTodayActive
               ? 'bg-red-50/85 dark:bg-red-500/15'
               : isAltGroup
               ? 'bg-slate-100/75 dark:bg-[#3A3A3C]/85'
@@ -148,6 +161,19 @@ export const SessionTable: React.FC<SessionTableProps> = ({
               const isLastSes = sesIdx === group.sessions.length - 1;
               const isOff = ses.status === 'off';
               const isTaught = isSessionTaught(ses, todayISO, nowMinutes);
+
+              // Check if this session overlaps with any other active session on the same day group
+              const hasConflict =
+                !isOff &&
+                group.sessions.some((other, oIdx) => {
+                  if (oIdx === sesIdx || other.status === 'off') return false;
+                  const periodOverlap =
+                    ses.startPeriod <= other.endPeriod && ses.endPeriod >= other.startPeriod;
+                  const timeOverlap =
+                    ses.startTime < other.endTime && ses.endTime > other.startTime;
+                  return periodOverlap || timeOverlap;
+                });
+
               const school = schoolMap.get(ses.schoolId);
               const course = ses.courseId ? courseMap.get(ses.courseId) : undefined;
               const shiftInfo = SHIFT_MAP[ses.shift];
@@ -166,6 +192,10 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                 }
               };
 
+              const conflictRowClass = hasConflict
+                ? 'border-l-4 border-l-red-600 dark:border-l-red-500 bg-red-200/80 dark:bg-red-950/80 border-b border-b-red-300 dark:border-b-red-900/60'
+                : '';
+
               return (
                 <tr
                   key={ses.id}
@@ -177,7 +207,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     showStatusColumn
                       ? ''
                       : 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500'
-                  } transition-colors ${dayBgClass} ${rowHoverClass}`}
+                  } transition-colors ${dayBgClass} ${rowHoverClass} ${conflictRowClass}`}
                 >
                   {isFirst && dayCell(group.sessions.length, group.sessions[0])}
 
@@ -187,25 +217,27 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     tabIndex={showStatusColumn ? 0 : undefined}
                     onClick={showStatusColumn ? () => onSelectSession(ses) : undefined}
                     onKeyDown={showStatusColumn ? handleSelectKeyDown : undefined}
-                    className={`py-2.5 ${showStatusColumn ? 'px-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500' : 'px-2'} align-middle ${rowBorderClass}`}
+                    className={`py-3 ${showStatusColumn ? 'px-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500' : 'px-2'} align-middle ${rowBorderClass}`}
                   >
-                    <div className={`min-w-0 ${isOff ? 'opacity-55' : ''}`}>
+                    <div className={`min-w-0 flex flex-col gap-1.5 ${isOff ? 'opacity-55' : ''}`}>
                       {showCourseInfo ? (
                         <>
-                          {/* Line 1 (Week View): Single-line Class Code · Truncated School (both in school color) */}
+                          {/* Line 1 (Week View): Single-line Class Code · Truncated School */}
                           <div className="flex items-center gap-1.5 min-w-0 leading-snug">
                             <span
-                              className={`shrink-0 text-[14px] font-semibold ${
+                              className={`shrink-0 text-[14px] font-bold ${
                                 isOff
                                   ? 'line-through text-slate-500 dark:text-[#A1A1AA]'
+                                  : hasConflict
+                                  ? 'text-red-950 dark:text-red-100'
                                   : 'text-slate-900 dark:text-[#F4F4F5]'
                               }`}
-                              style={!isOff && school?.color ? { color: school.color } : undefined}
+                              style={!isOff && !hasConflict && school?.color ? { color: school.color } : undefined}
                             >
                               {ses.classCode || ses.courseName}
                             </span>
                             <span
-                              className="shrink-0 text-slate-300 dark:text-[#3F3F42]"
+                              className="shrink-0 text-slate-400 dark:text-[#52525B]"
                               aria-hidden="true"
                             >
                               ·
@@ -214,15 +246,17 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                               className={`truncate min-w-0 flex-1 text-[12px] font-medium ${
                                 isOff
                                   ? 'text-slate-500 dark:text-[#A1A1AA]'
+                                  : hasConflict
+                                  ? 'text-red-900/90 dark:text-red-200/90'
                                   : 'text-slate-600 dark:text-[#A1A1AA]'
                               }`}
-                              style={!isOff && school?.color ? { color: school.color } : undefined}
+                              style={!isOff && !hasConflict && school?.color ? { color: school.color } : undefined}
                             >
                               {school?.name.replace(/^Trường\s+/i, '') ?? 'Chưa phân trường'}
                             </span>
                           </div>
 
-                          {/* Line 2 (Week View): Shift badge + Room */}
+                          {/* Line 2 (Week View): Shift badge + Room + Conflict Badge */}
                           <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight">
                             <span
                               className={`inline-block rounded px-1.5 py-[1px] text-[10px] font-semibold ${getShiftBadgeClass(
@@ -234,13 +268,22 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                             </span>
                             {ses.room && (
                               <span
-                                className={`font-medium text-slate-600 dark:text-[#A1A1AA] ${
-                                  isOff ? 'line-through' : ''
+                                className={`font-medium ${
+                                  isOff
+                                    ? 'line-through text-slate-500 dark:text-[#A1A1AA]'
+                                    : hasConflict
+                                    ? 'text-red-900 dark:text-red-200'
+                                    : 'text-slate-600 dark:text-[#A1A1AA]'
                                 }`}
                               >
                                 {/^(phòng|p\.?\s*\d|lab)/i.test(ses.room)
                                   ? ses.room
                                   : `Phòng ${ses.room}`}
+                              </span>
+                            )}
+                            {hasConflict && (
+                              <span className="inline-flex items-center rounded bg-red-600 dark:bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                                Trùng lịch
                               </span>
                             )}
                           </div>

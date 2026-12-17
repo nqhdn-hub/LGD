@@ -22,6 +22,7 @@ import {
 import { formatFullDate } from '../utils/date';
 import { formatPeriodLabel, getDayLabel, SHIFT_MAP } from '../utils/periods';
 import { getCourseProgress } from '../utils/scheduleEngine';
+import { normalizeSearchText } from '../utils/string';
 import { SessionTable, type SessionTableDayGroup } from './SessionTable';
 
 interface CoursesTabProps {
@@ -111,7 +112,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   }, [availableAcademicYears, yearFilter]);
 
   const filteredCourses = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const qNorm = normalizeSearchText(searchQuery);
     const isDaNangCollege = (schoolName?: string) => {
       const normalized = (schoolName ?? '')
         .trim()
@@ -128,9 +129,9 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         if (semesterFilter !== 'all' && term.semester !== semesterFilter) return false;
         if (effectiveSchoolFilter !== 'all' && c.schoolId !== effectiveSchoolFilter) return false;
         if (typeFilter !== 'all' && c.scheduleType !== typeFilter) return false;
-        if (q) {
-          const matchName = c.name.toLowerCase().includes(q);
-          const matchCode = c.classCode.toLowerCase().includes(q);
+        if (qNorm) {
+          const matchName = normalizeSearchText(c.name).includes(qNorm);
+          const matchCode = normalizeSearchText(c.classCode).includes(qNorm);
           if (!matchName && !matchCode) return false;
         }
         return true;
