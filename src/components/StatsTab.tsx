@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Plus, Settings } from 'lucide-react';
 import type { Course, ScheduleType, School, SemesterType, TeachingSession } from '../types/schedule';
 import {
   formatTermShort,
@@ -30,6 +30,7 @@ interface StatsTabProps {
   onStatSemesterChange: (semester: 'all' | SemesterType) => void;
   onOpenCourseDetail?: (courseId: string) => void;
   onOpenCreateCourse?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export const StatsTab: React.FC<StatsTabProps> = ({
@@ -43,6 +44,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   onStatSemesterChange,
   onOpenCourseDetail,
   onOpenCreateCourse,
+  onOpenSettings,
 }) => {
   const todayISO = getTodayISO();
   const nowMinutes = getCurrentMinutes();
@@ -60,20 +62,25 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   const [expandedCourseGroups, setExpandedCourseGroups] = useState<Record<string, boolean>>({});
 
   React.useEffect(() => {
-    setYearPerspectiveSelection((prev) =>
-      prev === 'all' || availableAcademicYears.includes(prev) ? prev : statYear
-    );
+    setYearPerspectiveSelection((prev) => {
+      if (availableAcademicYears.length === 0) return 'all';
+      return prev === 'all' || availableAcademicYears.includes(prev) ? prev : statYear;
+    });
+  }, [statYear, availableAcademicYears]);
+
+  React.useEffect(() => {
+    setCourseYear((prev) => {
+      if (availableAcademicYears.length === 0) return 'all';
+      return prev === 'all' || availableAcademicYears.includes(prev) ? prev : statYear;
+    });
   }, [statYear, availableAcademicYears]);
 
   const schoolMap = useMemo(() => new Map(schools.map((s) => [s.id, s])), [schools]);
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
   const yearOptions = useMemo(() => {
-    const set = new Set(availableAcademicYears);
-    if (statYear) set.add(statYear);
-    set.add(currentTerm.academicYear);
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [availableAcademicYears, statYear, currentTerm.academicYear]);
+    return [...availableAcademicYears].sort((a, b) => b.localeCompare(a));
+  }, [availableAcademicYears]);
 
   // 1. Perspective: Theo Trường
   const schoolStats = useMemo(() => {
@@ -400,24 +407,108 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       </div>
 
       {courses.length === 0 && sessions.length === 0 ? (
-        <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
-              Chưa có môn học nào
-            </p>
-            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-              Thêm môn học để thống kê số tiết theo Trường dạy, Năm học và Tiến độ từng môn.
-            </p>
-          </div>
-          {onOpenCreateCourse && (
-            <button
-              type="button"
-              onClick={onOpenCreateCourse}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              Thêm môn học mới
-            </button>
+        <div className="space-y-3.5 animate-fade-in">
+          {/* Zeroed KPI Strip */}
+          {perspective === 'course' ? (
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+                  Tổng số lớp
+                </p>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className="text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+                    0
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+                    (0 môn)
+                  </span>
+                </div>
+              </div>
+              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+                  Lớp đang dạy
+                </p>
+                <p className="mt-1 text-xl font-bold text-[#2563EB] dark:text-blue-400 tabular-nums">
+                  0
+                </p>
+              </div>
+              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+                  Lớp hoàn thành
+                </p>
+                <p className="mt-1 text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  0
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">
+                  {countMode === 'taught_only' ? 'Đã dạy' : 'Tổng tiết'}
+                </p>
+                <p className="mt-1 text-xl font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                  0
+                </p>
+              </div>
+              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Cố định</p>
+                <p className="mt-1 text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+                  0
+                </p>
+              </div>
+              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Thỉnh giảng</p>
+                <p className="mt-1 text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+                  0
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Clean Empty Notice */}
+          {schools.length === 0 || availableAcademicYears.length === 0 ? (
+            <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-10 text-center space-y-3">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+                  Chưa có dữ liệu Trường dạy / Năm học
+                </p>
+                <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+                  Vui lòng vào Tab 4 (Cài đặt) để thêm Trường dạy và Năm học, sau đó tạo môn học để xem thống kê.
+                </p>
+              </div>
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <Settings className="h-4 w-4" />
+                  Mở Tab Cài đặt
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-10 text-center space-y-3">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+                  Chưa có dữ liệu thống kê
+                </p>
+                <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+                  Thêm môn học để thống kê số tiết theo Trường dạy, Năm học và Tiến độ từng môn.
+                </p>
+              </div>
+              {onOpenCreateCourse && (
+                <button
+                  type="button"
+                  onClick={onOpenCreateCourse}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  Thêm môn học mới
+                </button>
+              )}
+            </div>
           )}
         </div>
       ) : (

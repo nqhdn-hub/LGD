@@ -128,12 +128,9 @@ export function mergeAcademicYears(
   savedYears: string[] | undefined,
   courses: Course[],
   sessions: TeachingSession[],
-  now: Date = new Date()
+  _now: Date = new Date()
 ): string[] {
-  const current = getCurrentSystemAcademicTerm(now).academicYear;
-  const startYear = Number(current.slice(0, 4)) || now.getFullYear();
-
-  const set = new Set<string>([current]);
+  const set = new Set<string>();
 
   if (Array.isArray(savedYears)) {
     for (const y of savedYears) {
@@ -141,9 +138,6 @@ export function mergeAcademicYears(
       const parsed = parseAcademicYearInput(y) || normalizeAcademicYear(y);
       if (parsed) set.add(parsed);
     }
-  } else {
-    set.add(`${startYear - 1}-${startYear}`);
-    set.add(`${startYear + 1}-${startYear + 2}`);
   }
 
   for (const c of courses) {
@@ -166,7 +160,7 @@ export function getAvailableAcademicYears(
   sessions: TeachingSession[],
   extraYears: string[] = []
 ): string[] {
-  return mergeAcademicYears(extraYears.length > 0 ? extraYears : undefined, courses, sessions);
+  return mergeAcademicYears(extraYears, courses, sessions);
 }
 
 export function getSuggestedAcademicYears(
@@ -177,8 +171,8 @@ export function getSuggestedAcademicYears(
   const startYear = Number(current.slice(0, 4)) || now.getFullYear();
   const existing = new Set(existingYears.map(normalizeAcademicYear));
 
-  const candidates: string[] = [];
-  for (let offset = 1; offset <= 5; offset += 1) {
+  const candidates: string[] = [current];
+  for (let offset = 1; offset <= 4; offset += 1) {
     candidates.push(`${startYear + offset}-${startYear + offset + 1}`);
   }
   for (let offset = -1; offset >= -3; offset -= 1) {

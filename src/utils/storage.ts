@@ -51,19 +51,13 @@ export function hasStoredLocalData(): boolean {
   }
 }
 
-export const DEFAULT_SCHOOLS: School[] = [
-  { id: 'school_cd_danang', name: 'Trường Cao đẳng Đà Nẵng', color: '#2563EB' },
-  { id: 'school_cd_daiviet', name: 'Trường Cao đẳng Đại Việt', color: '#0D9488' },
-  { id: 'school_tc_yviet', name: 'Trường Trung cấp Ý Việt', color: '#D97706' },
-];
-
 export function createEmptyAppData(): AppData {
   return {
     version: 1,
-    schools: DEFAULT_SCHOOLS.map((s) => ({ ...s })),
+    schools: [],
     courses: [],
     sessions: [],
-    academicYears: mergeAcademicYears(undefined, [], []),
+    academicYears: [],
   };
 }
 
@@ -100,10 +94,9 @@ export function normalizeAppData(raw: unknown): AppData | null {
   if (!Array.isArray(obj.schools) || !Array.isArray(obj.courses) || !Array.isArray(obj.sessions)) {
     return null;
   }
-  const schools =
-    obj.schools.length > 0
-      ? (obj.schools as School[])
-      : DEFAULT_SCHOOLS.map((s) => ({ ...s }));
+  const schools = (obj.schools as School[]).filter(
+    (s) => s && typeof s.id === 'string' && typeof s.name === 'string'
+  );
   const { courses, sessions } = normalizeAcademicFields(
     obj.courses as Course[],
     obj.sessions as TeachingSession[]
@@ -188,9 +181,6 @@ export function validateBackupData(raw: unknown): { valid: true; data: AppData }
   const obj = raw as Record<string, unknown>;
   if (!Array.isArray(obj.schools) || !Array.isArray(obj.courses) || !Array.isArray(obj.sessions)) {
     return { valid: false, error: 'File sao lưu thiếu dữ liệu schools, courses hoặc sessions.' };
-  }
-  if (obj.schools.length === 0) {
-    return { valid: false, error: 'Danh sách trường dạy trong file không được để trống.' };
   }
   const normalized = normalizeAppData(obj);
   if (!normalized) {

@@ -37,7 +37,6 @@ import {
 } from './utils/scheduleEngine';
 import { type User } from 'firebase/auth';
 import {
-  DEFAULT_SCHOOLS,
   hasStoredLocalData,
   loadAppData,
   saveAppData,
@@ -118,11 +117,19 @@ export default function App() {
   const [monthKey, setMonthKey] = useState<string>(() => todayISO.slice(0, 7));
   const [selectedDate, setSelectedDate] = useState<string>(todayISO);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
-  const [courseYearFilter, setCourseYearFilter] = useState<string>(currentSystemTerm.academicYear);
+  const [courseYearFilter, setCourseYearFilter] = useState<string>(() => {
+    const initialYears = mergeAcademicYears(data.academicYears, data.courses, data.sessions);
+    if (initialYears.includes(currentSystemTerm.academicYear)) return currentSystemTerm.academicYear;
+    return initialYears[0] ?? 'all';
+  });
   const [courseSemesterFilter, setCourseSemesterFilter] = useState<'all' | SemesterType>(
     currentSystemTerm.semester
   );
-  const [statYear, setStatYear] = useState<string>(currentSystemTerm.academicYear);
+  const [statYear, setStatYear] = useState<string>(() => {
+    const initialYears = mergeAcademicYears(data.academicYears, data.courses, data.sessions);
+    if (initialYears.includes(currentSystemTerm.academicYear)) return currentSystemTerm.academicYear;
+    return initialYears[0] ?? 'all';
+  });
   const [statSemester, setStatSemester] = useState<'all' | SemesterType>(
     currentSystemTerm.semester
   );
@@ -494,6 +501,34 @@ export default function App() {
     [data.academicYears, data.courses, data.sessions]
   );
 
+  useEffect(() => {
+    if (availableAcademicYears.length === 0) {
+      setCourseYearFilter('all');
+      setStatYear('all');
+      return;
+    }
+    setCourseYearFilter((prev) =>
+      prev === 'all' || availableAcademicYears.includes(prev)
+        ? prev
+        : availableAcademicYears.includes(currentSystemTerm.academicYear)
+        ? currentSystemTerm.academicYear
+        : availableAcademicYears[0]
+    );
+    setStatYear((prev) =>
+      prev === 'all' || availableAcademicYears.includes(prev)
+        ? prev
+        : availableAcademicYears.includes(currentSystemTerm.academicYear)
+        ? currentSystemTerm.academicYear
+        : availableAcademicYears[0]
+    );
+  }, [availableAcademicYears, currentSystemTerm.academicYear]);
+
+  const handleOpenSettings = useCallback(() => {
+    setActiveTab('settings');
+    setSelectedCourseId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const handleAddAcademicYear = useCallback(
     (rawYear: string) => {
       const formatted = parseAcademicYearInput(rawYear);
@@ -514,17 +549,20 @@ export default function App() {
 
   const handleDeleteAcademicYear = useCallback(
     (year: string) => {
-      if (year === currentSystemTerm.academicYear) return;
+      let fallbackYear = 'all';
       setData((prev) => {
         const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
         const nextYears = currentList.filter((y) => y !== year);
+        fallbackYear = nextYears.includes(currentSystemTerm.academicYear)
+          ? currentSystemTerm.academicYear
+          : (nextYears[0] ?? 'all');
         return {
           ...prev,
-          academicYears: nextYears.length > 0 ? nextYears : [currentSystemTerm.academicYear],
+          academicYears: nextYears,
         };
       });
-      setCourseYearFilter((prev) => (prev === year ? currentSystemTerm.academicYear : prev));
-      setStatYear((prev) => (prev === year ? currentSystemTerm.academicYear : prev));
+      setCourseYearFilter((prev) => (prev === year ? fallbackYear : prev));
+      setStatYear((prev) => (prev === year ? fallbackYear : prev));
     },
     [currentSystemTerm.academicYear]
   );
@@ -1199,6 +1237,7 @@ export default function App() {
             schools={data.schools}
             courses={data.courses}
             sessions={data.sessions}
+            availableAcademicYears={availableAcademicYears}
             onSelectSession={(ses) => setEditingSessionId(ses.id)}
             onOpenQuickAdd={(prefillDate) => {
               setStandalonePrefillDate(prefillDate);
@@ -1209,6 +1248,7 @@ export default function App() {
               setDuplicateCourse(null);
               setCourseFormOpen(true);
             }}
+            onOpenSettings={handleOpenSettings}
           />
         )}
 
@@ -1247,6 +1287,7 @@ export default function App() {
             }}
             onOpenRescheduleCourse={(course) => setRescheduleCourse(course)}
             onDeleteCourse={handleDeleteCourse}
+            onOpenSettings={handleOpenSettings}
           />
         )}
 
@@ -1269,6 +1310,7 @@ export default function App() {
               setDuplicateCourse(null);
               setCourseFormOpen(true);
             }}
+            onOpenSettings={handleOpenSettings}
           />
         )}
 
@@ -1297,14 +1339,16 @@ export default function App() {
               const prev = latestDataRef.current;
               const nextData: AppData = {
                 ...prev,
-                schools: prev.schools.length > 0 ? prev.schools : DEFAULT_SCHOOLS,
+                schools: [],
                 courses: [],
                 sessions: [],
-                academicYears: mergeAcademicYears(prev.academicYears, [], []),
+                academicYears: [],
               };
               saveAppData(nextData);
               setData(nextData);
               setSelectedCourseId(null);
+              setCourseYearFilter('all');
+              setStatYear('all');
 
               const uid = authUser?.uid;
               if (isFirebaseConfigured && uid) {
@@ -1314,7 +1358,7 @@ export default function App() {
                   await pushUserScheduleDoc(uid, nextData, clientIdRef.current);
                   setSyncError(null);
                   setLastSyncedAt(Date.now());
-                  notify('Đã xóa toàn bộ môn học, lịch dạy và đồng bộ lên Google Cloud.');
+                  notify('Đã xóa toàn bộ dữ liệu và đồng bộ trạng thái trống lên Google Cloud.');
                 } catch (err) {
                   const { code, message } = formatFirestoreErrorMessage(err);
                   if (code === 'unavailable') {
@@ -1327,7 +1371,7 @@ export default function App() {
                   setIsSyncing(false);
                 }
               } else {
-                notify('Đã xóa toàn bộ môn học và lịch dạy.');
+                notify('Đã xóa toàn bộ trường dạy, năm học, môn học và lịch dạy.');
               }
             }}
             authUser={authUser}
@@ -1445,6 +1489,7 @@ export default function App() {
         schools={data.schools}
         availableAcademicYears={availableAcademicYears}
         onAddAcademicYear={handleAddAcademicYear}
+        onOpenSettings={handleOpenSettings}
         editingCourse={editingCourse}
         duplicateCourse={duplicateCourse}
         onSaveCreate={handleCreateCourse}
@@ -1465,6 +1510,7 @@ export default function App() {
         schools={data.schools}
         availableAcademicYears={availableAcademicYears}
         onAddAcademicYear={handleAddAcademicYear}
+        onOpenSettings={handleOpenSettings}
         initialDate={standalonePrefillDate}
         onCreateSession={handleCreateStandalone}
       />

@@ -147,7 +147,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   // School management state
   const [showAddSchool, setShowAddSchool] = useState(false);
   const [newSchoolName, setNewSchoolName] = useState('');
-  const [newSchoolColor, setNewSchoolColor] = useState(SCHOOL_COLOR_PALETTE[3].hex);
+  const [newSchoolColor, setNewSchoolColor] = useState(SCHOOL_COLOR_PALETTE[0].hex);
   const [editingSchoolId, setEditingSchoolId] = useState<string | null>(null);
   const [editSchoolName, setEditSchoolName] = useState('');
   const [editSchoolColor, setEditSchoolColor] = useState('');
@@ -163,10 +163,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
   const yearOptions = useMemo(() => {
-    const set = new Set(availableAcademicYears);
-    set.add(currentTerm.academicYear);
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [availableAcademicYears, currentTerm.academicYear]);
+    return [...availableAcademicYears].sort((a, b) => b.localeCompare(a));
+  }, [availableAcademicYears]);
 
   const suggestedYears = useMemo(
     () => getSuggestedAcademicYears(yearOptions),
@@ -557,60 +555,64 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           )}
 
           <div className="glass-panel divide-y divide-slate-200/70 dark:divide-[#3F3F42] rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 overflow-hidden">
-            {yearOptions.map((y) => {
-              const isCurrent = y === currentTerm.academicYear;
-              const usage = yearUsageMap.get(y);
-              const totalUsage = (usage?.courses ?? 0) + (usage?.standaloneSessions ?? 0);
-              const canDelete = !isCurrent && totalUsage === 0 && yearOptions.length > 1;
+            {yearOptions.length === 0 ? (
+              <div className="p-4 text-center text-xs text-slate-500 dark:text-[#A1A1AA]">
+                Chưa có năm học nào. Nhấn <strong>+ Thêm năm học</strong> để tự tạo danh sách năm học.
+              </div>
+            ) : (
+              yearOptions.map((y) => {
+                const isCurrent = y === currentTerm.academicYear;
+                const usage = yearUsageMap.get(y);
+                const totalUsage = (usage?.courses ?? 0) + (usage?.standaloneSessions ?? 0);
+                const canDelete = totalUsage === 0;
 
-              const usageText = totalUsage > 0
-                ? [
-                    usage?.courses ? `${usage.courses} môn học` : '',
-                    usage?.standaloneSessions ? `${usage.standaloneSessions} buổi lẻ` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                : 'Chưa có dữ liệu';
+                const usageText = totalUsage > 0
+                  ? [
+                      usage?.courses ? `${usage.courses} môn học` : '',
+                      usage?.standaloneSessions ? `${usage.standaloneSessions} buổi lẻ` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : 'Chưa có dữ liệu';
 
-              return (
-                <div key={y} className="flex items-center justify-between gap-2 p-3.5">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5]">
-                        Năm học {y}
-                      </span>
-                      {isCurrent && (
-                        <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                          · Hiện tại ({getSemesterLabel(currentTerm.semester)})
+                return (
+                  <div key={y} className="flex items-center justify-between gap-2 p-3.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5]">
+                          Năm học {y}
                         </span>
-                      )}
+                        {isCurrent && (
+                          <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                            · Hiện tại ({getSemesterLabel(currentTerm.semester)})
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA] tabular-nums">
+                        {usageText}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA] tabular-nums">
-                      {usageText}
-                    </p>
+                    <button
+                      type="button"
+                      disabled={!canDelete}
+                      onClick={() => {
+                        onDeleteAcademicYear(y);
+                        onNotify(`Đã xóa năm học ${y}.`);
+                      }}
+                      aria-label={`Xóa năm học ${y}`}
+                      title={
+                        totalUsage > 0
+                          ? 'Không thể xóa năm học đang có môn học hoặc buổi dạy'
+                          : 'Xóa năm học'
+                      }
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:cursor-not-allowed dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={!canDelete}
-                    onClick={() => {
-                      onDeleteAcademicYear(y);
-                      onNotify(`Đã xóa năm học ${y}.`);
-                    }}
-                    aria-label={`Xóa năm học ${y}`}
-                    title={
-                      isCurrent
-                        ? 'Không thể xóa năm học hiện tại của hệ thống'
-                        : totalUsage > 0
-                        ? 'Không thể xóa năm học đang có môn học hoặc buổi dạy'
-                        : 'Xóa năm học'
-                    }
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:cursor-not-allowed dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </section>
 
@@ -686,110 +688,114 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           )}
 
           <div className="glass-panel divide-y divide-slate-200/70 dark:divide-[#3F3F42] rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 overflow-hidden">
-            {schools.map((sc) => {
-              const usedCount = schoolUsageCount.get(sc.id) ?? 0;
-              const isEditing = editingSchoolId === sc.id;
+            {schools.length === 0 ? (
+              <div className="p-4 text-center text-xs text-slate-500 dark:text-[#A1A1AA]">
+                Chưa có trường dạy nào. Nhấn <strong>+ Thêm trường</strong> để thêm trường dạy và màu đại diện.
+              </div>
+            ) : (
+              schools.map((sc) => {
+                const usedCount = schoolUsageCount.get(sc.id) ?? 0;
+                const isEditing = editingSchoolId === sc.id;
 
-              return (
-                <div key={sc.id} className="p-3.5">
-                  {isEditing ? (
-                    <div className="space-y-2.5">
-                      <input
-                        type="text"
-                        value={editSchoolName}
-                        onChange={(e) => setEditSchoolName(e.target.value)}
-                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
-                      />
-                      <div className="flex flex-wrap gap-2">
-                        {SCHOOL_COLOR_PALETTE.map((c) => (
+                return (
+                  <div key={sc.id} className="p-3.5">
+                    {isEditing ? (
+                      <div className="space-y-2.5">
+                        <input
+                          type="text"
+                          value={editSchoolName}
+                          onChange={(e) => setEditSchoolName(e.target.value)}
+                          className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          {SCHOOL_COLOR_PALETTE.map((c) => (
+                            <button
+                              key={c.hex}
+                              type="button"
+                              aria-label={c.name}
+                              onClick={() => setEditSchoolColor(c.hex)}
+                              className={`flex h-7 w-7 items-center justify-center rounded-full cursor-pointer ${
+                                editSchoolColor === c.hex
+                                  ? 'ring-2 ring-offset-2 ring-blue-500 dark:ring-offset-[#2C2C2E]'
+                                  : ''
+                              }`}
+                              style={{ backgroundColor: c.hex }}
+                            >
+                              {editSchoolColor === c.hex && <Check className="h-3.5 w-3.5 text-white" />}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex justify-end gap-2">
                           <button
-                            key={c.hex}
                             type="button"
-                            aria-label={c.name}
-                            onClick={() => setEditSchoolColor(c.hex)}
-                            className={`flex h-7 w-7 items-center justify-center rounded-full cursor-pointer ${
-                              editSchoolColor === c.hex
-                                ? 'ring-2 ring-offset-2 ring-blue-500 dark:ring-offset-[#2C2C2E]'
-                                : ''
-                            }`}
-                            style={{ backgroundColor: c.hex }}
+                            onClick={() => {
+                              setEditingSchoolId(null);
+                              setSchoolError(null);
+                            }}
+                            className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-500 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
                           >
-                            {editSchoolColor === c.hex && <Check className="h-3.5 w-3.5 text-white" />}
+                            Hủy
                           </button>
-                        ))}
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEditSchool(sc.id)}
+                            className="min-h-[34px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                          >
+                            Cập nhật
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingSchoolId(null);
-                            setSchoolError(null);
-                          }}
-                          className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-500 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
-                        >
-                          Hủy
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSaveEditSchool(sc.id)}
-                          className="min-h-[34px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                        >
-                          Cập nhật
-                        </button>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p
+                            className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5] truncate"
+                            style={{ color: sc.color }}
+                          >
+                            {sc.name}
+                          </p>
+                          <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA] tabular-nums">
+                            {usedCount > 0 ? `${usedCount} môn / buổi` : 'Chưa có dữ liệu'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSchoolError(null);
+                              setEditingSchoolId(sc.id);
+                              setEditSchoolName(sc.name);
+                              setEditSchoolColor(sc.color);
+                            }}
+                            aria-label={`Sửa ${sc.name}`}
+                            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] cursor-pointer"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={usedCount > 0}
+                            onClick={() => {
+                              onDeleteSchool(sc.id);
+                              onNotify('Đã xóa trường dạy.');
+                            }}
+                            aria-label={`Xóa ${sc.name}`}
+                            title={
+                              usedCount > 0
+                                ? 'Không thể xóa trường đang có dữ liệu'
+                                : 'Xóa trường'
+                            }
+                            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:cursor-not-allowed dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p
-                          className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5] truncate"
-                          style={{ color: sc.color }}
-                        >
-                          {sc.name}
-                        </p>
-                        <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA] tabular-nums">
-                          {usedCount > 0 ? `${usedCount} môn / buổi` : 'Chưa có dữ liệu'}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSchoolError(null);
-                            setEditingSchoolId(sc.id);
-                            setEditSchoolName(sc.name);
-                            setEditSchoolColor(sc.color);
-                          }}
-                          aria-label={`Sửa ${sc.name}`}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] cursor-pointer"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={usedCount > 0 || schools.length <= 1}
-                          onClick={() => {
-                            onDeleteSchool(sc.id);
-                            onNotify('Đã xóa trường dạy.');
-                          }}
-                          aria-label={`Xóa ${sc.name}`}
-                          title={
-                            usedCount > 0
-                              ? 'Không thể xóa trường đang có dữ liệu'
-                              : schools.length <= 1
-                              ? 'Cần giữ ít nhất 1 trường'
-                              : 'Xóa trường'
-                          }
-                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:cursor-not-allowed dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         </section>
       </div>
@@ -916,7 +922,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3">
             <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
-              Dữ liệu được lưu trực tiếp trên thiết bị ({courses.length} môn học ·{' '}
+              Dữ liệu được lưu trực tiếp trên thiết bị ({schools.length} trường ·{' '}
+              {availableAcademicYears.length} năm học · {courses.length} môn ·{' '}
               {sessions.length} buổi dạy). Có thể xuất sao lưu JSON hoặc xuất file .ics để đồng bộ Google Calendar với báo nhắc 06:00 sáng.
             </p>
 
@@ -1010,14 +1017,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100/80 dark:hover:bg-rose-950/50 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <Trash2 className="h-4 w-4 shrink-0" />
-                Xóa toàn bộ lịch &amp; môn học
+                Xóa toàn bộ dữ liệu
               </button>
             </div>
 
             {clearStep === 1 && (
               <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/75 dark:bg-amber-950/30 p-3.5 space-y-2.5">
                 <p className="text-xs font-medium text-amber-900 dark:text-amber-200 leading-relaxed">
-                  <strong>Bước 1/2:</strong> Xóa toàn bộ môn học và buổi dạy hiện có? (Danh sách trường dạy, cài đặt giao diện, khóa PIN/Vân tay và tài khoản Google vẫn được giữ nguyên).
+                  <strong>Bước 1/2:</strong> Xóa toàn bộ Trường dạy, Năm học, Môn học và Buổi dạy hiện có? (Cài đặt giao diện Sáng/Tối, khóa PIN/Vân tay và tài khoản Google vẫn được giữ nguyên).
                 </p>
                 <div className="flex items-center justify-end gap-2">
                   <button
@@ -1041,7 +1048,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             {clearStep === 2 && (
               <div className="rounded-xl border border-rose-300 dark:border-rose-800/80 bg-rose-50/85 dark:bg-rose-950/40 p-3.5 space-y-2.5">
                 <p className="text-xs font-medium text-rose-900 dark:text-rose-200 leading-relaxed">
-                  <strong>Bước 2/2 — Xác nhận lần cuối:</strong> Toàn bộ môn học và buổi dạy sẽ bị xóa sạch khỏi thiết bị và đồng bộ trạng thái trống lên Google Cloud nếu đang đăng nhập. Không thể hoàn tác.
+                  <strong>Bước 2/2 — Xác nhận lần cuối:</strong> Toàn bộ trường dạy, năm học, môn học và buổi dạy sẽ bị xóa sạch khỏi thiết bị và đồng bộ trạng thái rỗng lên Google Cloud nếu đang đăng nhập. Không thể hoàn tác.
                 </p>
                 <div className="flex items-center justify-end gap-2">
                   <button

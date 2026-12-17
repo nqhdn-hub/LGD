@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Settings } from 'lucide-react';
 import type { ScheduleType, School, SemesterType, TeachingSession } from '../types/schedule';
 import { inferAcademicTerm, normalizeAcademicYear } from '../utils/academic';
 import { getTodayISO } from '../utils/date';
@@ -16,6 +17,7 @@ interface StandaloneSessionSheetProps {
   initialDate?: string;
   onCreateSession: (session: TeachingSession) => boolean;
   onAddAcademicYear?: (year: string) => void;
+  onOpenSettings?: () => void;
 }
 
 export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
@@ -26,10 +28,17 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
   initialDate,
   onCreateSession,
   onAddAcademicYear,
+  onOpenSettings,
 }) => {
   const defaultTerm = useMemo(() => inferAcademicTerm(initialDate || getTodayISO()), [initialDate]);
   const [date, setDate] = useState(initialDate || getTodayISO());
-  const [academicYear, setAcademicYear] = useState(defaultTerm.academicYear);
+  const [academicYear, setAcademicYear] = useState(() =>
+    availableAcademicYears.length > 0
+      ? availableAcademicYears.includes(defaultTerm.academicYear)
+        ? defaultTerm.academicYear
+        : availableAcademicYears[0]
+      : ''
+  );
   const [semester, setSemester] = useState<SemesterType>(defaultTerm.semester);
   const [schoolId, setSchoolId] = useState(schools[0]?.id ?? '');
   const [scheduleType, setScheduleType] = useState<ScheduleType>('visiting');
@@ -51,9 +60,15 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
     if (!open) return;
     const nextDate = initialDate || getTodayISO();
     const term = inferAcademicTerm(nextDate);
+    const resolvedYear =
+      availableAcademicYears.length > 0
+        ? availableAcademicYears.includes(term.academicYear)
+          ? term.academicYear
+          : availableAcademicYears[0]
+        : '';
     setError(null);
     setDate(nextDate);
-    setAcademicYear(term.academicYear);
+    setAcademicYear(resolvedYear);
     setSemester(term.semester);
     setSchoolId(schools[0]?.id ?? '');
     setScheduleType('visiting');
@@ -69,7 +84,22 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
       endTime: SHIFT_MAP.afternoon.endTime,
       periodCount: SHIFT_MAP.afternoon.periodCount,
     });
-  }, [open, initialDate, schools]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialDate]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!schoolId && schools.length > 0) {
+      setSchoolId(schools[0].id);
+    }
+    if (!academicYear && availableAcademicYears.length > 0) {
+      setAcademicYear(availableAcademicYears[0]);
+    }
+  }, [open, schoolId, academicYear, schools, availableAcademicYears]);
+
+  const missingSchool = schools.length === 0;
+  const missingYear = availableAcademicYears.length === 0 && !academicYear.trim();
+  const isMissingPrereqs = missingSchool || missingYear;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,7 +162,8 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
           <button
             type="submit"
             form="standalone-form"
-            className="min-h-[46px] flex-[1.5] rounded-xl bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700 cursor-pointer"
+            disabled={isMissingPrereqs}
+            className="min-h-[46px] flex-[1.5] rounded-xl bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             Thêm buổi dạy
           </button>
@@ -140,6 +171,38 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
       }
     >
       <form id="standalone-form" onSubmit={handleSubmit} className="space-y-4">
+        {isMissingPrereqs && (
+          <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/35 p-3 space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                Bạn chưa tạo{' '}
+                <strong>
+                  {missingSchool && missingYear
+                    ? 'Trường dạy và Năm học'
+                    : missingSchool
+                    ? 'Trường dạy'
+                    : 'Năm học'}
+                </strong>
+                . Vui lòng thêm ở Tab 4 (Cài đặt) trước khi tạo buổi dạy lẻ.
+              </p>
+            </div>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSettings();
+                }}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                Thêm ở Tab 4 (Cài đặt)
+              </button>
+            )}
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
             {error}
@@ -159,7 +222,9 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
                 setDate(nextDate);
                 if (nextDate) {
                   const inferred = inferAcademicTerm(nextDate);
-                  setAcademicYear(inferred.academicYear);
+                  if (availableAcademicYears.includes(inferred.academicYear)) {
+                    setAcademicYear(inferred.academicYear);
+                  }
                   setSemester(inferred.semester);
                 }
               }}
@@ -197,9 +262,13 @@ export const StandaloneSessionSheet: React.FC<StandaloneSessionSheetProps> = ({
           </span>
           <select
             value={schoolId}
+            disabled={schools.length === 0}
             onChange={(e) => setSchoolId(e.target.value)}
-            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
+            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none disabled:opacity-60"
           >
+            {schools.length === 0 && (
+              <option value="">-- Chưa có trường dạy --</option>
+            )}
             {schools.map((sc) => (
               <option key={sc.id} value={sc.id}>
                 {sc.name}

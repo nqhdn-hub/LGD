@@ -107,6 +107,9 @@ export const AcademicTermPicker: React.FC<AcademicTermPickerProps> = ({
             }}
             className={`w-full ${inputHeight} rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20`}
           >
+            {yearOptions.length === 0 && (
+              <option value="">-- Chưa có năm học --</option>
+            )}
             {yearOptions.map((y) => (
               <option key={y} value={y}>
                 {y}

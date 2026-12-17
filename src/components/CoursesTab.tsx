@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Settings,
   Trash2,
   X,
 } from 'lucide-react';
@@ -14,7 +15,6 @@ import type { Course, ScheduleType, School, SemesterType, TeachingSession } from
 import {
   formatTermShort,
   getCourseAcademicTerm,
-  getCurrentSystemAcademicTerm,
   getSemesterLabel,
   SEMESTER_OPTIONS,
 } from '../utils/academic';
@@ -42,6 +42,7 @@ interface CoursesTabProps {
   onOpenDuplicateCourse: (course: Course) => void;
   onOpenRescheduleCourse: (course: Course) => void;
   onDeleteCourse: (courseId: string) => void;
+  onOpenSettings: () => void;
 }
 
 export const CoursesTab: React.FC<CoursesTabProps> = ({
@@ -63,6 +64,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   onOpenDuplicateCourse,
   onOpenRescheduleCourse,
   onDeleteCourse,
+  onOpenSettings,
 }) => {
   const [schoolFilter, setSchoolFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | ScheduleType>('all');
@@ -77,14 +79,16 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   );
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
-  const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
+  const effectiveSchoolFilter =
+    schoolFilter !== 'all' && schoolMap.has(schoolFilter) ? schoolFilter : 'all';
 
   const yearOptions = useMemo(() => {
     const set = new Set(availableAcademicYears);
-    if (yearFilter !== 'all') set.add(yearFilter);
-    set.add(currentTerm.academicYear);
+    if (yearFilter !== 'all' && set.has(yearFilter)) {
+      return Array.from(set).sort((a, b) => b.localeCompare(a));
+    }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [availableAcademicYears, yearFilter, currentTerm.academicYear]);
+  }, [availableAcademicYears, yearFilter]);
 
   const filteredCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -102,7 +106,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         const term = getCourseAcademicTerm(c);
         if (yearFilter !== 'all' && term.academicYear !== yearFilter) return false;
         if (semesterFilter !== 'all' && term.semester !== semesterFilter) return false;
-        if (schoolFilter !== 'all' && c.schoolId !== schoolFilter) return false;
+        if (effectiveSchoolFilter !== 'all' && c.schoolId !== effectiveSchoolFilter) return false;
         if (typeFilter !== 'all' && c.scheduleType !== typeFilter) return false;
         if (q) {
           const matchName = c.name.toLowerCase().includes(q);
@@ -136,7 +140,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
     courses,
     yearFilter,
     semesterFilter,
-    schoolFilter,
+    effectiveSchoolFilter,
     typeFilter,
     searchQuery,
     schoolMap,
@@ -393,12 +397,15 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         {/* Academic Year & Semester Filters */}
         <div className="grid grid-cols-2 gap-2.5">
           <select
-            value={yearFilter}
+            value={yearOptions.includes(yearFilter) ? yearFilter : 'all'}
+            disabled={yearOptions.length === 0}
             onChange={(e) => onYearFilterChange(e.target.value)}
             aria-label="Lọc theo năm học"
-            className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:opacity-60"
           >
-            <option value="all">Tất cả năm học</option>
+            <option value="all">
+              {yearOptions.length === 0 ? 'Chưa có năm học' : 'Tất cả năm học'}
+            </option>
             {yearOptions.map((y) => (
               <option key={y} value={y}>
                 Năm học {y}
@@ -421,37 +428,39 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          <button
-            type="button"
-            onClick={() => setSchoolFilter('all')}
-            className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              schoolFilter === 'all'
-                ? 'bg-blue-600 text-white shadow-xs shadow-blue-600/25'
-                : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
-            }`}
-          >
-            Tất cả trường
-          </button>
-          {schools.map((sc) => {
-            const isActive = schoolFilter === sc.id;
-            return (
-              <button
-                key={sc.id}
-                type="button"
-                onClick={() => setSchoolFilter(sc.id)}
-                className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center ${
-                  isActive
-                    ? 'bg-[#2563EB] text-white shadow-xs shadow-blue-600/25'
-                    : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
-                }`}
-                style={isActive ? undefined : { color: sc.color }}
-              >
-                {sc.name.replace('Trường ', '')}
-              </button>
-            );
-          })}
-        </div>
+        {schools.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <button
+              type="button"
+              onClick={() => setSchoolFilter('all')}
+              className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                effectiveSchoolFilter === 'all'
+                  ? 'bg-blue-600 text-white shadow-xs shadow-blue-600/25'
+                  : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
+              }`}
+            >
+              Tất cả trường
+            </button>
+            {schools.map((sc) => {
+              const isActive = effectiveSchoolFilter === sc.id;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => setSchoolFilter(sc.id)}
+                  className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center ${
+                    isActive
+                      ? 'bg-[#2563EB] text-white shadow-xs shadow-blue-600/25'
+                      : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
+                  }`}
+                  style={isActive ? undefined : { color: sc.color }}
+                >
+                  {sc.name.replace('Trường ', '')}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="inline-grid grid-cols-3 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
           {[
@@ -576,22 +585,47 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           </table>
         </div>
       ) : courses.length === 0 ? (
-        <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
-          <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
-            Chưa có môn học nào
-          </p>
-          <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-            Thêm môn học để quản lý lớp, theo dõi tiến độ tiết dạy và ngày kết thúc dự kiến.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenCreateCourse}
-            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            Thêm môn học mới
-          </button>
-        </div>
+        schools.length === 0 || availableAcademicYears.length === 0 ? (
+          <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+              Chưa có dữ liệu Trường dạy / Năm học
+            </p>
+            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+              Vui lòng vào Tab 4 (Cài đặt) để tự thêm{' '}
+              {schools.length === 0 && availableAcademicYears.length === 0
+                ? 'Trường dạy và Năm học'
+                : schools.length === 0
+                ? 'Trường dạy'
+                : 'Năm học'}{' '}
+              trước khi thêm môn học mới.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Settings className="h-4 w-4" />
+              Mở Tab Cài đặt
+            </button>
+          </div>
+        ) : (
+          <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+              Chưa có môn học nào
+            </p>
+            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+              Thêm môn học để quản lý lớp, theo dõi tiến độ tiết dạy và ngày kết thúc dự kiến.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenCreateCourse}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Thêm môn học mới
+            </button>
+          </div>
+        )
       ) : (
         <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2">
           <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
