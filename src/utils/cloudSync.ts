@@ -69,7 +69,7 @@ export function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
-// Note: appLock (PIN & WebAuthn biometrics) is intentionally kept device-local and excluded from Cloud Sync.
+// Note: appLock stores only salted SHA-256 hashes (credentialHash & recoveryCodeHash), never plaintext PIN/recovery codes.
 export function computeAppDataHash(data: AppData): string {
   const canonical = stripUndefinedDeep({
     version: 1,
@@ -77,6 +77,7 @@ export function computeAppDataHash(data: AppData): string {
     courses: data.courses,
     sessions: data.sessions,
     academicYears: data.academicYears ?? [],
+    appLock: data.appLock,
     reminder: data.reminder,
   });
   return JSON.stringify(canonical);
@@ -351,6 +352,7 @@ export async function pushUserScheduleDoc(
     courses: data.courses,
     sessions: data.sessions,
     academicYears: data.academicYears ?? [],
+    appLock: data.appLock,
     reminder: data.reminder,
     updatedAt: Date.now(),
     updatedBy: clientId,

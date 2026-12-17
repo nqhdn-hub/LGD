@@ -1,15 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
 import type { AppLockConfig, AppLockMode } from '../types/schedule';
 import {
   createAppLockConfig,
   getAppLockModeLabel,
+  normalizeRecoveryCode,
+  regenerateAppLockRecoveryCode,
   verifyAppLockCredential,
   verifyAppLockRecoveryCode,
 } from '../utils/appLock';
 import { BottomSheet } from './BottomSheet';
 
-export type PinSetupSheetIntent = 'setup' | 'change' | 'recovery_only';
+export type PinSetupSheetIntent = 'setup' | 'change' | 'recovery_only' | 'change_recovery';
+
+type RecoveryCreationMode = 'auto' | 'custom';
 
 interface PinSetupSheetProps {
   open: boolean;
@@ -18,8 +22,25 @@ interface PinSetupSheetProps {
   initialRecoveryCode?: string;
   afterRecoveryUnlock?: boolean;
   onClose: () => void;
-  onSaveConfig: (config: AppLockConfig) => void;
+  onSaveConfig: (config: AppLockConfig) => Promise<void> | void;
   onNotify: (msg: string) => void;
+}
+
+function copyTextFallback(text: string): boolean {
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
@@ -32,10 +53,11 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
   onSaveConfig,
   onNotify,
 }) => {
-  const needsCurrentVerification =
-    intent === 'change' && Boolean(existingConfig?.enabled && existingConfig.credentialHash);
+  const wasOpenRef = useRef(false);
 
-  const [step, setStep] = useState<'verify_current' | 'choose_new' | 'show_recovery'>('choose_new');
+  const [step, setStep] = useState<
+    'verify_current' | 'choose_new' | 'choose_recovery' | 'show_recovery'
+  >('choose_new');
   const [verifyMode, setVerifyMode] = useState<'credential' | 'recovery'>('credential');
   const [currentSecret, setCurrentSecret] = useState('');
   const [recoveryVerifyInput, setRecoveryVerifyInput] = useState('');
@@ -46,24 +68,48 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
   const [showSecret, setShowSecret] = useState(false);
   const [autoLockOnLeave, setAutoLockOnLeave] = useState(true);
 
+  const [recoveryMode, setRecoveryMode] = useState<RecoveryCreationMode>('auto');
+  const [customRecovery, setCustomRecovery] = useState('');
+  const [confirmCustomRecovery, setConfirmCustomRecovery] = useState('');
+  const [showCustomRecovery, setShowCustomRecovery] = useState(false);
+
   const [generatedRecoveryCode, setGeneratedRecoveryCode] = useState('');
+  const [savedRecoveryMode, setSavedRecoveryMode] = useState<RecoveryCreationMode>('auto');
   const [copiedRecovery, setCopiedRecovery] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  // Only reset internal wizard state when the modal transitions from closed -> open.
+  // Do NOT depend on `existingConfig` while open, otherwise saving config mid-flow would reset step back to `choose_new`.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    const needsVerification =
+      (intent === 'change' || intent === 'change_recovery') &&
+      Boolean(existingConfig?.enabled && existingConfig.credentialHash);
+
     setError(null);
+    setIsSaving(false);
     setCurrentSecret('');
     setRecoveryVerifyInput('');
     setSecret('');
     setConfirmSecret('');
     setShowSecret(false);
+    setRecoveryMode('auto');
+    setCustomRecovery('');
+    setConfirmCustomRecovery('');
+    setShowCustomRecovery(false);
     setCopiedRecovery(false);
     setVerifyMode('credential');
 
     if (intent === 'recovery_only' && initialRecoveryCode) {
       setGeneratedRecoveryCode(initialRecoveryCode);
+      setSavedRecoveryMode('auto');
       setStep('show_recovery');
       return;
     }
@@ -71,8 +117,15 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
     setMode(existingConfig?.mode ?? 'pin4');
     setAutoLockOnLeave(existingConfig?.autoLockOnLeave ?? true);
     setGeneratedRecoveryCode('');
-    setStep(needsCurrentVerification ? 'verify_current' : 'choose_new');
-  }, [open, intent, existingConfig, initialRecoveryCode, needsCurrentVerification]);
+
+    if (needsVerification) {
+      setStep('verify_current');
+    } else if (intent === 'change_recovery') {
+      setStep('choose_recovery');
+    } else {
+      setStep('choose_new');
+    }
+  }, [open, intent, existingConfig, initialRecoveryCode]);
 
   const handleModeSwitch = (nextMode: AppLockMode) => {
     setMode(nextMode);
@@ -81,10 +134,35 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
     setError(null);
   };
 
+  const handleRecoveryModeSwitch = (nextMode: RecoveryCreationMode) => {
+    setRecoveryMode(nextMode);
+    setError(null);
+  };
+
+  const validateCustomRecoveryFields = (pinOrPassword?: string): string | null => {
+    if (recoveryMode !== 'custom') return null;
+    const trimmed = customRecovery.trim();
+    const trimmedConfirm = confirmCustomRecovery.trim();
+
+    if (trimmed.length < 8) {
+      return 'Mã khôi phục tự nhập cần tối thiểu 8 ký tự.';
+    }
+    if (trimmed !== trimmedConfirm) {
+      return 'Mã khôi phục nhập lại chưa khớp. Vui lòng kiểm tra lại.';
+    }
+    if (
+      pinOrPassword &&
+      normalizeRecoveryCode(trimmed) === normalizeRecoveryCode(pinOrPassword)
+    ) {
+      return 'Mã khôi phục không nên đặt trùng với mã PIN / mật khẩu.';
+    }
+    return null;
+  };
+
   const handleVerifyCurrent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!existingConfig) {
-      setStep('choose_new');
+      setStep(intent === 'change_recovery' ? 'choose_recovery' : 'choose_new');
       return;
     }
     setError(null);
@@ -95,16 +173,21 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
           ? await verifyAppLockRecoveryCode(existingConfig, recoveryVerifyInput)
           : await verifyAppLockCredential(existingConfig, currentSecret);
       if (!ok) {
-        setError(
+        const msg =
           verifyMode === 'recovery'
             ? 'Mã khôi phục không đúng. Vui lòng kiểm tra lại.'
-            : 'Mã PIN / mật khẩu hiện tại chưa đúng.'
-        );
+            : 'Mã PIN / mật khẩu hiện tại chưa đúng.';
+        setError(msg);
+        onNotify(msg);
         return;
       }
       setCurrentSecret('');
       setRecoveryVerifyInput('');
-      setStep('choose_new');
+      setStep(intent === 'change_recovery' ? 'choose_recovery' : 'choose_new');
+    } catch {
+      const msg = 'Không thể xác thực lúc này. Vui lòng thử lại.';
+      setError(msg);
+      onNotify(msg);
     } finally {
       setIsSaving(false);
     }
@@ -112,22 +195,25 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
 
   const handleSaveNewCredential = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     setError(null);
 
+    let validationError: string | null = null;
     if (mode === 'pin4' && !/^\d{4}$/.test(secret)) {
-      setError('Mã PIN 4 số cần đúng 4 chữ số (0–9).');
-      return;
+      validationError = 'Mã PIN 4 số cần đúng 4 chữ số (0–9).';
+    } else if (mode === 'pin6' && !/^\d{6}$/.test(secret)) {
+      validationError = 'Mã PIN 6 số cần đúng 6 chữ số (0–9).';
+    } else if (mode === 'password' && secret.trim().length < 4) {
+      validationError = 'Mật khẩu cần tối thiểu 4 ký tự.';
+    } else if (secret !== confirmSecret) {
+      validationError = 'Mã PIN / mật khẩu xác nhận chưa khớp.';
+    } else {
+      validationError = validateCustomRecoveryFields(secret);
     }
-    if (mode === 'pin6' && !/^\d{6}$/.test(secret)) {
-      setError('Mã PIN 6 số cần đúng 6 chữ số (0–9).');
-      return;
-    }
-    if (mode === 'password' && secret.trim().length < 4) {
-      setError('Mật khẩu cần tối thiểu 4 ký tự.');
-      return;
-    }
-    if (secret !== confirmSecret) {
-      setError('Mã xác nhận chưa khớp. Vui lòng nhập lại giống nhau.');
+
+    if (validationError) {
+      setError(validationError);
+      onNotify(validationError);
       return;
     }
 
@@ -137,11 +223,49 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
         mode,
         credential: secret,
         autoLockOnLeave,
+        customRecoveryCode: recoveryMode === 'custom' ? customRecovery.trim() : undefined,
       });
-      onSaveConfig(config);
+      await onSaveConfig(config);
       setGeneratedRecoveryCode(recoveryCode);
+      setSavedRecoveryMode(recoveryMode);
       setStep('show_recovery');
-      onNotify(`Đã thiết lập khóa bảo vệ (${getAppLockModeLabel(mode)}).`);
+      onNotify(`Đã lưu mã khóa (${getAppLockModeLabel(mode)}) & mã khôi phục.`);
+    } catch {
+      const msg = 'Không thể lưu mã khóa lúc này. Vui lòng thử lại.';
+      setError(msg);
+      onNotify(msg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveNewRecoveryOnly = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSaving || !existingConfig) return;
+    setError(null);
+
+    const validationError = validateCustomRecoveryFields();
+    if (validationError) {
+      setError(validationError);
+      onNotify(validationError);
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const { config, recoveryCode } = await regenerateAppLockRecoveryCode(
+        existingConfig,
+        recoveryMode === 'custom' ? customRecovery.trim() : undefined
+      );
+      await onSaveConfig(config);
+      setGeneratedRecoveryCode(recoveryCode);
+      setSavedRecoveryMode(recoveryMode);
+      setStep('show_recovery');
+      onNotify('Đã cập nhật mã khôi phục mới.');
+    } catch {
+      const msg = 'Không thể tạo mã khôi phục mới. Vui lòng thử lại.';
+      setError(msg);
+      onNotify(msg);
     } finally {
       setIsSaving(false);
     }
@@ -149,14 +273,138 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
 
   const handleCopyRecovery = async () => {
     try {
-      await navigator.clipboard.writeText(generatedRecoveryCode);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(generatedRecoveryCode);
+      } else if (!copyTextFallback(generatedRecoveryCode)) {
+        throw new Error('Clipboard unavailable');
+      }
       setCopiedRecovery(true);
       onNotify('Đã sao chép mã khôi phục dự phòng.');
       window.setTimeout(() => setCopiedRecovery(false), 2000);
     } catch {
-      onNotify('Không thể sao chép tự động, vui lòng ghi lại mã trên màn hình.');
+      if (copyTextFallback(generatedRecoveryCode)) {
+        setCopiedRecovery(true);
+        onNotify('Đã sao chép mã khôi phục dự phòng.');
+        window.setTimeout(() => setCopiedRecovery(false), 2000);
+      } else {
+        onNotify('Không thể sao chép tự động, vui lòng ghi lại mã trên màn hình.');
+      }
     }
   };
+
+  const renderRecoverySelectorSection = () => (
+    <div className="space-y-3 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-[#1C1C1E]/55 p-3.5">
+      <div className="space-y-1.5">
+        <span className="block text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]">
+          Chế độ tạo Mã khôi phục
+        </span>
+        <div className="grid grid-cols-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-200/60 dark:bg-[#2C2C2E]/80 p-1 gap-1">
+          <button
+            type="button"
+            onClick={() => handleRecoveryModeSwitch('auto')}
+            className={`min-h-[36px] rounded-lg px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+              recoveryMode === 'auto'
+                ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-xs'
+                : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
+            }`}
+          >
+            Tự động (Ngẫu nhiên)
+          </button>
+          <button
+            type="button"
+            onClick={() => handleRecoveryModeSwitch('custom')}
+            className={`min-h-[36px] rounded-lg px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+              recoveryMode === 'custom'
+                ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-xs'
+                : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
+            }`}
+          >
+            Tự nhập mã riêng
+          </button>
+        </div>
+      </div>
+
+      {recoveryMode === 'auto' ? (
+        <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+          Hệ thống sẽ tự sinh một mã ngẫu nhiên định dạng{' '}
+          <span className="font-mono font-semibold text-slate-700 dark:text-[#F4F4F5]">
+            XXXX-XXXX-XXXX
+          </span>{' '}
+          và hiển thị ngay sau khi bạn bấm lưu.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex items-start gap-2 rounded-lg border border-amber-300/75 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/15 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+            <span>Không nên đặt trùng mã PIN hoặc thông tin dễ đoán</span>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="custom-recovery-input"
+                className="text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]"
+              >
+                Mã khôi phục riêng (tối thiểu 8 ký tự)
+              </label>
+              <span className="text-[11px] font-medium tabular-nums text-slate-400 dark:text-[#A1A1AA]">
+                {customRecovery.trim().length} ký tự
+              </span>
+            </div>
+            <div className="relative">
+              <input
+                id="custom-recovery-input"
+                type={showCustomRecovery ? 'text' : 'password'}
+                value={customRecovery}
+                onChange={(e) => {
+                  setCustomRecovery(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="VD: ThầyHùng@2026 hoặc chuỗi dễ nhớ"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] pl-3.5 pr-11 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCustomRecovery((v) => !v)}
+                aria-label={showCustomRecovery ? 'Ẩn mã khôi phục' : 'Hiện mã khôi phục'}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] cursor-pointer"
+              >
+                {showCustomRecovery ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="custom-recovery-confirm"
+              className="block text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]"
+            >
+              Nhập lại mã khôi phục để xác nhận
+            </label>
+            <input
+              id="custom-recovery-confirm"
+              type={showCustomRecovery ? 'text' : 'password'}
+              value={confirmCustomRecovery}
+              onChange={(e) => {
+                setConfirmCustomRecovery(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Nhập lại đúng chuỗi mã khôi phục ở trên"
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3.5 text-sm text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   const isPinMode = mode === 'pin4' || mode === 'pin6';
   const pinLen = mode === 'pin6' ? 6 : 4;
@@ -166,6 +414,8 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
       ? 'Mã khôi phục dự phòng'
       : step === 'verify_current'
       ? 'Xác nhận mã khóa hiện tại'
+      : step === 'choose_recovery'
+      ? 'Tạo lại / Đổi mã khôi phục'
       : existingConfig
       ? 'Đổi mã PIN / Mật khẩu'
       : 'Thiết lập khóa ứng dụng';
@@ -175,12 +425,15 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
       ? 'Lưu lại mã này để mở khóa khi lỡ quên mã PIN'
       : step === 'verify_current'
       ? 'Xác thực trước khi thay đổi khóa bảo vệ'
+      : step === 'choose_recovery'
+      ? 'Chọn tạo mã ngẫu nhiên mới hoặc tự nhập mã khôi phục dễ nhớ'
       : 'Bảo vệ lịch giảng dạy riêng tư trên thiết bị';
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
+      preventDismiss={step === 'show_recovery'}
       title={title}
       subtitle={subtitle}
       footer={
@@ -190,7 +443,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             onClick={onClose}
             className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
           >
-            Tôi đã lưu mã, hoàn tất
+            Tôi đã lưu mã
           </button>
         ) : undefined
       }
@@ -210,7 +463,9 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
                   const val =
                     existingConfig.mode === 'password'
                       ? e.target.value
-                      : e.target.value.replace(/\D/g, '').slice(0, existingConfig.mode === 'pin6' ? 6 : 4);
+                      : e.target.value
+                          .replace(/\D/g, '')
+                          .slice(0, existingConfig.mode === 'pin6' ? 6 : 4);
                   setCurrentSecret(val);
                   if (error) setError(null);
                 }}
@@ -237,14 +492,18 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
                   setRecoveryVerifyInput(e.target.value.toUpperCase());
                   if (error) setError(null);
                 }}
-                placeholder="LGD-XXXX-XXXX"
+                placeholder="XXXX-XXXX-XXXX hoặc mã riêng"
                 autoFocus
                 className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3.5 text-center font-mono text-sm font-semibold tracking-wider text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
           )}
 
-          {error && <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{error}</p>}
+          {error && (
+            <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+              {error}
+            </p>
+          )}
 
           <div className="flex items-center justify-between gap-2 pt-1">
             <button
@@ -398,6 +657,9 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             />
           </div>
 
+          {/* Recovery Mode Selector (Auto Random vs Custom) */}
+          {renderRecoverySelectorSection()}
+
           {/* Auto-lock checkbox */}
           <label className="flex items-start gap-3 rounded-xl border border-slate-200/75 dark:border-white/10 bg-white/55 dark:bg-[#1C1C1E]/60 p-3 cursor-pointer">
             <input
@@ -414,13 +676,18 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             </span>
           </label>
 
-          {error && <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{error}</p>}
+          {error && (
+            <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+              {error}
+            </p>
+          )}
 
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
+              disabled={isSaving}
               onClick={onClose}
-              className="min-h-[44px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
+              className="min-h-[44px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] disabled:opacity-50 cursor-pointer"
             >
               Hủy
             </button>
@@ -436,16 +703,55 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
         </form>
       )}
 
+      {step === 'choose_recovery' && existingConfig && (
+        <form onSubmit={handleSaveNewRecoveryOnly} className="space-y-4">
+          <p className="text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
+            Mã PIN / mật khẩu hiện tại vẫn giữ nguyên. Mã khôi phục cũ sẽ bị vô hiệu hóa ngay sau khi bạn lưu mã khôi phục mới.
+          </p>
+
+          {renderRecoverySelectorSection()}
+
+          {error && (
+            <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+              {error}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={onClose}
+              className="min-h-[44px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] disabled:opacity-50 cursor-pointer"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              <KeyRound className="h-4 w-4" />
+              {isSaving ? 'Đang lưu...' : 'Lưu mã khôi phục mới'}
+            </button>
+          </div>
+        </form>
+      )}
+
       {step === 'show_recovery' && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-blue-200/80 dark:border-blue-800/50 bg-blue-50/75 dark:bg-blue-950/35 p-4 space-y-3">
             <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300">
               <KeyRound className="h-4 w-4 shrink-0" />
-              <span className="text-xs font-semibold">Mã khôi phục dự phòng của bạn</span>
+              <span className="text-xs font-semibold">
+                {savedRecoveryMode === 'custom'
+                  ? 'Mã khôi phục riêng của bạn đã được lưu'
+                  : 'Mã khôi phục dự phòng của bạn'}
+              </span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/80 dark:border-blue-800/60 bg-white/75 dark:bg-[#1C1C1E]/75 px-3.5 py-3">
-              <span className="font-mono text-lg font-bold tracking-wider text-slate-900 dark:text-[#F4F4F5] tabular-nums select-all">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/80 dark:border-blue-800/60 bg-white/85 dark:bg-[#1C1C1E]/85 px-3.5 py-3">
+              <span className="min-w-0 break-all font-mono text-base sm:text-lg font-bold tracking-wider text-slate-900 dark:text-[#F4F4F5] tabular-nums select-all">
                 {generatedRecoveryCode}
               </span>
               <button
@@ -461,14 +767,15 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    Sao chép
+                    Sao chép mã
                   </>
                 )}
               </button>
             </div>
 
             <p className="text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
-              Mã PIN và mã khôi phục chỉ được lưu dưới dạng băm bảo mật <strong className="text-slate-900 dark:text-[#F4F4F5]">SHA-256</strong>. Hãy lưu lại mã này ở nơi an toàn để mở khóa khi lỡ quên mã PIN mà không làm mất lịch dạy.
+              Mã PIN và mã khôi phục chỉ được lưu dưới dạng băm bảo mật{' '}
+              <strong className="text-slate-900 dark:text-[#F4F4F5]">SHA-256</strong> và đồng bộ an toàn (nếu đã đăng nhập Google). Hãy ghi nhớ hoặc sao chép mã này trước khi bấm <strong>Tôi đã lưu mã</strong>.
             </p>
           </div>
         </div>

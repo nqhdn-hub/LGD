@@ -46,6 +46,7 @@ import {
   saveAppData,
   THEME_KEY,
 } from './utils/storage';
+import { mergeValidExcelRows } from './utils/excelImport';
 import { isFirebaseConfigured } from './firebase';
 import {
   getNormalizedOwnerEmail,
@@ -76,7 +77,6 @@ import {
   clearAppUnlockedForSession,
   isAppUnlockedInSession,
   markAppUnlockedForSession,
-  regenerateAppLockRecoveryCode,
   registerBiometricCredential,
   saveBiometricCredentialId,
   saveStandaloneAppLock,
@@ -91,6 +91,7 @@ import {
   setLocalLastNotifiedDate,
   syncReminderStateToServiceWorker,
 } from './utils/morningReminder';
+import { HistoryNavigationProvider } from './hooks/useHistoryNavigation';
 import { AppLockScreen } from './components/AppLockScreen';
 import { ConflictWarningSheet } from './components/ConflictWarningSheet';
 import { CourseFormSheet } from './components/CourseFormSheet';
@@ -351,9 +352,15 @@ export default function App() {
         const currentHash = computeAppDataHash(current);
         lastCloudHashRef.current = remoteHash;
         if (remoteHash !== currentHash) {
+          const mergedAppLock = remoteData.appLock
+            ? {
+                ...remoteData.appLock,
+                ...(current.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
+              }
+            : current.appLock;
           const merged: AppData = {
             ...remoteData,
-            ...(current.appLock ? { appLock: current.appLock } : {}),
+            ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
             ...(remoteData.reminder
               ? { reminder: remoteData.reminder }
               : current.reminder
@@ -536,9 +543,15 @@ export default function App() {
       setLastSyncedAt(res.syncedAt);
       if (res.action === 'pulled') {
         const current = latestDataRef.current;
+        const mergedAppLock = res.data.appLock
+          ? {
+              ...res.data.appLock,
+              ...(current.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
+            }
+          : current.appLock;
         const merged: AppData = {
           ...res.data,
-          ...(current.appLock ? { appLock: current.appLock } : {}),
+          ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
           ...(res.data.reminder
             ? { reminder: res.data.reminder }
             : current.reminder
@@ -1217,17 +1230,43 @@ export default function App() {
   );
 
   // App Lock handlers
-  const handleSaveAppLock = useCallback((nextLock: AppLockConfig) => {
-    setData((prev) => {
-      const merged: AppLockConfig = {
+  const handleSaveAppLock = useCallback(
+    async (nextLock: AppLockConfig) => {
+      const prev = latestDataRef.current;
+      const mergedLock: AppLockConfig = {
         ...nextLock,
         ...(prev.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
       };
-      saveStandaloneAppLock(merged);
-      return { ...prev, appLock: merged };
-    });
-    markAppUnlockedForSession();
-  }, []);
+      const nextData: AppData = {
+        ...prev,
+        appLock: mergedLock,
+      };
+      saveStandaloneAppLock(mergedLock);
+      saveAppData(nextData);
+      setData(nextData);
+      markAppUnlockedForSession();
+
+      const uid = authUser?.uid;
+      if (
+        isFirebaseConfigured &&
+        uid &&
+        (accessMode === 'owner' || accessMode === 'personal')
+      ) {
+        try {
+          lastCloudHashRef.current = computeAppDataHash(nextData);
+          await pushUserScheduleDoc(uid, nextData, clientIdRef.current);
+          setSyncError(null);
+          setLastSyncedAt(Date.now());
+        } catch (err) {
+          const { code, message } = formatFirestoreErrorMessage(err);
+          if (code !== 'unavailable') {
+            setSyncError(message);
+          }
+        }
+      }
+    },
+    [authUser?.uid, accessMode]
+  );
 
   const handleToggleAppLockEnabled = useCallback(
     (enabled: boolean) => {
@@ -1316,19 +1355,13 @@ export default function App() {
     [data.appLock, notify]
   );
 
-  const handleRegenerateRecoveryCode = useCallback(async () => {
-    const current = data.appLock;
-    if (!current) return;
-    const { config, recoveryCode } = await regenerateAppLockRecoveryCode(current);
-    saveStandaloneAppLock(config);
-    setData((prev) => ({ ...prev, appLock: config }));
+  const handleOpenChangeRecovery = useCallback(() => {
+    if (isReadOnlyViewer || !data.appLock) return;
     setPinSetupState({
       open: true,
-      intent: 'recovery_only',
-      recoveryCode,
+      intent: 'change_recovery',
     });
-    notify('Đã tạo mã khôi phục dự phòng mới.');
-  }, [data.appLock, notify]);
+  }, [isReadOnlyViewer, data.appLock]);
 
   const handleLockNow = useCallback(() => {
     if (!data.appLock?.enabled) return;
@@ -1461,20 +1494,30 @@ export default function App() {
     { id: 'settings', label: 'Cài đặt', icon: Settings },
   ];
 
-  if (isLocked && data.appLock?.enabled) {
-    return (
-      <AppLockScreen
-        config={data.appLock}
-        isDark={isDark}
-        onToggleDark={() => setIsDark((v) => !v)}
-        onUnlock={handleUnlockApp}
-        onRecoverSuccess={handleRecoverUnlock}
-      />
-    );
-  }
+  const appIsLocked = Boolean(isLocked && data.appLock?.enabled);
+
+  const handleHistoryNavigate = useCallback((tab: AppTab, courseId: string | null) => {
+    setActiveTab(tab);
+    setSelectedCourseId(tab === 'courses' ? courseId : null);
+  }, []);
 
   return (
-    <div className="relative min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 dark:bg-none dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200">
+    <HistoryNavigationProvider
+      activeTab={activeTab}
+      selectedCourseId={selectedCourseId}
+      isLocked={appIsLocked}
+      onNavigateState={handleHistoryNavigate}
+    >
+      {appIsLocked && data.appLock ? (
+        <AppLockScreen
+          config={data.appLock}
+          isDark={isDark}
+          onToggleDark={() => setIsDark((v) => !v)}
+          onUnlock={handleUnlockApp}
+          onRecoverSuccess={handleRecoverUnlock}
+        />
+      ) : (
+        <div className="relative min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 dark:bg-none dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200">
       {/* Subtle Ambient Light Layer for Glass Refraction */}
       <div
         aria-hidden="true"
@@ -1690,6 +1733,54 @@ export default function App() {
 
                   return stats;
                 }}
+                onImportExcelRows={async (rows) => {
+                  if (isReadOnlyViewer) return null;
+                  suppressAutoLockRef.current = false;
+                  const result = mergeValidExcelRows(latestDataRef.current, rows);
+                  if (result.importedSessions === 0) {
+                    notify('Không có dòng hợp lệ nào để nhập.');
+                    return result;
+                  }
+
+                  saveAppData(result.mergedData);
+                  setData(result.mergedData);
+                  setSelectedCourseId(null);
+
+                  const summaryMsg =
+                    result.skippedCount > 0
+                      ? `Đã nhập ${result.importedSessions} buổi dạy hợp lệ (${result.createdCourses} môn mới, bỏ qua ${result.skippedCount} dòng cảnh báo/lỗi).`
+                      : `Đã nhập ${result.importedSessions} buổi dạy hợp lệ (${result.createdCourses} môn mới).`;
+
+                  const uid = authUser?.uid;
+                  if (
+                    isFirebaseConfigured &&
+                    uid &&
+                    (accessMode === 'owner' || accessMode === 'personal')
+                  ) {
+                    setIsSyncing(true);
+                    try {
+                      lastCloudHashRef.current = computeAppDataHash(result.mergedData);
+                      await pushUserScheduleDoc(uid, result.mergedData, clientIdRef.current);
+                      setSyncError(null);
+                      setLastSyncedAt(Date.now());
+                      notify(summaryMsg);
+                    } catch (err) {
+                      const { code, message } = formatFirestoreErrorMessage(err);
+                      if (code === 'unavailable') {
+                        notify(`${summaryMsg} (Sẽ tự đồng bộ Cloud khi có mạng).`);
+                      } else {
+                        setSyncError(message);
+                        notify(summaryMsg);
+                      }
+                    } finally {
+                      setIsSyncing(false);
+                    }
+                  } else {
+                    notify(summaryMsg);
+                  }
+
+                  return result;
+                }}
                 onClearAllData={async () => {
                   if (isReadOnlyViewer) return;
                   const prev = latestDataRef.current;
@@ -1765,7 +1856,7 @@ export default function App() {
                 }}
                 onRegenerateRecoveryCode={() => {
                   if (isReadOnlyViewer) return;
-                  void handleRegenerateRecoveryCode();
+                  handleOpenChangeRecovery();
                 }}
                 onLockNow={handleLockNow}
                 reminder={data.reminder}
@@ -1832,7 +1923,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 max-w-[calc(100vw-2rem)] sm:whitespace-nowrap text-center rounded-2xl border border-white/20 dark:border-white/15 bg-slate-900/88 dark:bg-[#F4F4F5]/92 backdrop-blur-xl px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg animate-fade-in"
+          className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 max-w-[calc(100vw-2rem)] sm:whitespace-nowrap text-center rounded-2xl border border-white/20 dark:border-white/15 bg-slate-900/88 dark:bg-[#F4F4F5]/92 backdrop-blur-xl px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg animate-fade-in"
         >
           {toast}
         </div>
@@ -1925,6 +2016,8 @@ export default function App() {
           />
         </>
       )}
-    </div>
+        </div>
+      )}
+    </HistoryNavigationProvider>
   );
 }

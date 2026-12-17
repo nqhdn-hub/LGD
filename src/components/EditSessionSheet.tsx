@@ -11,6 +11,7 @@ import {
 import { formatFullDate } from '../utils/date';
 import { formatPeriodLabel, SHIFT_MAP } from '../utils/periods';
 import { isSessionElapsed, isSessionTaught } from '../utils/scheduleEngine';
+import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import { AcademicTermPicker } from './AcademicTermPicker';
 import { BottomSheet } from './BottomSheet';
 import { ShiftPeriodPicker, type ShiftTimeValue } from './ShiftPeriodPicker';
@@ -59,6 +60,10 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
     periodCount: 5,
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useHistoryLayer(open && !readOnly && confirmDelete, () => setConfirmDelete(false), {
+    priority: 10,
+  });
 
   useEffect(() => {
     if (!open || !session) return;

@@ -68,6 +68,7 @@ service cloud.firestore {
           'courses',
           'sessions',
           'academicYears',
+          'appLock',
           'reminder',
           'updatedAt',
           'updatedBy'
@@ -80,6 +81,7 @@ service cloud.firestore {
         data.sessions is list &&
         data.sessions.size() <= 5000 &&
         (!('academicYears' in data) || (data.academicYears is list && data.academicYears.size() <= 50)) &&
+        (!('appLock' in data) || data.appLock is map) &&
         (!('reminder' in data) || data.reminder is map) &&
         data.updatedAt is int &&
         (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));

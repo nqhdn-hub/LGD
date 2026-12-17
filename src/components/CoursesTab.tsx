@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import type { Course, ScheduleType, School, SemesterType, TeachingSession } from '../types/schedule';
 import {
   formatTermShort,
@@ -73,6 +74,17 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
+
+  useHistoryLayer(
+    !readOnly && Boolean(selectedCourseId) && confirmDeleteCourseId !== null,
+    () => setConfirmDeleteCourseId(null),
+    { priority: 10 }
+  );
+  useHistoryLayer(
+    !readOnly && !selectedCourseId && fabOpen,
+    () => setFabOpen(false),
+    { priority: 5 }
+  );
 
   const schoolMap = useMemo(() => new Map(schools.map((s) => [s.id, s])), [schools]);
   const schoolOrderMap = useMemo(
@@ -613,7 +625,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               Chưa có dữ liệu Trường dạy / Năm học
             </p>
             <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-              Vui lòng vào Tab 4 (Cài đặt) để tự thêm{' '}
+              Vui lòng vào Cài đặt để thêm{' '}
               {schools.length === 0 && availableAcademicYears.length === 0
                 ? 'Trường dạy và Năm học'
                 : schools.length === 0
@@ -627,7 +639,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
             >
               <Settings className="h-4 w-4" />
-              Mở Tab Cài đặt
+              Mở Cài đặt
             </button>
           </div>
         ) : (

@@ -485,7 +485,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   Chưa có dữ liệu Trường dạy / Năm học
                 </p>
                 <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-                  Vui lòng vào Tab 4 (Cài đặt) để thêm Trường dạy và Năm học, sau đó tạo môn học để xem thống kê.
+                  Vui lòng vào Cài đặt để thêm Trường dạy và Năm học, sau đó tạo môn học để xem thống kê.
                 </p>
               </div>
               {onOpenSettings && (
@@ -495,7 +495,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
                 >
                   <Settings className="h-4 w-4" />
-                  Mở Tab Cài đặt
+                  Mở Cài đặt
                 </button>
               )}
             </div>

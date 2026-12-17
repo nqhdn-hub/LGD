@@ -122,7 +122,7 @@ export function generateRandomSalt(byteLength = 16): string {
 }
 
 export function generateRecoveryCode(): string {
-  const randomValues = new Uint8Array(8);
+  const randomValues = new Uint8Array(12);
   if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
     window.crypto.getRandomValues(randomValues);
   } else {
@@ -131,10 +131,10 @@ export function generateRecoveryCode(): string {
     }
   }
   let chars = '';
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     chars += RECOVERY_CHARSET[randomValues[i] % RECOVERY_CHARSET.length];
   }
-  return `LGD-${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+  return `${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}`;
 }
 
 export function normalizeRecoveryCode(raw: string): string {
@@ -149,10 +149,12 @@ export async function createAppLockConfig(options: {
   mode: AppLockMode;
   credential: string;
   autoLockOnLeave: boolean;
+  customRecoveryCode?: string;
 }): Promise<{ config: AppLockConfig; recoveryCode: string }> {
   const credentialSalt = generateRandomSalt();
   const recoveryCodeSalt = generateRandomSalt();
-  const recoveryCode = generateRecoveryCode();
+  const trimmedCustom = options.customRecoveryCode?.trim();
+  const recoveryCode = trimmedCustom ? trimmedCustom : generateRecoveryCode();
 
   const credentialHash = await hashWithSalt(options.credential, credentialSalt);
   const recoveryCodeHash = await hashWithSalt(
@@ -176,10 +178,12 @@ export async function createAppLockConfig(options: {
 }
 
 export async function regenerateAppLockRecoveryCode(
-  existing: AppLockConfig
+  existing: AppLockConfig,
+  customRecoveryCode?: string
 ): Promise<{ config: AppLockConfig; recoveryCode: string }> {
   const recoveryCodeSalt = generateRandomSalt();
-  const recoveryCode = generateRecoveryCode();
+  const trimmedCustom = customRecoveryCode?.trim();
+  const recoveryCode = trimmedCustom ? trimmedCustom : generateRecoveryCode();
   const recoveryCodeHash = await hashWithSalt(
     normalizeRecoveryCode(recoveryCode),
     recoveryCodeSalt

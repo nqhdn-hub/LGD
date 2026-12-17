@@ -10,6 +10,7 @@ import {
   Moon,
   Sun,
 } from 'lucide-react';
+import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import type { AppLockConfig } from '../types/schedule';
 import {
   getAppLockModeLabel,
@@ -54,6 +55,17 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const recoveryInputRef = useRef<HTMLInputElement>(null);
   const biometricReady = isBiometricReady(config);
+
+  useHistoryLayer(
+    viewMode === 'recovery',
+    () => {
+      setViewMode('credential');
+      setErrorMsg(null);
+      setPinValue('');
+      setPasswordValue('');
+    },
+    { allowWhileLocked: true, priority: 100 }
+  );
 
   const triggerError = useCallback((msg: string) => {
     setErrorMsg(msg);
@@ -233,7 +245,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
         setErrorMsg(null);
         onRecoverSuccess();
       } else {
-        triggerError('Mã khôi phục không khớp. Kiểm tra lại định dạng LGD-XXXX-XXXX.');
+        triggerError('Mã khôi phục không khớp. Vui lòng kiểm tra lại.');
       }
     } finally {
       verifyingRef.current = false;
@@ -505,7 +517,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                     setRecoveryInput(e.target.value.toUpperCase());
                     if (errorMsg) setErrorMsg(null);
                   }}
-                  placeholder="LGD-XXXX-XXXX"
+                  placeholder="XXXX-XXXX-XXXX hoặc mã riêng"
                   autoCapitalize="characters"
                   autoCorrect="off"
                   spellCheck={false}

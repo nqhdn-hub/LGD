@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   Eye,
+  FileSpreadsheet,
   Fingerprint,
   KeyRound,
   Lock,
@@ -22,6 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import { isStaticViewerEmail } from '../config/sharing';
 import type {
   AppData,
@@ -40,6 +42,13 @@ import {
   parseAcademicYearInput,
 } from '../utils/academic';
 import { getAppLockModeLabel, loadBiometricCredentialId } from '../utils/appLock';
+import {
+  downloadExcelTemplate,
+  type ExcelMergeResult,
+  type ExcelValidationSummary,
+  parseAndValidateExcelFile,
+  type ParsedExcelRow,
+} from '../utils/excelImport';
 import { downloadScheduleICS } from '../utils/icsExport';
 import {
   DEFAULT_REMINDER_SETTINGS,
@@ -53,6 +62,7 @@ import {
   type MergeImportStats,
   validateBackupData,
 } from '../utils/storage';
+import { ExcelImportModal } from './ExcelImportModal';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsTabProps {
@@ -67,6 +77,9 @@ interface SettingsTabProps {
   onUpdateSchool: (id: string, name: string, color: string) => void;
   onDeleteSchool: (id: string) => void;
   onImportData: (incomingData: AppData) => Promise<MergeImportStats | null> | MergeImportStats | null;
+  onImportExcelRows: (
+    rows: ParsedExcelRow[]
+  ) => Promise<ExcelMergeResult | null> | ExcelMergeResult | null;
   onClearAllData: () => Promise<void> | void;
   authUser: User | null;
   authLoading: boolean;
@@ -111,6 +124,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onUpdateSchool,
   onDeleteSchool,
   onImportData,
+  onImportExcelRows,
   onClearAllData,
   authUser,
   authLoading,
@@ -179,12 +193,56 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   // Backup import & clear state
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const excelInputRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<AppData | null>(null);
   const [importingData, setImportingData] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importResultMsg, setImportResultMsg] = useState<string | null>(null);
+  const [excelPreview, setExcelPreview] = useState<ExcelValidationSummary | null>(null);
+  const [excelError, setExcelError] = useState<string | null>(null);
+  const [excelResultMsg, setExcelResultMsg] = useState<string | null>(null);
+  const [importingExcel, setImportingExcel] = useState(false);
   const [clearStep, setClearStep] = useState<0 | 1 | 2>(0);
   const [clearingData, setClearingData] = useState(false);
+
+  useHistoryLayer(
+    !readOnly && Boolean(pendingImport),
+    () => {
+      if (!importingData) setPendingImport(null);
+    },
+    { priority: 10 }
+  );
+  useHistoryLayer(
+    !readOnly && clearStep > 0,
+    () => {
+      if (!clearingData) setClearStep(0);
+    },
+    { priority: 10 }
+  );
+  useHistoryLayer(
+    !readOnly && showAddYear,
+    () => {
+      setShowAddYear(false);
+      setYearError(null);
+    },
+    { priority: 5 }
+  );
+  useHistoryLayer(
+    !readOnly && showAddSchool,
+    () => {
+      setShowAddSchool(false);
+      setSchoolError(null);
+    },
+    { priority: 5 }
+  );
+  useHistoryLayer(
+    !readOnly && editingSchoolId !== null,
+    () => {
+      setEditingSchoolId(null);
+      setSchoolError(null);
+    },
+    { priority: 5 }
+  );
 
   const mergePreview = useMemo(
     () => (pendingImport ? mergeBackupData(data, pendingImport) : null),
@@ -318,6 +376,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     e.target.value = '';
   };
 
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    onFilePickerActiveChange?.(false);
+    setExcelError(null);
+    setExcelResultMsg(null);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const res = await parseAndValidateExcelFile(file, data);
+    if (res.ok) {
+      setExcelPreview(res.summary);
+    } else {
+      setExcelPreview(null);
+      setExcelError(res.error);
+    }
+  };
+
   return (
     <div className="space-y-6 pb-8 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0">
       {readOnly && (
@@ -340,7 +415,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <section id="security-app-lock" className="space-y-3 scroll-mt-20">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
-              Bảo mật &amp; Khóa ứng dụng
+              Bảo mật
             </h2>
             <span className="text-xs font-medium text-slate-500 dark:text-[#A1A1AA]">
               {readOnly
@@ -507,7 +582,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       className="inline-flex min-h-[36px] items-center gap-1.5 text-slate-600 hover:text-blue-600 dark:text-[#A1A1AA] dark:hover:text-blue-400 cursor-pointer"
                     >
                       <KeyRound className="h-3.5 w-3.5" />
-                      Tạo lại mã khôi phục
+                      Tạo lại / Đổi mã khôi phục
                     </button>
 
                     {appLock.enabled && (
@@ -629,7 +704,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   'Chưa có năm học nào.'
                 ) : (
                   <>
-                    Chưa có năm học nào. Nhấn <strong>+ Thêm năm học</strong> để tự tạo danh sách năm học.
+                    Chưa có năm học nào. Nhấn <strong>+ Thêm năm học</strong> để tạo danh sách năm học.
                   </>
                 )}
               </div>
@@ -696,7 +771,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
-              Danh sách Trường dạy &amp; Màu sắc
+              Danh sách Trường dạy
             </h2>
             {!readOnly && (
               <button
@@ -772,7 +847,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   'Chưa có trường dạy nào.'
                 ) : (
                   <>
-                    Chưa có trường dạy nào. Nhấn <strong>+ Thêm trường</strong> để thêm trường dạy và màu đại diện.
+                    Chưa có trường dạy nào. Nhấn <strong>+ Thêm trường</strong> để thêm trường dạy.
                   </>
                 )}
               </div>
@@ -893,7 +968,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
-                Thông báo nhắc lịch
+                Thông báo
               </h2>
               <span className="text-xs font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
                 {notificationPermission === 'denied'
@@ -914,7 +989,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     Bật thông báo nhắc lịch buổi sáng
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
-                    Tự động tổng hợp ca dạy trong ngày (bỏ qua các buổi đã báo nghỉ) qua Service Worker
+                    Thông báo các ca dạy trong ngày.
                   </p>
                 </div>
                 <button
@@ -1005,14 +1080,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         {/* Data Backup & Restore + Google Calendar ICS */}
         <section className="space-y-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
-            Tiện ích Dữ liệu &amp; Lịch (.ics)
+            Tiện ích Dữ liệu
           </h2>
 
           <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3">
             <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
               {readOnly
                 ? `Đang hiển thị dữ liệu chia sẻ (${schools.length} trường · ${availableAcademicYears.length} năm học · ${courses.length} môn · ${sessions.length} buổi dạy). Bạn có thể xuất sao lưu JSON hoặc file .ics.`
-                : `Dữ liệu được lưu trực tiếp trên thiết bị (${schools.length} trường · ${availableAcademicYears.length} năm học · ${courses.length} môn · ${sessions.length} buổi dạy). Có thể xuất sao lưu JSON hoặc xuất file .ics để đồng bộ Google Calendar với báo nhắc 06:00 sáng.`}
+                : `Dữ liệu được lưu trực tiếp trên thiết bị (${schools.length} trường · ${availableAcademicYears.length} năm học · ${courses.length} môn · ${sessions.length} buổi dạy).`}
             </p>
 
             <div className={`grid gap-2.5 ${readOnly ? 'grid-cols-1' : 'grid-cols-2'}`}>
@@ -1162,6 +1237,74 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
             {!readOnly && (
               <>
+                <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 space-y-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <FileSpreadsheet
+                      className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                      aria-hidden="true"
+                    />
+                    <p className="text-xs font-semibold text-slate-800 dark:text-[#F4F4F5]">
+                      Nhập lịch từ Excel (.xlsx / .csv)
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        downloadExcelTemplate();
+                        onNotify('Đã tải file Excel mẫu (LGD_HUNG_mau_nhap_lich.xlsx).');
+                      }}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] transition-colors cursor-pointer"
+                    >
+                      <Download className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      Tải file mẫu
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onFilePickerActiveChange?.(true);
+                        excelInputRef.current?.click();
+                      }}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-700/60 bg-emerald-50/75 dark:bg-emerald-950/35 px-3 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/55 transition-colors cursor-pointer"
+                    >
+                      <Upload className="h-4 w-4 shrink-0" />
+                      Nhập Excel
+                    </button>
+
+                    <input
+                      ref={excelInputRef}
+                      type="file"
+                      accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                      onChange={handleExcelFileChange}
+                      className="hidden"
+                    />
+                  </div>
+
+                  {excelError && (
+                    <p className="text-xs text-rose-600 dark:text-rose-400 leading-relaxed">
+                      {excelError}
+                    </p>
+                  )}
+
+                  {excelResultMsg && (
+                    <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/75 dark:bg-emerald-950/30 px-3 py-2.5 flex items-start justify-between gap-2">
+                      <p className="text-xs font-medium text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                        {excelResultMsg}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setExcelResultMsg(null)}
+                        aria-label="Đóng thông báo kết quả nhập Excel"
+                        className="shrink-0 rounded-md p-0.5 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/40 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3">
                   <button
                     type="button"
@@ -1467,7 +1610,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
                   {firebaseConfigured
                     ? 'Đăng nhập bằng tài khoản Google để tự động đồng bộ lịch giảng dạy hai chiều giữa điện thoại và máy tính. Nếu tài khoản được chủ sở hữu chia sẻ, ứng dụng tự mở ở chế độ Chỉ xem.'
-                    : 'Ứng dụng hiện lưu cục bộ bằng localStorage (offline-first). Để bật đồng bộ Google Cloud, hãy cấu hình biến môi trường VITE_FIREBASE_*.'}
+                    : 'Ứng dụng hiện lưu dữ liệu cục bộ (Offline).'}
                 </p>
 
                 <button
@@ -1517,6 +1660,34 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </section>
       </div>
+
+      {!readOnly && (
+        <ExcelImportModal
+          open={Boolean(excelPreview)}
+          summary={excelPreview}
+          busy={importingExcel}
+          onClose={() => {
+            if (!importingExcel) setExcelPreview(null);
+          }}
+          onConfirmImport={async () => {
+            if (!excelPreview || importingExcel) return;
+            setImportingExcel(true);
+            try {
+              const res = await onImportExcelRows(excelPreview.rows);
+              if (res) {
+                const msg =
+                  res.skippedCount > 0
+                    ? `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} môn học mới, bỏ qua ${res.skippedCount} dòng cảnh báo/lỗi).`
+                    : `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} môn học mới).`;
+                setExcelResultMsg(msg);
+              }
+              setExcelPreview(null);
+            } finally {
+              setImportingExcel(false);
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import type { School } from '../types/schedule';
 import type { ScheduleConflict } from '../utils/conflicts';
 import { formatDateWithDay } from '../utils/date';
@@ -23,6 +24,8 @@ export const ConflictWarningSheet: React.FC<ConflictWarningSheetProps> = ({
   onForceSave,
 }) => {
   const schoolMap = useMemo(() => new Map(schools.map((s) => [s.id, s])), [schools]);
+
+  useHistoryLayer(open && conflicts.length > 0, onBackToEdit, { priority: 20 });
 
   useEffect(() => {
     if (!open) return;

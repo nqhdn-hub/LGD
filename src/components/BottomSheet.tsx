@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 
 interface BottomSheetProps {
   open: boolean;
@@ -9,6 +10,7 @@ interface BottomSheetProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   maxWidthClass?: string;
+  preventDismiss?: boolean;
 }
 
 export const BottomSheet: React.FC<BottomSheetProps> = ({
@@ -19,20 +21,23 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   children,
   footer,
   maxWidthClass = 'sm:max-w-lg',
+  preventDismiss = false,
 }) => {
+  useHistoryLayer(open, onClose);
+
   useEffect(() => {
     if (!open) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !preventDismiss) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prev;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, onClose, preventDismiss]);
 
   if (!open) return null;
 
@@ -45,7 +50,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     >
       <div
         className="absolute inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-sm"
-        onClick={onClose}
+        onClick={preventDismiss ? undefined : onClose}
         aria-hidden="true"
       />
       <div
@@ -65,14 +70,16 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
               </p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng"
-            className="flex h-10 w-10 -mr-2 -mt-1 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-white/10 dark:hover:text-[#F4F4F5] transition-colors cursor-pointer"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          {!preventDismiss && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng"
+              className="flex h-10 w-10 -mr-2 -mt-1 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-white/10 dark:hover:text-[#F4F4F5] transition-colors cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
