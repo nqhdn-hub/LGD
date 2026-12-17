@@ -291,10 +291,13 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 
+    const allClasses = allGroups.flatMap((g) => g.classes);
     const totalGroupCount = allGroups.length;
-    const totalClassCount = filteredClasses.length;
-    const finishedGroupCount = allGroups.filter((g) => g.isFinished).length;
-    const teachingGroupCount = totalGroupCount - finishedGroupCount;
+    const totalClassCount = allClasses.length;
+    const finishedClassCount = allClasses.filter(
+      ({ course, progress }) => course.totalPeriods > 0 && progress.taughtPeriods >= course.totalPeriods
+    ).length;
+    const teachingClassCount = totalClassCount - finishedClassCount;
 
     const groups = allGroups.filter((g) => {
       if (courseStatusFilter === 'finished') return g.isFinished;
@@ -305,8 +308,8 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     return {
       totalGroupCount,
       totalClassCount,
-      teachingGroupCount,
-      finishedGroupCount,
+      teachingClassCount,
+      finishedClassCount,
       groups,
     };
   }, [
@@ -701,35 +704,35 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       {/* ================================================================= */}
       {perspective === 'course' && (
         <div className="space-y-3.5 animate-fade-in">
-          {/* 3 Compact Liquid Glass KPI Cards */}
+          {/* 3 Compact Liquid Glass KPI Cards (counted by Class) */}
           <div className="grid grid-cols-3 gap-2.5">
             <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
               <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
-                Tổng môn học
+                Tổng số lớp
               </p>
               <div className="mt-1 flex items-baseline gap-1.5">
                 <span className="text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
-                  {courseStats.totalGroupCount}
+                  {courseStats.totalClassCount}
                 </span>
                 <span className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
-                  ({courseStats.totalClassCount} lớp)
+                  ({courseStats.totalGroupCount} môn)
                 </span>
               </div>
             </div>
             <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
               <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
-                Đang dạy
+                Lớp đang dạy
               </p>
               <p className="mt-1 text-xl font-bold text-[#2563EB] dark:text-blue-400 tabular-nums">
-                {courseStats.teachingGroupCount}
+                {courseStats.teachingClassCount}
               </p>
             </div>
             <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
               <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
-                Đã hoàn thành
+                Lớp hoàn thành
               </p>
               <p className="mt-1 text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                {courseStats.finishedGroupCount}
+                {courseStats.finishedClassCount}
               </p>
             </div>
           </div>
