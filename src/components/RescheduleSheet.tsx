@@ -174,7 +174,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
         </label>
 
         {calc && (
-          <div className="rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50 dark:bg-[#1C1C1E] p-3 text-xs text-slate-600 dark:text-[#A1A1AA] space-y-1 tabular-nums">
+          <div className="rounded-xl border border-slate-200/75 dark:border-white/10 bg-white/55 dark:bg-[#1C1C1E]/60 p-3 text-xs text-slate-600 dark:text-[#A1A1AA] space-y-1 tabular-nums">
             <p>
               Giữ nguyên trước ngày {formatFullDate(effectiveDate)}:{' '}
               <strong className="text-slate-900 dark:text-[#F4F4F5]">
@@ -212,7 +212,7 @@ export const RescheduleSheet: React.FC<RescheduleSheetProps> = ({
           {slots.map((slot, idx) => (
             <div
               key={slot.id}
-              className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/60 dark:bg-[#1C1C1E] p-3 space-y-3"
+              className="rounded-2xl border border-slate-200/75 dark:border-white/10 bg-white/55 dark:bg-[#1C1C1E]/60 p-3 space-y-3"
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-600 dark:text-[#F4F4F5]">

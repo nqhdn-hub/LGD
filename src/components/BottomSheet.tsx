@@ -44,17 +44,17 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       aria-label={title}
     >
       <div
-        className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
       <div
-        className={`relative z-10 flex w-full flex-col max-h-[92vh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#2C2C2E] border border-slate-200/80 dark:border-[#3F3F42] shadow-2xl animate-sheet-up ${maxWidthClass}`}
+        className={`glass-modal relative z-10 flex w-full flex-col max-h-[92vh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-2xl bg-white/85 dark:bg-[#2C2C2E]/88 border border-white/75 dark:border-white/12 animate-sheet-up ${maxWidthClass}`}
       >
         <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
-          <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-[#3F3F42]" />
+          <div className="h-1 w-10 rounded-full bg-slate-400/50 dark:bg-white/20" />
         </div>
-        <div className="flex items-start justify-between gap-3 px-5 pt-2 pb-3 sm:pt-4 border-b border-slate-100 dark:border-[#3F3F42]">
+        <div className="flex items-start justify-between gap-3 px-5 pt-2 pb-3 sm:pt-4 border-b border-slate-200/60 dark:border-white/10">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5] leading-snug">
               {title}
@@ -69,7 +69,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="flex h-10 w-10 -mr-2 -mt-1 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] transition-colors cursor-pointer"
+            className="flex h-10 w-10 -mr-2 -mt-1 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-white/10 dark:hover:text-[#F4F4F5] transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -78,7 +78,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
 
         {footer && (
-          <div className="border-t border-slate-100 dark:border-[#3F3F42] px-5 py-3.5 pb-safe bg-white dark:bg-[#2C2C2E] sm:rounded-b-2xl">
+          <div className="border-t border-slate-200/60 dark:border-white/10 px-5 py-3.5 pb-safe bg-white/60 dark:bg-[#2C2C2E]/60 backdrop-blur-md rounded-b-none sm:rounded-b-2xl">
             {footer}
           </div>
         )}

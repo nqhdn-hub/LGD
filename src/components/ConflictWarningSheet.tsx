@@ -46,17 +46,17 @@ export const ConflictWarningSheet: React.FC<ConflictWarningSheetProps> = ({
       aria-labelledby="conflict-dialog-title"
     >
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-slate-900/45 dark:bg-black/65 backdrop-blur-sm"
         onClick={onBackToEdit}
         aria-hidden="true"
       />
-      <div className="relative z-10 flex w-full sm:max-w-lg flex-col max-h-[88vh] rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#2C2C2E] border border-amber-300/80 dark:border-amber-700/70 shadow-2xl animate-sheet-up">
+      <div className="glass-modal relative z-10 flex w-full sm:max-w-lg flex-col max-h-[88vh] rounded-t-3xl sm:rounded-2xl bg-white/88 dark:bg-[#2C2C2E]/90 border border-amber-300/80 dark:border-amber-600/40 animate-sheet-up">
         <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
-          <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-[#3F3F42]" />
+          <div className="h-1 w-10 rounded-full bg-slate-400/50 dark:bg-white/20" />
         </div>
 
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 pt-2 pb-3 sm:pt-4 border-b border-amber-200/70 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/25 rounded-t-3xl sm:rounded-t-2xl">
+        <div className="flex items-start justify-between gap-3 px-5 pt-2 pb-3 sm:pt-4 border-b border-amber-200/60 dark:border-amber-900/40 bg-amber-50/70 dark:bg-amber-950/30 rounded-t-3xl sm:rounded-t-2xl">
           <div className="flex items-start gap-2.5 min-w-0">
             <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="min-w-0">
@@ -93,7 +93,7 @@ export const ConflictWarningSheet: React.FC<ConflictWarningSheetProps> = ({
             return (
               <div
                 key={conflict.id}
-                className="rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/70 dark:bg-[#1C1C1E] p-3 space-y-1"
+                className="rounded-xl border border-slate-200/70 dark:border-white/10 bg-white/65 dark:bg-[#1C1C1E]/75 p-3 space-y-1"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                   <span className="font-semibold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
@@ -124,7 +124,7 @@ export const ConflictWarningSheet: React.FC<ConflictWarningSheetProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="border-t border-slate-100 dark:border-[#3F3F42] px-5 py-3.5 pb-safe bg-white dark:bg-[#2C2C2E] sm:rounded-b-2xl flex flex-col-reverse sm:flex-row gap-2.5">
+        <div className="border-t border-slate-200/60 dark:border-white/10 px-5 py-3.5 pb-safe bg-white/60 dark:bg-[#2C2C2E]/60 backdrop-blur-md sm:rounded-b-2xl flex flex-col-reverse sm:flex-row gap-2.5">
           <button
             type="button"
             onClick={onForceSave}

@@ -127,7 +127,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           <button
             type="button"
             onClick={() => onOpenDuplicateCourse(selectedCourse)}
-            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer whitespace-nowrap"
+            className="glass-panel inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Copy className="h-3.5 w-3.5 shrink-0" />
             Nhân bản môn
@@ -135,7 +135,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         </div>
 
         {/* Course Summary Card */}
-        <div className="relative rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 pl-5 space-y-3.5">
+        <div className="glass-panel relative rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 pl-5 space-y-3.5">
           <span
             aria-hidden="true"
             className="absolute left-2.5 top-4 bottom-4 w-[3px] rounded-full"
@@ -332,7 +332,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm theo tên môn hoặc mã lớp..."
             aria-label="Tìm theo tên môn hoặc mã lớp"
-            className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] pl-9 pr-9 text-sm text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 dark:placeholder:text-[#A1A1AA] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[42px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md pl-9 pr-9 text-sm text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 dark:placeholder:text-[#A1A1AA] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
           {searchQuery && (
             <button
@@ -352,7 +352,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             value={yearFilter}
             onChange={(e) => onYearFilterChange(e.target.value)}
             aria-label="Lọc theo năm học"
-            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           >
             <option value="all">Tất cả năm học</option>
             {yearOptions.map((y) => (
@@ -366,7 +366,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             value={semesterFilter}
             onChange={(e) => onSemesterFilterChange(e.target.value as 'all' | SemesterType)}
             aria-label="Lọc theo học kỳ"
-            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           >
             <option value="all">Tất cả học kỳ</option>
             {SEMESTER_OPTIONS.map((opt) => (
@@ -381,10 +381,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           <button
             type="button"
             onClick={() => setSchoolFilter('all')}
-            className={`min-h-[36px] shrink-0 rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               schoolFilter === 'all'
-                ? 'bg-blue-600 text-white'
-                : 'bg-white dark:bg-[#2C2C2E] border border-slate-200 dark:border-[#3F3F42] text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-50 dark:hover:bg-[#3A3A3C]'
+                ? 'bg-blue-600 text-white shadow-xs shadow-blue-600/25'
+                : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
             }`}
           >
             Tất cả trường
@@ -394,10 +394,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               key={sc.id}
               type="button"
               onClick={() => setSchoolFilter(sc.id)}
-              className={`min-h-[36px] shrink-0 rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                 schoolFilter === sc.id
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-white dark:bg-[#2C2C2E] border border-slate-200 dark:border-[#3F3F42] text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-50 dark:hover:bg-[#3A3A3C]'
+                  ? 'bg-blue-600 text-white shadow-xs shadow-blue-600/25'
+                  : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
               }`}
             >
               <span
@@ -409,7 +409,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           ))}
         </div>
 
-        <div className="inline-grid grid-cols-3 rounded-xl bg-slate-200/70 dark:bg-[#2C2C2E] p-1">
+        <div className="inline-grid grid-cols-3 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
           {[
             { id: 'all' as const, label: 'Tất cả' },
             { id: 'fixed' as const, label: 'Cố định' },
@@ -419,9 +419,9 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTypeFilter(item.id)}
-              className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[34px] rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 typeFilter === item.id
-                  ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-sm'
+                  ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
                   : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
               }`}
             >
@@ -433,10 +433,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
       {/* Compact 4-Column Minimalist Table */}
       {filteredCourses.length > 0 ? (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E]">
+        <div className="glass-panel overflow-hidden rounded-2xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85">
           <table className="w-full table-fixed border-collapse text-left">
             <thead>
-              <tr className="border-b border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/80 dark:bg-[#2C2C2E] text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
+              <tr className="border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/75 dark:bg-[#2C2C2E]/90 text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
                 <th className="py-2.5 pl-3.5 pr-2 font-semibold">Môn &amp; Lớp</th>
                 <th className="w-[74px] sm:w-[104px] py-2.5 px-1.5 text-right font-semibold whitespace-nowrap">
                   Tiến độ
@@ -447,7 +447,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 <th className="w-[28px] sm:w-[36px] py-2.5 pr-2 pl-0" aria-label="Chi tiết" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-[#3F3F42]">
+            <tbody className="divide-y divide-slate-200/70 dark:divide-[#3F3F42]">
               {filteredCourses.map((course) => {
                 const school = schoolMap.get(course.schoolId);
                 const progress = getCourseProgress(course, sessions);
@@ -465,7 +465,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                         onSelectCourseId(course.id);
                       }
                     }}
-                    className="group cursor-pointer transition-colors hover:bg-slate-50/90 active:bg-blue-50/60 dark:hover:bg-[#3A3A3C]/70 dark:active:bg-blue-950/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                    className="group cursor-pointer odd:bg-white/85 even:bg-slate-100/75 dark:odd:bg-[#2C2C2E]/85 dark:even:bg-[#3A3A3C]/85 transition-colors hover:bg-slate-200/55 active:bg-blue-50/70 dark:hover:bg-[#48484A]/80 dark:active:bg-blue-950/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                   >
                     {/* Col 1: Môn & Lớp */}
                     <td className="py-3 pl-3.5 pr-2 align-middle">
@@ -534,7 +534,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           </table>
         </div>
       ) : (
-        <div className="rounded-2xl border border-dashed border-slate-200 dark:border-[#3F3F42] bg-white/60 dark:bg-[#2C2C2E]/60 px-4 py-10 text-center space-y-2">
+        <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2">
           <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
             Chưa có môn học nào phù hợp
           </p>
@@ -559,7 +559,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
       )}
 
       {/* Floating Circular Blue Action Button (+) */}
-      <div className="fixed right-4 bottom-20 z-30 flex flex-col items-end gap-2 sm:right-6">
+      <div className="fixed right-4 bottom-24 z-30 flex flex-col items-end gap-2 sm:right-6">
         {fabOpen && (
           <div className="flex flex-col items-end gap-2 animate-sheet-up">
             <button
@@ -568,7 +568,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 setFabOpen(false);
                 onOpenCreateStandalone();
               }}
-              className="min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] px-4 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-lg hover:bg-slate-50 dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
+              className="glass-panel min-h-[42px] rounded-xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85 px-4 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-white dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
             >
               Thêm buổi dạy lẻ
             </button>

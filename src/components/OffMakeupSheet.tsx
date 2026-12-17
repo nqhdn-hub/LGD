@@ -133,8 +133,8 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
           }}
           className={`w-full text-left rounded-2xl border p-3.5 transition-colors cursor-pointer ${
             option === 'auto'
-              ? 'border-blue-600 bg-blue-50/70 dark:border-blue-500 dark:bg-blue-950/35'
-              : 'border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#1C1C1E] hover:bg-slate-50 dark:hover:bg-[#3A3A3C]/50'
+              ? 'border-blue-600/80 bg-blue-50/75 dark:border-blue-500/80 dark:bg-blue-950/35'
+              : 'border-slate-200/75 dark:border-white/10 bg-white/60 dark:bg-[#1C1C1E]/60 hover:bg-white/85 dark:hover:bg-[#3A3A3C]/50'
           }`}
         >
           <div className="flex items-start gap-3">
@@ -171,8 +171,8 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
         <div
           className={`rounded-2xl border transition-colors ${
             option === 'custom'
-              ? 'border-blue-600 bg-blue-50/40 dark:border-blue-500 dark:bg-blue-950/25'
-              : 'border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#1C1C1E]'
+              ? 'border-blue-600/80 bg-blue-50/45 dark:border-blue-500/80 dark:bg-blue-950/25'
+              : 'border-slate-200/75 dark:border-white/10 bg-white/60 dark:bg-[#1C1C1E]/60'
           }`}
         >
           <button
@@ -235,7 +235,7 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
                 </label>
               </div>
 
-              <div className="rounded-xl border border-slate-200/90 dark:border-[#3F3F42] bg-white dark:bg-[#1C1C1E] p-2.5">
+              <div className="rounded-xl border border-slate-200/75 dark:border-white/10 bg-white/55 dark:bg-[#1C1C1E]/60 p-2.5">
                 <ShiftPeriodPicker value={shiftVal} onChange={setShiftVal} />
               </div>
 

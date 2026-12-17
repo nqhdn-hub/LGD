@@ -219,7 +219,7 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
           <span className="block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Ca dạy & Tiết học
           </span>
-          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/60 dark:bg-[#1C1C1E] p-3">
+          <div className="rounded-2xl border border-slate-200/75 dark:border-white/10 bg-white/55 dark:bg-[#1C1C1E]/60 p-3">
             <ShiftPeriodPicker value={shiftVal} onChange={setShiftVal} />
           </div>
           {course && !isOff && periodChanged && (
@@ -235,7 +235,7 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
             <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
               Trạng thái buổi dạy
             </span>
-            <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-[#1C1C1E] p-1">
+            <div className="grid grid-cols-2 rounded-2xl border border-slate-200/70 dark:border-white/10 bg-slate-200/55 dark:bg-[#1C1C1E]/65 p-1">
               <button
                 type="button"
                 onClick={() => setStatus('scheduled')}

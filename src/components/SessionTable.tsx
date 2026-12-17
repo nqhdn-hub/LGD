@@ -35,10 +35,10 @@ export const SessionTable: React.FC<SessionTableProps> = ({
   const nowMinutes = getCurrentMinutes();
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E]">
+    <div className="glass-panel overflow-hidden rounded-2xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#2C2C2E]/80">
       <table className="w-full table-fixed border-collapse text-left">
         <thead>
-          <tr className="border-b border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/80 dark:bg-[#2C2C2E] text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
+          <tr className="border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/70 dark:bg-[#2C2C2E]/90 text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
             <th
               className={`${
                 showStatusColumn ? 'w-[54px] sm:w-[76px]' : 'w-[58px] sm:w-[76px]'
@@ -68,24 +68,25 @@ export const SessionTable: React.FC<SessionTableProps> = ({
         <tbody>
           {groups.map((group, groupIdx) => {
             const isToday = group.date === todayISO;
+            const isTodayActive = isToday && group.sessions.some((s) => s.status !== 'off');
             const isAltGroup = groupIdx % 2 === 1;
             const dow = new Date(`${group.date}T12:00:00`).getDay();
             const isLastGroup = groupIdx === groups.length - 1;
             const dayBorderClass = !isLastGroup
-              ? 'border-b border-slate-200 dark:border-[#3F3F42]'
+              ? 'border-b border-slate-200/80 dark:border-[#3F3F42]'
               : '';
 
-            const dayBgClass = isToday
-              ? 'bg-blue-50/80 dark:bg-blue-950/40'
+            const dayBgClass = isTodayActive
+              ? 'bg-red-50/85 dark:bg-red-500/15'
               : isAltGroup
-              ? 'bg-slate-100/70 dark:bg-[#3A3A3C]'
-              : 'bg-white dark:bg-[#2C2C2E]';
+              ? 'bg-slate-100/75 dark:bg-[#3A3A3C]/85'
+              : 'bg-white/85 dark:bg-[#2C2C2E]/85';
 
-            const rowHoverClass = isToday
-              ? 'hover:bg-blue-100/60 active:bg-blue-100/80 dark:hover:bg-blue-900/40 dark:active:bg-blue-900/60'
+            const rowHoverClass = isTodayActive
+              ? 'hover:bg-red-100/70 active:bg-red-100/85 dark:hover:bg-red-500/20 dark:active:bg-red-500/25'
               : isAltGroup
-              ? 'hover:bg-slate-200/60 active:bg-blue-50/70 dark:hover:bg-[#48484A] dark:active:bg-blue-950/40'
-              : 'hover:bg-slate-50 active:bg-blue-50/60 dark:hover:bg-[#3A3A3C]/80 dark:active:bg-blue-950/30';
+              ? 'hover:bg-slate-200/65 active:bg-blue-50/75 dark:hover:bg-[#48484A]/85 dark:active:bg-blue-950/40'
+              : 'hover:bg-slate-50/90 active:bg-blue-50/70 dark:hover:bg-[#3A3A3C]/85 dark:active:bg-blue-950/35';
 
             const dayCell = (rowSpan = 1, firstSession?: TeachingSession) => (
               <td
@@ -95,23 +96,27 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     ? () => onSelectSession(firstSession)
                     : undefined
                 }
-                className={`py-2.5 pl-2.5 pr-1 align-top border-r border-slate-200/70 dark:border-[#3F3F42] ${dayBorderClass} ${dayBgClass} ${
+                className={`py-2.5 pl-2.5 pr-1 align-top border-r border-slate-200/70 dark:border-[#3F3F42] ${
+                  isTodayActive ? 'border-l-2 border-l-red-400 dark:border-l-red-400/80' : ''
+                } ${dayBorderClass} ${dayBgClass} ${
                   showStatusColumn && firstSession ? 'cursor-pointer' : ''
                 }`}
               >
                 <div
                   className={`text-[11px] leading-tight whitespace-nowrap ${
-                    isToday
-                      ? 'font-semibold text-[#2563EB] dark:text-blue-400'
+                    isTodayActive
+                      ? 'font-bold text-red-600 dark:text-red-400'
+                      : isToday
+                      ? 'font-semibold text-slate-600 dark:text-[#A1A1AA]'
                       : 'font-medium text-slate-500 dark:text-[#A1A1AA]'
                   }`}
                 >
-                  {getDayLabel(dow)}
+                  {isToday ? 'Hôm nay' : getDayLabel(dow)}
                 </div>
                 <div
                   className={`mt-0.5 text-[12px] sm:text-[13px] font-bold leading-tight tabular-nums whitespace-nowrap ${
-                    isToday
-                      ? 'text-[#2563EB] dark:text-blue-400'
+                    isTodayActive
+                      ? 'text-red-600 dark:text-red-400'
                       : 'text-slate-900 dark:text-[#F4F4F5]'
                   }`}
                 >

@@ -33,14 +33,14 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => setShowGuide((v) => !v)}
-        className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-4 py-2 text-xs font-medium text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] transition-colors cursor-pointer"
+        className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200/80 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/75 px-4 py-2 text-xs font-medium text-slate-700 dark:text-[#F4F4F5] hover:bg-white dark:hover:bg-[#48484A] transition-colors cursor-pointer"
       >
         <Smartphone className="h-4 w-4 text-blue-600 dark:text-blue-400" />
         Hướng dẫn thêm vào màn hình chính ({isIOS ? 'Safari iOS' : 'Chrome Android'})
       </button>
 
       {showGuide && (
-        <div className="rounded-xl bg-slate-50 dark:bg-[#1C1C1E] p-3.5 text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed space-y-1">
+        <div className="rounded-xl border border-slate-200/70 dark:border-white/10 bg-slate-50/75 dark:bg-[#1C1C1E]/75 p-3.5 text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed space-y-1">
           {isIOS ? (
             <>
               <p>1. Chạm nút <strong>Chia sẻ</strong> ở thanh dưới Safari.</p>

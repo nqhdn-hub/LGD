@@ -38,10 +38,10 @@ export const SessionCard: React.FC<SessionCardProps> = ({
     <button
       type="button"
       onClick={onClick}
-      className={`group relative w-full text-left rounded-2xl bg-white dark:bg-[#2C2C2E] p-3.5 pl-4 transition-colors cursor-pointer active:scale-[0.995] ${
+      className={`glass-panel group relative w-full text-left rounded-2xl bg-white/75 dark:bg-[#2C2C2E]/75 p-3.5 pl-4 transition-all cursor-pointer active:scale-[0.995] ${
         highlightUpcoming && !isOff
-          ? 'border border-blue-500 dark:border-blue-500 ring-1 ring-blue-500/15'
-          : 'border border-slate-200/90 dark:border-[#3F3F42] hover:border-slate-300 dark:hover:border-[#52525B]'
+          ? 'border border-blue-500/90 dark:border-blue-500/90 ring-1 ring-blue-500/20'
+          : 'border border-white/75 dark:border-white/12 hover:bg-white/90 dark:hover:bg-[#3A3A3C]/80'
       } ${isOff ? 'opacity-60' : ''}`}
     >
       {/* Thin vertical school color bar on the left */}

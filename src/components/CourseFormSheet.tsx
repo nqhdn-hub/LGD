@@ -323,7 +323,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
           <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
             Kiểu lịch
           </span>
-          <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-[#1C1C1E] p-1">
+          <div className="grid grid-cols-2 rounded-2xl border border-slate-200/70 dark:border-white/10 bg-slate-200/55 dark:bg-[#1C1C1E]/65 p-1">
             <button
               type="button"
               onClick={() => setScheduleType('fixed')}
@@ -441,7 +441,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
               {weeklySlots.map((slot, index) => (
                 <div
                   key={slot.id}
-                  className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50/70 dark:bg-[#1C1C1E] p-3 space-y-3"
+                  className="rounded-2xl border border-slate-200/75 dark:border-white/10 bg-white/55 dark:bg-[#1C1C1E]/60 p-3 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-600 dark:text-[#F4F4F5]">

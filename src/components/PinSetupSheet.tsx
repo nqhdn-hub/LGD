@@ -293,7 +293,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             <span className="block text-xs font-semibold text-slate-700 dark:text-[#F4F4F5]">
               Kiểu khóa bảo vệ
             </span>
-            <div className="grid grid-cols-3 rounded-xl bg-slate-100 dark:bg-[#1C1C1E] p-1 gap-1">
+            <div className="grid grid-cols-3 rounded-2xl border border-slate-200/70 dark:border-white/10 bg-slate-200/55 dark:bg-[#1C1C1E]/65 p-1 gap-1">
               {(
                 [
                   { id: 'pin4', label: 'PIN 4 số' },
@@ -399,7 +399,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
           </div>
 
           {/* Auto-lock checkbox */}
-          <label className="flex items-start gap-3 rounded-xl border border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/70 dark:bg-[#1C1C1E] p-3 cursor-pointer">
+          <label className="flex items-start gap-3 rounded-xl border border-slate-200/75 dark:border-white/10 bg-white/55 dark:bg-[#1C1C1E]/60 p-3 cursor-pointer">
             <input
               type="checkbox"
               checked={autoLockOnLeave}
@@ -438,13 +438,13 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
 
       {step === 'show_recovery' && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/30 p-4 space-y-3">
+          <div className="rounded-2xl border border-blue-200/80 dark:border-blue-800/50 bg-blue-50/75 dark:bg-blue-950/35 p-4 space-y-3">
             <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300">
               <KeyRound className="h-4 w-4 shrink-0" />
               <span className="text-xs font-semibold">Mã khôi phục dự phòng của bạn</span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/80 dark:border-blue-800/80 bg-white dark:bg-[#1C1C1E] px-3.5 py-3">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/80 dark:border-blue-800/60 bg-white/75 dark:bg-[#1C1C1E]/75 px-3.5 py-3">
               <span className="font-mono text-lg font-bold tracking-wider text-slate-900 dark:text-[#F4F4F5] tabular-nums select-all">
                 {generatedRecoveryCode}
               </span>

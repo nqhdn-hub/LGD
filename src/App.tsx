@@ -950,9 +950,19 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200">
-      {/* Compact Sticky Top Header */}
-      <header className="sticky top-0 z-30 h-14 border-b border-slate-200/80 dark:border-[#3F3F42] bg-[#F8FAFC]/90 dark:bg-[#1C1C1E]/90 backdrop-blur-md pt-safe">
+    <div className="relative min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 dark:bg-none dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200">
+      {/* Subtle Ambient Light Layer for Glass Refraction */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 overflow-hidden z-0"
+      >
+        <div className="absolute -top-24 -right-20 h-80 w-80 rounded-full bg-blue-200/35 dark:bg-blue-500/[0.06] blur-3xl" />
+        <div className="absolute top-1/3 -left-24 h-72 w-72 rounded-full bg-sky-100/50 dark:bg-white/[0.03] blur-3xl" />
+        <div className="hidden sm:block absolute bottom-10 right-1/4 h-64 w-64 rounded-full bg-blue-100/30 dark:bg-blue-400/[0.03] blur-3xl" />
+      </div>
+
+      {/* Compact Sticky Frosted Glass Top Header */}
+      <header className="sticky top-0 z-30 h-14 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
         <div className="mx-auto flex h-full max-w-5xl items-center justify-between px-4 sm:px-6">
           <div className="min-w-0 leading-tight">
             <h1 className="text-[17px] font-bold tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap">
@@ -970,7 +980,7 @@ export default function App() {
                 onClick={handleLockNow}
                 aria-label="Khóa ứng dụng ngay"
                 title="Khóa ứng dụng ngay"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-[#F4F4F5] shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
               >
                 <Lock className="h-[18px] w-[18px]" />
               </button>
@@ -979,7 +989,7 @@ export default function App() {
               type="button"
               onClick={() => setIsDark((v) => !v)}
               aria-label={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] text-slate-700 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-amber-300 shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
             >
               {isDark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
             </button>
@@ -988,7 +998,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-5xl px-4 sm:px-6 pt-4 pb-24">
+      <main className="relative z-10 mx-auto max-w-5xl px-4 sm:px-6 pt-4 pb-28">
         {activeTab === 'schedule' && (
           <ScheduleTab
             mode={calendarMode}
@@ -1133,44 +1143,46 @@ export default function App() {
         )}
       </main>
 
-      {/* Compact Fixed 4-Tab Bottom Navigation Bar */}
-      <nav
-        aria-label="Điều hướng chính"
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200/90 dark:border-[#3F3F42] bg-white/95 dark:bg-[#2C2C2E]/95 backdrop-blur-md pb-safe"
-      >
-        <div className="mx-auto grid max-w-5xl grid-cols-4 h-[58px]">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  if (item.id !== 'courses') setSelectedCourseId(null);
-                }}
-                className={`flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                  active
-                    ? 'text-blue-600 dark:text-blue-400'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="text-[11px] font-semibold tracking-tight whitespace-nowrap">
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Floating Glass Pill 4-Tab Bottom Navigation Bar */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 sm:px-6 pb-[max(env(safe-area-inset-bottom,0px),10px)]">
+        <nav
+          aria-label="Điều hướng chính"
+          className="glass-floating-pill pointer-events-auto mx-auto max-w-lg rounded-[26px] border border-white/60 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-xl shadow-lg shadow-slate-900/5 p-1.5"
+        >
+          <div className="grid grid-cols-4 gap-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    if (item.id !== 'courses') setSelectedCourseId(null);
+                  }}
+                  className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-[20px] px-1 transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#2563EB]/12 dark:bg-blue-500/20 text-[#2563EB] dark:text-blue-400 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.65)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
+                      : 'text-slate-500 hover:text-slate-800 hover:bg-white/40 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] dark:hover:bg-white/5'
+                  }`}
+                >
+                  <Icon className="h-[19px] w-[19px]" />
+                  <span className="text-[11px] font-semibold tracking-tight whitespace-nowrap">
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
 
       {/* Toast Notification */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 dark:bg-[#F4F4F5] px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg whitespace-nowrap animate-fade-in"
+          className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-white/20 dark:border-white/15 bg-slate-900/88 dark:bg-[#F4F4F5]/92 backdrop-blur-xl px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg whitespace-nowrap animate-fade-in"
         >
           {toast}
         </div>

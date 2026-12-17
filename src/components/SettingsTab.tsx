@@ -317,7 +317,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </span>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3.5">
+          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3.5">
             {/* Toggle: Enable / Disable App Lock */}
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -448,7 +448,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {showAddYear && (
             <form
               onSubmit={handleSaveNewYear}
-              className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-white dark:bg-[#2C2C2E] p-3.5 space-y-3"
+              className="glass-panel rounded-2xl border border-blue-200/80 dark:border-blue-800/70 bg-white/80 dark:bg-[#2C2C2E]/80 p-3.5 space-y-3"
             >
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -515,7 +515,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </form>
           )}
 
-          <div className="divide-y divide-slate-100 dark:divide-[#3F3F42] rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] overflow-hidden">
+          <div className="glass-panel divide-y divide-slate-200/70 dark:divide-[#3F3F42] rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 overflow-hidden">
             {yearOptions.map((y) => {
               const isCurrent = y === currentTerm.academicYear;
               const usage = yearUsageMap.get(y);
@@ -599,7 +599,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {showAddSchool && (
             <form
               onSubmit={handleSaveNewSchool}
-              className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-white dark:bg-[#2C2C2E] p-3.5 space-y-3"
+              className="glass-panel rounded-2xl border border-blue-200/80 dark:border-blue-800/70 bg-white/80 dark:bg-[#2C2C2E]/80 p-3.5 space-y-3"
             >
               <input
                 type="text"
@@ -644,7 +644,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </form>
           )}
 
-          <div className="divide-y divide-slate-100 dark:divide-[#3F3F42] rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] overflow-hidden">
+          <div className="glass-panel divide-y divide-slate-200/70 dark:divide-[#3F3F42] rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 overflow-hidden">
             {schools.map((sc) => {
               const usedCount = schoolUsageCount.get(sc.id) ?? 0;
               const isEditing = editingSchoolId === sc.id;
@@ -775,7 +775,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </span>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3.5">
+          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3.5">
             {/* Toggle: Enable morning reminder */}
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -876,7 +876,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             Tiện ích Dữ liệu &amp; Lịch (.ics)
           </h2>
 
-          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3">
+          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3">
             <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
               Dữ liệu được lưu trực tiếp trên thiết bị ({courses.length} môn học ·{' '}
               {sessions.length} buổi dạy). Có thể xuất sao lưu JSON hoặc xuất file .ics để đồng bộ Google Calendar với báo nhắc 06:00 sáng.
@@ -1040,7 +1040,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             )}
           </div>
 
-          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4 space-y-3">
+          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3">
             <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
               {firebaseConfigured
                 ? 'Nhập cùng một Mã đồng bộ cá nhân trên điện thoại và máy tính để tự động đồng bộ lịch dạy theo thời gian thực qua Firebase Firestore.'
@@ -1105,7 +1105,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
             Thêm vào màn hình chính
           </h2>
-          <div className="rounded-2xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] p-4">
+          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4">
             <PWAInstallButton />
           </div>
         </section>
