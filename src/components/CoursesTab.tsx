@@ -217,7 +217,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
     const typeLabel = selectedCourse.scheduleType === 'fixed' ? 'Cố định' : 'Thỉnh giảng';
 
     return (
-      <div className="space-y-4 animate-fade-in">
+      <div className="h-full overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)] space-y-4 animate-fade-in">
         {/* Back header & quick action bar */}
         <div className="flex items-center justify-between gap-2">
           <button
@@ -440,181 +440,202 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Quick Filters */}
-      <div className="space-y-2.5">
-
-        {/* Academic Year & Semester Filters */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <select
-            value={yearOptions.includes(yearFilter) ? yearFilter : 'all'}
-            disabled={yearOptions.length === 0}
-            onChange={(e) => onYearFilterChange(e.target.value)}
-            aria-label="Lọc theo năm học"
-            className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:opacity-60"
-          >
-            <option value="all">
-              {yearOptions.length === 0 ? 'Chưa có năm học' : 'Tất cả năm học'}
-            </option>
-            {yearOptions.map((y) => (
-              <option key={y} value={y}>
-                Năm học {y}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={semesterFilter}
-            onChange={(e) => onSemesterFilterChange(e.target.value as 'all' | SemesterType)}
-            aria-label="Lọc theo học kỳ"
-            className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-          >
-            <option value="all">Tất cả học kỳ</option>
-            {SEMESTER_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {schools.length > 0 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            <button
-              type="button"
-              onClick={() => setSchoolFilter('all')}
-              className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                effectiveSchoolFilter === 'all'
-                  ? 'bg-blue-600 text-white shadow-xs shadow-blue-600/25'
-                  : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
-              }`}
+    <div className="h-full flex flex-col overflow-hidden">
+      {/* Pinned Top Filter & Table Header Cluster (Opaque background so scrolling rows never bleed through) */}
+      <div
+        className={`shrink-0 relative z-20 bg-slate-50 dark:bg-[#1C1C1E] pt-2.5 ${
+          filteredCourses.length === 0
+            ? 'pb-2.5 border-b border-slate-200/80 dark:border-white/10'
+            : ''
+        }`}
+      >
+        <div className="space-y-2.5 pb-2.5">
+          {/* Academic Year & Semester Filters */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <select
+              value={yearOptions.includes(yearFilter) ? yearFilter : 'all'}
+              disabled={yearOptions.length === 0}
+              onChange={(e) => onYearFilterChange(e.target.value)}
+              aria-label="Lọc theo năm học"
+              className="w-full min-h-[40px] rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-[#2C2C2E] px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:opacity-60"
             >
-              Tất cả trường
-            </button>
-            {schools.map((sc) => {
-              const isActive = effectiveSchoolFilter === sc.id;
-              return (
-                <button
-                  key={sc.id}
-                  type="button"
-                  onClick={() => setSchoolFilter(sc.id)}
-                  className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center ${
-                    isActive
-                      ? 'bg-[#2563EB] text-white shadow-xs shadow-blue-600/25'
-                      : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
-                  }`}
-                  style={isActive ? undefined : { color: sc.color }}
-                >
-                  {sc.name.replace('Trường ', '')}
-                </button>
-              );
-            })}
-          </div>
-        )}
+              <option value="all">
+                {yearOptions.length === 0 ? 'Chưa có năm học' : 'Tất cả năm học'}
+              </option>
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  Năm học {y}
+                </option>
+              ))}
+            </select>
 
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-grid min-w-0 grid-cols-3 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
-            {[
-              { id: 'all' as const, label: 'Tất cả' },
-              { id: 'fixed' as const, label: 'Cố định' },
-              { id: 'visiting' as const, label: 'Thỉnh giảng' },
-            ].map((item) => (
+            <select
+              value={semesterFilter}
+              onChange={(e) => onSemesterFilterChange(e.target.value as 'all' | SemesterType)}
+              aria-label="Lọc theo học kỳ"
+              className="w-full min-h-[40px] rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-[#2C2C2E] px-3 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            >
+              <option value="all">Tất cả học kỳ</option>
+              {SEMESTER_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {schools.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setTypeFilter(item.id)}
-                className={`min-h-[34px] rounded-xl px-2 min-[375px]:px-2.5 sm:px-3 text-[11.5px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  typeFilter === item.id
-                    ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
-                    : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
+                onClick={() => setSchoolFilter('all')}
+                className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  effectiveSchoolFilter === 'all'
+                    ? 'bg-blue-600 text-white shadow-xs shadow-blue-600/25'
+                    : 'bg-white dark:bg-[#2C2C2E] border border-slate-200/85 dark:border-white/12 text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C]'
                 }`}
               >
-                {item.label}
+                Tất cả trường
               </button>
-            ))}
-          </div>
-
-          {!readOnly && (
-            <div ref={addMenuRef} className="relative z-30 shrink-0">
-              <button
-                type="button"
-                onClick={() => setFabOpen((v) => !v)}
-                aria-expanded={fabOpen}
-                aria-haspopup="menu"
-                aria-label="Thêm buổi lẻ, lớp học hoặc môn học"
-                className="inline-flex h-[44px] items-center justify-center gap-1 rounded-2xl bg-blue-600 px-2.5 sm:px-3.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer"
-              >
-                <Plus
-                  className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
-                    fabOpen ? 'rotate-45' : ''
-                  }`}
-                />
-                <span>Thêm</span>
-              </button>
-
-              {fabOpen && (
-                <div
-                  role="menu"
-                  className="glass-modal absolute right-0 top-full mt-1.5 flex w-[184px] flex-col gap-1 rounded-2xl border border-white/80 dark:border-white/15 bg-white/95 dark:bg-[#2C2C2E]/95 p-1.5 shadow-xl animate-sheet-up"
-                >
+              {schools.map((sc) => {
+                const isActive = effectiveSchoolFilter === sc.id;
+                return (
                   <button
+                    key={sc.id}
                     type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setFabOpen(false);
-                      onOpenCreateStandalone();
-                    }}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-slate-100/90 dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
+                    onClick={() => setSchoolFilter(sc.id)}
+                    className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center ${
+                      isActive
+                        ? 'bg-[#2563EB] text-white shadow-xs shadow-blue-600/25'
+                        : 'bg-white dark:bg-[#2C2C2E] border border-slate-200/85 dark:border-white/12 hover:bg-slate-100 dark:hover:bg-[#3A3A3C]'
+                    }`}
+                    style={isActive ? undefined : { color: sc.color }}
                   >
-                    <CalendarPlus className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
-                    <span>Thêm buổi lẻ</span>
+                    {sc.name.replace('Trường ', '')}
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setFabOpen(false);
-                      onOpenCreateCourse();
-                    }}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-xl bg-blue-600 px-3 text-left text-xs font-semibold text-white shadow-xs hover:bg-blue-700 whitespace-nowrap cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5 shrink-0" />
-                    <span>Thêm lớp học</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setFabOpen(false);
-                      onOpenCreateSubject();
-                    }}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-slate-100/90 dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
-                  >
-                    <BookPlus className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <span>Thêm môn học</span>
-                  </button>
-                </div>
-              )}
+                );
+              })}
             </div>
           )}
+
+          <div className="relative z-30 flex items-center justify-between gap-2">
+            <div className="inline-grid min-w-0 grid-cols-3 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-200/85 dark:bg-[#2C2C2E] p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
+              {[
+                { id: 'all' as const, label: 'Tất cả' },
+                { id: 'fixed' as const, label: 'Cố định' },
+                { id: 'visiting' as const, label: 'Thỉnh giảng' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTypeFilter(item.id)}
+                  className={`min-h-[34px] rounded-xl px-2 min-[375px]:px-2.5 sm:px-3 text-[11.5px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    typeFilter === item.id
+                      ? 'bg-white dark:bg-[#3A3A3C] text-blue-600 dark:text-blue-400 shadow-sm'
+                      : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {!readOnly && (
+              <div ref={addMenuRef} className="relative z-40 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFabOpen((v) => !v)}
+                  aria-expanded={fabOpen}
+                  aria-haspopup="menu"
+                  aria-label="Thêm buổi lẻ, lớp học hoặc môn học"
+                  className="inline-flex h-[44px] items-center justify-center gap-1 rounded-2xl bg-blue-600 px-2.5 sm:px-3.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer"
+                >
+                  <Plus
+                    className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
+                      fabOpen ? 'rotate-45' : ''
+                    }`}
+                  />
+                  <span>Thêm</span>
+                </button>
+
+                {fabOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-full z-50 mt-1.5 flex w-[184px] flex-col gap-1 rounded-2xl border border-slate-200/90 dark:border-white/15 bg-white dark:bg-[#2C2C2E] p-1.5 shadow-xl shadow-slate-900/15 dark:shadow-black/50 animate-sheet-up"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setFabOpen(false);
+                        onOpenCreateStandalone();
+                      }}
+                      className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                      <span>Thêm buổi lẻ</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setFabOpen(false);
+                        onOpenCreateCourse();
+                      }}
+                      className="flex min-h-[38px] w-full items-center gap-2 rounded-xl bg-blue-600 px-3 text-left text-xs font-semibold text-white shadow-xs hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0" />
+                      <span>Thêm lớp học</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setFabOpen(false);
+                        onOpenCreateSubject();
+                      }}
+                      className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
+                    >
+                      <BookPlus className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span>Thêm môn học</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* Pinned Table Header Row */}
+        {filteredCourses.length > 0 && (
+          <div className="relative z-10 overflow-hidden rounded-t-2xl border border-slate-200/85 dark:border-[#3F3F42] bg-slate-100 dark:bg-[#2C2C2E] shadow-[0_4px_10px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_4px_12px_-6px_rgba(0,0,0,0.45)]">
+            <table className="w-full table-fixed border-collapse text-left">
+              <thead>
+                <tr className="text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
+                  <th className="py-2.5 pl-3.5 pr-2 font-semibold">Lớp &amp; Môn</th>
+                  <th className="w-[74px] sm:w-[96px] py-2.5 px-2 text-right font-semibold whitespace-nowrap">
+                    Tiến độ
+                  </th>
+                  <th className="w-[32px] sm:w-[38px] py-2.5 pr-2.5 pl-0" aria-label="Chi tiết" />
+                </tr>
+              </thead>
+            </table>
+          </div>
+        )}
       </div>
 
-      {/* Compact 3-Column Minimalist Table */}
-      {filteredCourses.length > 0 ? (
-        <div className="glass-panel overflow-hidden rounded-2xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85">
-          <table className="w-full table-fixed border-collapse text-left">
-            <thead>
-              <tr className="border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/75 dark:bg-[#2C2C2E]/90 text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
-                <th className="py-2.5 pl-3.5 pr-2 font-semibold">Lớp &amp; Môn</th>
-                <th className="w-[74px] sm:w-[96px] py-2.5 px-2 text-right font-semibold whitespace-nowrap">
-                  Tiến độ
-                </th>
-                <th className="w-[32px] sm:w-[38px] py-2.5 pr-2.5 pl-0" aria-label="Chi tiết" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200/70 dark:divide-[#3F3F42]">
-              {filteredCourses.map((course) => {
+      {/* Scrollable Course Rows / Empty State */}
+      <div className="relative z-0 flex-1 min-h-0 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]">
+        {filteredCourses.length > 0 ? (
+          <div className="overflow-hidden rounded-b-2xl border-x border-b border-slate-200/85 dark:border-white/12 bg-white/90 dark:bg-[#2C2C2E]/90 shadow-[0_6px_24px_-6px_rgba(15,23,42,0.07)] dark:shadow-[0_8px_28px_-6px_rgba(0,0,0,0.38)]">
+            <table className="w-full table-fixed border-collapse text-left">
+              <colgroup>
+                <col />
+                <col className="w-[74px] sm:w-[96px]" />
+                <col className="w-[32px] sm:w-[38px]" />
+              </colgroup>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-[#3F3F42]">
+                {filteredCourses.map((course) => {
                 const school = schoolMap.get(course.schoolId);
                 const progress = getCourseProgress(course, sessions);
                 const progressPercent =
@@ -695,93 +716,97 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               })}
             </tbody>
           </table>
-        </div>
-      ) : courses.length === 0 ? (
-        readOnly ? (
-          <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-2">
-            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
-              Chưa có lớp học nào
-            </p>
-            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-              Chủ sở hữu lịch hiện chưa tạo lớp học nào.
-            </p>
           </div>
-        ) : schools.length === 0 || availableAcademicYears.length === 0 ? (
-          <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
-            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
-              Chưa có dữ liệu Trường dạy / Năm học
-            </p>
-            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-              Vui lòng vào Cài đặt để thêm{' '}
-              {schools.length === 0 && availableAcademicYears.length === 0
-                ? 'Trường dạy và Năm học'
-                : schools.length === 0
-                ? 'Trường dạy'
-                : 'Năm học'}{' '}
-              trước khi thêm lớp học mới.
-            </p>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <Settings className="h-4 w-4" />
-              Mở Cài đặt
-            </button>
+        ) : courses.length === 0 ? (
+          <div className="pt-3">
+            {readOnly ? (
+              <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+                  Chưa có lớp học nào
+                </p>
+                <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+                  Chủ sở hữu lịch hiện chưa tạo lớp học nào.
+                </p>
+              </div>
+            ) : schools.length === 0 || availableAcademicYears.length === 0 ? (
+              <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
+                <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+                  Chưa có dữ liệu Trường dạy / Năm học
+                </p>
+                <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+                  Vui lòng vào Cài đặt để thêm{' '}
+                  {schools.length === 0 && availableAcademicYears.length === 0
+                    ? 'Trường dạy và Năm học'
+                    : schools.length === 0
+                    ? 'Trường dạy'
+                    : 'Năm học'}{' '}
+                  trước khi thêm lớp học mới.
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <Settings className="h-4 w-4" />
+                  Mở Cài đặt
+                </button>
+              </div>
+            ) : (
+              <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
+                <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+                  Chưa có lớp học nào
+                </p>
+                <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+                  Thêm lớp học để quản lý lịch dạy, theo dõi tiến độ tiết dạy và ngày kết thúc dự kiến.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenCreateCourse}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Thêm lớp học mới
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenCreateSubject}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white/80 dark:bg-[#3A3A3C] px-4 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <BookPlus className="h-4 w-4" />
+                    Thêm môn học
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
-          <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
-            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
-              Chưa có lớp học nào
-            </p>
-            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-              Thêm lớp học để quản lý lịch dạy, theo dõi tiến độ tiết dạy và ngày kết thúc dự kiến.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenCreateCourse}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-                Thêm lớp học mới
-              </button>
-              <button
-                type="button"
-                onClick={onOpenCreateSubject}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white/80 dark:bg-[#3A3A3C] px-4 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <BookPlus className="h-4 w-4" />
-                Thêm môn học
-              </button>
+          <div className="pt-3">
+            <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2">
+              <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
+                Chưa có lớp học nào phù hợp
+              </p>
+              <p className="text-xs text-slate-400 dark:text-[#A1A1AA]">
+                {searchQuery
+                  ? 'Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc.'
+                  : 'Thử chọn năm học hoặc học kỳ khác để xem danh sách lớp học.'}
+              </p>
+              {(yearFilter !== 'all' || semesterFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onYearFilterChange('all');
+                    onSemesterFilterChange('all');
+                  }}
+                  className="mt-1 inline-flex min-h-[36px] items-center rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-950/60 cursor-pointer"
+                >
+                  Xem tất cả năm học &amp; học kỳ
+                </button>
+              )}
             </div>
           </div>
-        )
-      ) : (
-        <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2">
-          <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
-            Chưa có lớp học nào phù hợp
-          </p>
-          <p className="text-xs text-slate-400 dark:text-[#A1A1AA]">
-            {searchQuery
-              ? 'Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc.'
-              : 'Thử chọn năm học hoặc học kỳ khác để xem danh sách lớp học.'}
-          </p>
-          {(yearFilter !== 'all' || semesterFilter !== 'all') && (
-            <button
-              type="button"
-              onClick={() => {
-                onYearFilterChange('all');
-                onSemesterFilterChange('all');
-              }}
-              className="mt-1 inline-flex min-h-[36px] items-center rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-950/60 cursor-pointer"
-            >
-              Xem tất cả năm học &amp; học kỳ
-            </button>
-          )}
-        </div>
-      )}
-
+        )}
+      </div>
     </div>
   );
 };

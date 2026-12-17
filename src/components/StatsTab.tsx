@@ -347,24 +347,24 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   ]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       {/* Top Heading + Count Mode (for School & Year perspectives) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+      <div className="flex flex-wrap items-center justify-between gap-2 py-0.5">
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold leading-tight text-slate-900 dark:text-[#F4F4F5]">
             Thống kê giờ giảng
           </h2>
-          <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+          <p className="mt-0.5 text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA] tabular-nums">
             Hiện tại: {currentTerm.academicYear} · {getSemesterLabel(currentTerm.semester)}
           </p>
         </div>
 
         {perspective !== 'course' && (
-          <div className="inline-grid grid-cols-2 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
+          <div className="inline-grid grid-cols-2 rounded-xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-0.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
             <button
               type="button"
               onClick={() => setCountMode('taught_only')}
-              className={`min-h-[32px] rounded-xl px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`rounded-[10px] py-1 px-2.5 text-xs font-semibold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
                 countMode === 'taught_only'
                   ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
                   : 'text-slate-600 dark:text-[#A1A1AA]'
@@ -375,7 +375,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             <button
               type="button"
               onClick={() => setCountMode('all_scheduled')}
-              className={`min-h-[32px] rounded-xl px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`rounded-[10px] py-1 px-2.5 text-xs font-semibold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
                 countMode === 'all_scheduled'
                   ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
                   : 'text-slate-600 dark:text-[#A1A1AA]'
@@ -391,7 +391,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       <div
         role="tablist"
         aria-label="Góc nhìn thống kê"
-        className="grid w-full grid-cols-3 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]"
+        className="mb-2 grid w-full grid-cols-3 rounded-xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]"
       >
         {(
           [
@@ -408,7 +408,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               role="tab"
               aria-selected={active}
               onClick={() => setPerspective(tab.id)}
-              className={`min-h-[38px] rounded-xl px-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`rounded-lg py-1.5 px-1.5 text-xs font-semibold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
                 active
                   ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
@@ -421,59 +421,59 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       </div>
 
       {courses.length === 0 && sessions.length === 0 ? (
-        <div className="space-y-3.5 animate-fade-in">
+        <div className="space-y-3 animate-fade-in">
           {/* Zeroed KPI Strip */}
           {perspective === 'course' ? (
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-                <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+                <p className="text-[11px] font-medium leading-tight text-slate-500 dark:text-[#A1A1AA] truncate">
                   Tổng số lớp
                 </p>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+                <div className="mt-0.5 flex items-baseline gap-1">
+                  <span className="text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                     0
                   </span>
-                  <span className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+                  <span className="text-[10.5px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums truncate">
                     (0 môn)
                   </span>
                 </div>
               </div>
-              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-                <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+                <p className="text-[11px] font-medium leading-tight text-slate-500 dark:text-[#A1A1AA] truncate">
                   Lớp đang dạy
                 </p>
-                <p className="mt-1 text-xl font-bold text-[#2563EB] dark:text-blue-400 tabular-nums">
+                <p className="mt-0.5 text-lg font-bold leading-tight text-[#2563EB] dark:text-blue-400 tabular-nums">
                   0
                 </p>
               </div>
-              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-                <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+                <p className="text-[11px] font-medium leading-tight text-slate-500 dark:text-[#A1A1AA] truncate">
                   Lớp hoàn thành
                 </p>
-                <p className="mt-1 text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                <p className="mt-0.5 text-lg font-bold leading-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
                   0
                 </p>
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+                <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
                   {countMode === 'taught_only' ? 'Đã dạy' : 'Tổng tiết'}
                 </p>
-                <p className="mt-1 text-xl font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                <p className="mt-0.5 text-lg font-bold leading-tight text-blue-600 dark:text-blue-400 tabular-nums">
                   0
                 </p>
               </div>
-              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Cố định</p>
-                <p className="mt-1 text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+                <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">Cố định</p>
+                <p className="mt-0.5 text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                   0
                 </p>
               </div>
-              <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-                <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Thỉnh giảng</p>
-                <p className="mt-1 text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+                <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">Thỉnh giảng</p>
+                <p className="mt-0.5 text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                   0
                 </p>
               </div>
@@ -540,14 +540,14 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           {/* PERSPECTIVE 1: THEO TRƯỜNG                                        */}
           {/* ================================================================= */}
           {perspective === 'school' && (
-        <div className="space-y-3.5 animate-fade-in">
+        <div className="space-y-2.5 animate-fade-in">
           {/* Month vs Term Switcher + Period Navigator */}
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="inline-grid grid-cols-2 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] self-start">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="inline-grid grid-cols-2 rounded-xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-0.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] self-start">
               <button
                 type="button"
                 onClick={() => setPeriodView('term')}
-                className={`min-h-[32px] rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`rounded-[10px] py-1 px-2.5 text-xs font-semibold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
                   periodView === 'term'
                     ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
                     : 'text-slate-600 dark:text-[#A1A1AA]'
@@ -558,7 +558,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               <button
                 type="button"
                 onClick={() => setPeriodView('month')}
-                className={`min-h-[32px] rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`rounded-[10px] py-1 px-2.5 text-xs font-semibold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
                   periodView === 'month'
                     ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
                     : 'text-slate-600 dark:text-[#A1A1AA]'
@@ -569,34 +569,34 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             </div>
 
             {periodView === 'month' ? (
-              <div className="flex items-center justify-between gap-2 sm:min-w-[220px]">
+              <div className="flex items-center justify-between gap-2 sm:min-w-[210px]">
                 <button
                   type="button"
                   onClick={() => setStatMonth(shiftMonthKey(statMonth, -1))}
                   aria-label="Tháng trước"
-                  className="glass-panel flex h-10 w-10 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 cursor-pointer"
+                  className="glass-panel flex h-8 w-8 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-                <span className="text-sm font-semibold text-slate-800 dark:text-[#F4F4F5] tabular-nums">
+                <span className="text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] tabular-nums">
                   {formatMonthLabel(statMonth)}
                 </span>
                 <button
                   type="button"
                   onClick={() => setStatMonth(shiftMonthKey(statMonth, 1))}
                   aria-label="Tháng sau"
-                  className="glass-panel flex h-10 w-10 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 cursor-pointer"
+                  className="glass-panel flex h-8 w-8 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 cursor-pointer"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2 flex-1 sm:max-w-md">
+              <div className="grid grid-cols-2 gap-1.5 flex-1 sm:max-w-md">
                 <select
                   value={statYear}
                   onChange={(e) => onStatYearChange(e.target.value)}
                   aria-label="Chọn năm học thống kê"
-                  className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  className="h-8 w-full rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 >
                   {yearOptions.map((y) => (
                     <option key={y} value={y}>
@@ -608,7 +608,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   value={statSemester}
                   onChange={(e) => onStatSemesterChange(e.target.value as 'all' | SemesterType)}
                   aria-label="Chọn học kỳ thống kê"
-                  className="w-full min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  className="h-8 w-full rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-2.5 py-1 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 >
                   <option value="all">Cả năm học (Tất cả HK)</option>
                   {SEMESTER_OPTIONS.map((opt) => (
@@ -622,24 +622,24 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           </div>
 
           {/* Summary KPI Strip */}
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+              <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
                 {countMode === 'taught_only' ? 'Đã dạy' : 'Tổng tiết'}
               </p>
-              <p className="mt-1 text-xl font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+              <p className="mt-0.5 text-lg font-bold leading-tight text-blue-600 dark:text-blue-400 tabular-nums">
                 {schoolStats.grandTotal}
               </p>
             </div>
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Cố định</p>
-              <p className="mt-1 text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+              <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">Cố định</p>
+              <p className="mt-0.5 text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                 {schoolStats.grandFixed}
               </p>
             </div>
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">Thỉnh giảng</p>
-              <p className="mt-1 text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+              <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">Thỉnh giảng</p>
+              <p className="mt-0.5 text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                 {schoolStats.grandVisiting}
               </p>
             </div>
@@ -722,7 +722,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       {/* PERSPECTIVE 2: THEO NĂM HỌC                                       */}
       {/* ================================================================= */}
       {perspective === 'year' && (
-        <div className="space-y-3.5 animate-fade-in">
+        <div className="space-y-2.5 animate-fade-in">
           <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-medium text-slate-600 dark:text-[#A1A1AA]">
               Chọn năm học hiển thị
@@ -735,7 +735,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 if (val !== 'all') onStatYearChange(val);
               }}
               aria-label="Chọn năm học thống kê chi tiết"
-              className="min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-3 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="h-8 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             >
               {yearOptions.map((y) => (
                 <option key={y} value={y}>
@@ -746,7 +746,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             </select>
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-3">
             {yearBreakdownList.map((yr) => (
               <div
                 key={yr.year}
@@ -841,43 +841,43 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       {/* PERSPECTIVE 3: THEO MÔN HỌC (GOM NHÓM THEO TÊN MÔN)               */}
       {/* ================================================================= */}
       {perspective === 'course' && (
-        <div className="space-y-3.5 animate-fade-in">
+        <div className="space-y-2.5 animate-fade-in">
           {/* 3 Compact Liquid Glass KPI Cards (counted by Class) */}
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+              <p className="text-[11px] font-medium leading-tight text-slate-500 dark:text-[#A1A1AA] truncate">
                 Tổng số lớp
               </p>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-xl font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+              <div className="mt-0.5 flex items-baseline gap-1">
+                <span className="text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                   {courseStats.totalClassCount}
                 </span>
-                <span className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+                <span className="text-[10.5px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums truncate">
                   ({courseStats.totalGroupCount} môn)
                 </span>
               </div>
             </div>
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+              <p className="text-[11px] font-medium leading-tight text-slate-500 dark:text-[#A1A1AA] truncate">
                 Lớp đang dạy
               </p>
-              <p className="mt-1 text-xl font-bold text-[#2563EB] dark:text-blue-400 tabular-nums">
+              <p className="mt-0.5 text-lg font-bold leading-tight text-[#2563EB] dark:text-blue-400 tabular-nums">
                 {courseStats.teachingClassCount}
               </p>
             </div>
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] truncate">
+            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
+              <p className="text-[11px] font-medium leading-tight text-slate-500 dark:text-[#A1A1AA] truncate">
                 Lớp hoàn thành
               </p>
-              <p className="mt-1 text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+              <p className="mt-0.5 text-lg font-bold leading-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
                 {courseStats.finishedClassCount}
               </p>
             </div>
           </div>
 
           {/* Filter Panel: Năm học, Học kỳ, Trường dạy, Kiểu lịch, Trạng thái */}
-          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/70 dark:bg-[#2C2C2E]/70 p-2.5 space-y-2">
-            <div className="grid grid-cols-2 gap-2">
+          <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/70 dark:bg-[#2C2C2E]/70 p-2 space-y-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <select
                 value={courseYear}
                 onChange={(e) => {
@@ -886,7 +886,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   if (val !== 'all') onStatYearChange(val);
                 }}
                 aria-label="Lọc môn học theo năm học"
-                className="w-full min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full h-8 rounded-lg border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               >
                 <option value="all">Tất cả năm học</option>
                 {yearOptions.map((y) => (
@@ -900,7 +900,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 value={statSemester}
                 onChange={(e) => onStatSemesterChange(e.target.value as 'all' | SemesterType)}
                 aria-label="Lọc môn học theo học kỳ"
-                className="w-full min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full h-8 rounded-lg border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 py-1 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               >
                 <option value="all">Tất cả học kỳ</option>
                 {SEMESTER_OPTIONS.map((opt) => (
@@ -911,12 +911,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
               <select
                 value={courseSchoolFilter}
                 onChange={(e) => setCourseSchoolFilter(e.target.value)}
                 aria-label="Lọc môn học theo trường dạy"
-                className="w-full min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full h-8 rounded-lg border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 py-1 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               >
                 <option value="all">Tất cả trường</option>
                 {schools.map((sc) => (
@@ -930,7 +930,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 value={courseTypeFilter}
                 onChange={(e) => setCourseTypeFilter(e.target.value as 'all' | ScheduleType)}
                 aria-label="Lọc môn học theo kiểu lịch"
-                className="w-full min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full h-8 rounded-lg border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-2.5 py-1 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               >
                 <option value="all">Tất cả kiểu lịch</option>
                 <option value="fixed">Cố định</option>
@@ -941,7 +941,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             <div
               role="tablist"
               aria-label="Lọc theo trạng thái môn học"
-              className="grid grid-cols-3 rounded-xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#1C1C1E]/65 p-1 gap-1"
+              className="grid grid-cols-3 rounded-xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#1C1C1E]/65 p-0.5 gap-1"
             >
               {(
                 [
@@ -956,7 +956,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   role="tab"
                   aria-selected={courseStatusFilter === st.id}
                   onClick={() => setCourseStatusFilter(st.id)}
-                  className={`min-h-[32px] rounded-lg px-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`rounded-lg py-1 px-1.5 text-[11.5px] sm:text-xs font-semibold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
                     courseStatusFilter === st.id
                       ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-[#2563EB] dark:text-blue-400 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -1081,7 +1081,9 @@ export default function App() {
   const handleOpenSettings = useCallback(() => {
     setActiveTab('settings');
     setSelectedCourseId(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.setTimeout(() => {
+      settingsTabPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 60);
   }, []);
 
   const handleAddAcademicYear = useCallback(
@@ -2184,15 +2186,8 @@ export default function App() {
   const suppressSwipeClickRef = useRef<boolean>(false);
   const suppressClickTimerRef = useRef<number | null>(null);
 
-  const [tabPaneHeights, setTabPaneHeights] = useState<Record<AppTab, number>>({
-    schedule: 0,
-    courses: 0,
-    stats: 0,
-    settings: 0,
-  });
   const [isTabDragging, setIsTabDragging] = useState(false);
   const [tabDragOffsetPx, setTabDragOffsetPx] = useState(0);
-  const [isTabAnimating, setIsTabAnimating] = useState(false);
 
   const tabGestureRef = useRef<{
     startX: number;
@@ -2228,47 +2223,10 @@ export default function App() {
     globalSearchOpen ||
     isSearchFocused;
 
-  useLayoutEffect(() => {
-    if (appIsLocked || accessMode === 'checking') return;
-    const measure = () => {
-      const s = scheduleTabPaneRef.current?.offsetHeight ?? 0;
-      const c = coursesTabPaneRef.current?.offsetHeight ?? 0;
-      const st = statsTabPaneRef.current?.offsetHeight ?? 0;
-      const se = settingsTabPaneRef.current?.offsetHeight ?? 0;
-      setTabPaneHeights((prev) =>
-        prev.schedule === s && prev.courses === c && prev.stats === st && prev.settings === se
-          ? prev
-          : { schedule: s, courses: c, stats: st, settings: se }
-      );
-    };
-    measure();
-
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    if (scheduleTabPaneRef.current) observer.observe(scheduleTabPaneRef.current);
-    if (coursesTabPaneRef.current) observer.observe(coursesTabPaneRef.current);
-    if (statsTabPaneRef.current) observer.observe(statsTabPaneRef.current);
-    if (settingsTabPaneRef.current) observer.observe(settingsTabPaneRef.current);
-    return () => observer.disconnect();
-  }, [
-    appIsLocked,
-    accessMode,
-    activeTab,
-    calendarMode,
-    activeData.courses.length,
-    activeData.sessions.length,
-  ]);
-
   const prevActiveTabRef = useRef<AppTab>(activeTab);
   useEffect(() => {
     if (prevActiveTabRef.current === activeTab) return;
     prevActiveTabRef.current = activeTab;
-    setIsTabAnimating(true);
-    const timer = window.setTimeout(() => setIsTabAnimating(false), 320);
-    if (window.scrollY > 80) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-    return () => window.clearTimeout(timer);
   }, [activeTab]);
 
   useEffect(() => {
@@ -2517,22 +2475,6 @@ export default function App() {
     }
   };
 
-  const currentTabHeight = tabPaneHeights[activeTab];
-  let dragTargetHeight = currentTabHeight;
-  if (isTabDragging) {
-    if (tabDragOffsetPx < 0 && activeTabIndex < TABS_ORDER.length - 1) {
-      dragTargetHeight = Math.max(
-        currentTabHeight,
-        tabPaneHeights[TABS_ORDER[activeTabIndex + 1]]
-      );
-    } else if (tabDragOffsetPx > 0 && activeTabIndex > 0) {
-      dragTargetHeight = Math.max(
-        currentTabHeight,
-        tabPaneHeights[TABS_ORDER[activeTabIndex - 1]]
-      );
-    }
-  }
-  const tabCarouselHeight = isTabDragging ? dragTargetHeight : currentTabHeight;
   const tabBaseTranslatePercent = -(activeTabIndex * 25);
 
   return (
@@ -2554,7 +2496,7 @@ export default function App() {
       ) : (
         <div
           ref={appShellRef}
-          className="relative min-h-[100dvh] flex flex-col touch-pan-y bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 dark:bg-none dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200"
+          className="relative h-[100dvh] flex flex-col overflow-hidden touch-pan-y bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 dark:bg-none dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200"
           onTouchStart={handleTabTouchStart}
           onTouchMove={handleTabTouchMove}
           onTouchEnd={handleTabTouchEnd}
@@ -2571,8 +2513,8 @@ export default function App() {
         <div className="hidden sm:block absolute bottom-10 right-1/4 h-64 w-64 rounded-full bg-blue-100/30 dark:bg-blue-400/[0.03] blur-3xl" />
       </div>
 
-      {/* Compact Sticky Frosted Glass Top Header */}
-      <header className="sticky top-0 z-30 shrink-0 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
+      {/* Compact Sticky Opaque Top Header */}
+      <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200/85 dark:border-white/10 bg-white dark:bg-[#1C1C1E] shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
         <div className="mx-auto grid max-w-5xl grid-cols-[auto_1fr_auto] items-center gap-2 px-3.5 sm:px-6 py-2">
           {/* Left: App Lock button & Viewer badge */}
           <div className="flex items-center gap-1.5 justify-start min-w-0">
@@ -2687,9 +2629,9 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 mx-auto w-full flex-1 max-w-5xl px-3.5 sm:px-6 pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]">
+      <main className="relative z-10 mx-auto w-full flex-1 min-h-0 max-w-5xl px-3.5 sm:px-6 flex flex-col">
         {accessMode === 'checking' ? (
-          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-5 py-12 text-center">
+          <div className="mt-2.5 glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-5 py-12 text-center">
             <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
               Đang kiểm tra quyền truy cập lịch...
             </p>
@@ -2701,15 +2643,10 @@ export default function App() {
           /* 4-Tab Horizontal Sliding Carousel */
           <div
             ref={tabViewportRef}
-            className={`-mx-1 overflow-x-hidden overflow-y-hidden touch-pan-y ${
-              isTabAnimating && !isTabDragging ? 'transition-[height] duration-300 ease-out' : ''
-            }`}
-            style={{
-              ...(tabCarouselHeight > 0 ? { height: `${tabCarouselHeight}px` } : {}),
-            }}
+            className="flex-1 min-h-0 -mx-1 overflow-x-hidden overflow-y-hidden touch-pan-y"
           >
             <div
-              className={`flex w-[400%] items-start will-change-transform ${
+              className={`flex w-[400%] h-full items-stretch will-change-transform ${
                 isTabDragging ? '' : 'transition-transform duration-300 ease-out'
               }`}
               style={{
@@ -2721,7 +2658,7 @@ export default function App() {
                 ref={scheduleTabPaneRef}
                 aria-hidden={activeTab !== 'schedule'}
                 inert={activeTab !== 'schedule'}
-                className="w-1/4 shrink-0 px-1"
+                className="w-1/4 h-full shrink-0 px-1 flex flex-col overflow-hidden"
               >
                 <ScheduleTab
                   mode={calendarMode}
@@ -2763,7 +2700,7 @@ export default function App() {
                 ref={coursesTabPaneRef}
                 aria-hidden={activeTab !== 'courses'}
                 inert={activeTab !== 'courses'}
-                className="w-1/4 shrink-0 px-1"
+                className="w-1/4 h-full shrink-0 px-1 flex flex-col overflow-hidden"
               >
                 <CoursesTab
                   schools={activeData.schools}
@@ -2824,7 +2761,7 @@ export default function App() {
                 ref={statsTabPaneRef}
                 aria-hidden={activeTab !== 'stats'}
                 inert={activeTab !== 'stats'}
-                className="w-1/4 shrink-0 px-1"
+                className="w-1/4 h-full shrink-0 px-1 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]"
               >
                 <StatsTab
                   schools={activeData.schools}
@@ -2856,7 +2793,7 @@ export default function App() {
                 ref={settingsTabPaneRef}
                 aria-hidden={activeTab !== 'settings'}
                 inert={activeTab !== 'settings'}
-                className="w-1/4 shrink-0 px-1"
+                className="w-1/4 h-full shrink-0 px-1 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]"
               >
                 <SettingsTab
                   data={activeData}

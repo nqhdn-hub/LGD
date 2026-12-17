@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, Settings } from 'lucide-react';
 import type { CalendarMode, Course, School, TeachingSession } from '../types/schedule';
 import {
@@ -158,10 +158,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const weekPaneRef = useRef<HTMLDivElement>(null);
   const monthPaneRef = useRef<HTMLDivElement>(null);
 
-  const [paneHeights, setPaneHeights] = useState<{ week: number; month: number }>({
-    week: 0,
-    month: 0,
-  });
   const [isDragging, setIsDragging] = useState(false);
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
 
@@ -176,23 +172,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   } | null>(null);
 
   const hasScheduleData = courses.length > 0 || sessions.length > 0;
-
-  // Measure both carousel panes independently so outer container never leaves excess whitespace
-  useLayoutEffect(() => {
-    if (!hasScheduleData) return;
-    const measure = () => {
-      const w = weekPaneRef.current?.offsetHeight ?? 0;
-      const m = monthPaneRef.current?.offsetHeight ?? 0;
-      setPaneHeights((prev) => (prev.week === w && prev.month === m ? prev : { week: w, month: m }));
-    };
-    measure();
-
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    if (weekPaneRef.current) observer.observe(weekPaneRef.current);
-    if (monthPaneRef.current) observer.observe(monthPaneRef.current);
-    return () => observer.disconnect();
-  }, [hasScheduleData, weekDays, monthGrid, selectedDate, sessions, courses]);
 
   // Cancel any in-progress drag cleanly if a modal opens or this tab becomes inactive
   useEffect(() => {
@@ -385,64 +364,62 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     };
   }, [externalSwipeBridgeRef]);
 
-  const activePaneHeight = mode === 'week' ? paneHeights.week : paneHeights.month;
-  const maxPaneHeight = Math.max(paneHeights.week, paneHeights.month);
-  const carouselHeight = isDragging
-    ? maxPaneHeight
-    : activePaneHeight;
   const baseTranslatePercent = mode === 'week' ? 0 : -50;
 
   return (
-    <div className="space-y-3">
-      {/* Segmented Mode Control (Liquid Glass + Blue Accent) */}
-      <div className="flex items-center justify-between gap-2">
-        <div
-          className="inline-grid grid-cols-2 rounded-xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-0.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] w-full max-w-[228px]"
-          role="tablist"
-          aria-label="Chế độ xem lịch"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'week'}
-            onClick={() => onModeChange('week')}
-            className={`min-h-[32px] py-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              mode === 'week'
-                ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
-                : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
-            }`}
+    <div className="h-full flex flex-col overflow-hidden">
+      {/* Pinned Top Mode Control Row (Opaque background so scrolling rows never bleed through) */}
+      <div className="shrink-0 z-20 bg-slate-50 dark:bg-[#1C1C1E] pt-2.5 pb-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div
+            className="inline-grid grid-cols-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-200/85 dark:bg-[#2C2C2E] p-0.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] w-full max-w-[228px]"
+            role="tablist"
+            aria-label="Chế độ xem lịch"
           >
-            Theo Tuần
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'month'}
-            onClick={() => onModeChange('month')}
-            className={`min-h-[32px] py-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              mode === 'month'
-                ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
-                : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
-            }`}
-          >
-            Theo Tháng
-          </button>
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'week'}
+              onClick={() => onModeChange('week')}
+              className={`min-h-[32px] py-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                mode === 'week'
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
+              }`}
+            >
+              Theo Tuần
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'month'}
+              onClick={() => onModeChange('month')}
+              className={`min-h-[32px] py-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                mode === 'month'
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
+              }`}
+            >
+              Theo Tháng
+            </button>
+          </div>
 
-        {!readOnly && (
-          <button
-            type="button"
-            onClick={() => onOpenQuickAdd(mode === 'month' ? selectedDate : todayISO)}
-            className="glass-panel inline-flex min-h-[34px] py-1.5 shrink-0 items-center gap-1 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Thêm buổi
-          </button>
-        )}
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => onOpenQuickAdd(mode === 'month' ? selectedDate : todayISO)}
+              className="inline-flex min-h-[34px] py-1.5 shrink-0 items-center gap-1 rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-[#2C2C2E] px-2.5 text-xs font-semibold text-blue-600 dark:text-blue-400 shadow-xs hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Thêm buổi
+            </button>
+          )}
+        </div>
       </div>
 
       {courses.length === 0 && sessions.length === 0 ? (
-        readOnly ? (
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]">
+          {readOnly ? (
           <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-2">
             <CalendarDays className="mx-auto h-8 w-8 text-slate-300 dark:text-[#A1A1AA]/70" />
             <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
@@ -502,25 +479,21 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               </button>
             </div>
           </div>
-        )
+        )}
+        </div>
       ) : (
         /* Sliding Carousel (200% width flex track inside overflow-x-hidden viewport) */
         <div
           ref={viewportRef}
-          className={`overflow-x-hidden overflow-y-hidden ${
-            isDragging ? '' : 'transition-[height] duration-300 ease-out'
-          }`}
-          style={{
-            touchAction: 'pan-y',
-            ...(carouselHeight > 0 ? { height: `${carouselHeight}px` } : {}),
-          }}
+          className="flex-1 min-h-0 -mx-1 overflow-x-hidden overflow-y-hidden"
+          style={{ touchAction: 'pan-y' }}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchCancel}
         >
           <div
-            className={`flex w-[200%] items-start will-change-transform ${
+            className={`flex w-[200%] h-full items-stretch will-change-transform ${
               isDragging ? '' : 'transition-transform duration-300 ease-out'
             }`}
             style={{
@@ -532,115 +505,124 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               ref={weekPaneRef}
               aria-hidden={mode !== 'week'}
               inert={mode !== 'week'}
-              className="w-1/2 shrink-0 space-y-3"
+              className="w-1/2 h-full shrink-0 px-1 flex flex-col overflow-hidden"
             >
-          {/* Compact Week Navigation Bar */}
-          <div className="glass-panel flex items-center justify-between gap-1 rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-1">
-            <button
-              type="button"
-              onClick={() => onWeekStartChange(addDays(weekStart, -7))}
-              className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-2.5 text-xs font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C]/80 dark:hover:text-[#F4F4F5] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <ChevronLeft className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline">Tuần trước</span>
-            </button>
+              {/* Pinned Week Navigation Bar */}
+              <div className="shrink-0 z-20 bg-slate-50 dark:bg-[#1C1C1E] pb-2.5 border-b border-slate-200/85 dark:border-white/10 shadow-[0_4px_10px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_4px_12px_-6px_rgba(0,0,0,0.45)]">
+                <div className="flex items-center justify-between gap-1 rounded-2xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-[#2C2C2E] p-1 shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => onWeekStartChange(addDays(weekStart, -7))}
+                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4 shrink-0" />
+                    <span className="hidden sm:inline">Tuần trước</span>
+                  </button>
 
-            <button
-              type="button"
-              onClick={() => onWeekStartChange(thisWeekStart)}
-              className={`h-8 min-w-0 flex-1 rounded-xl px-2 text-center text-xs font-semibold tabular-nums transition-colors whitespace-nowrap truncate cursor-pointer ${
-                weekStart === thisWeekStart
-                  ? 'bg-blue-500/12 text-[#2563EB] dark:bg-blue-500/20 dark:text-blue-400'
-                  : 'text-slate-800 hover:bg-white/60 dark:text-[#F4F4F5] dark:hover:bg-[#3A3A3C]/70'
-              }`}
-              title="Quay về tuần này"
-            >
-              Tuần này ({formatShortDate(weekDays[0])} – {formatShortDate(weekDays[6])})
-            </button>
+                  <button
+                    type="button"
+                    onClick={() => onWeekStartChange(thisWeekStart)}
+                    className={`h-8 min-w-0 flex-1 rounded-xl px-2 text-center text-xs font-semibold tabular-nums transition-colors whitespace-nowrap truncate cursor-pointer ${
+                      weekStart === thisWeekStart
+                        ? 'bg-blue-500/12 text-[#2563EB] dark:bg-blue-500/20 dark:text-blue-400'
+                        : 'text-slate-800 hover:bg-slate-100 dark:text-[#F4F4F5] dark:hover:bg-[#3A3A3C]'
+                    }`}
+                    title="Quay về tuần này"
+                  >
+                    Tuần này ({formatShortDate(weekDays[0])} – {formatShortDate(weekDays[6])})
+                  </button>
 
-            <button
-              type="button"
-              onClick={() => onWeekStartChange(addDays(weekStart, 7))}
-              className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-2.5 text-xs font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C]/80 dark:hover:text-[#F4F4F5] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <span className="hidden sm:inline">Tuần sau</span>
-              <ChevronRight className="h-4 w-4 shrink-0" />
-            </button>
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => onWeekStartChange(addDays(weekStart, 7))}
+                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <span className="hidden sm:inline">Tuần sau</span>
+                    <ChevronRight className="h-4 w-4 shrink-0" />
+                  </button>
+                </div>
+              </div>
 
-          {/* 3-Column Weekly Schedule Table (shared component, zero horizontal overflow) */}
-          <SessionTable
-            groups={weekDays.map((date) => ({
-              date,
-              sessions: (sessionsByDate.get(date) ?? []).filter((s) => s.status !== 'off'),
-            }))}
-            schoolMap={schoolMap}
-            courseMap={courseMap}
-            showCourseInfo
-            onSelectSession={onSelectSession}
-          />
-        </div>
+              {/* Scrollable 3-Column Weekly Schedule Table */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]">
+                <SessionTable
+                  groups={weekDays.map((date) => ({
+                    date,
+                    sessions: (sessionsByDate.get(date) ?? []).filter((s) => s.status !== 'off'),
+                  }))}
+                  schoolMap={schoolMap}
+                  courseMap={courseMap}
+                  showCourseInfo
+                  onSelectSession={onSelectSession}
+                />
+              </div>
+            </div>
 
             {/* Pane 2 (Right 50%): Month View */}
             <div
               ref={monthPaneRef}
               aria-hidden={mode !== 'month'}
               inert={mode !== 'month'}
-              className="w-1/2 shrink-0 space-y-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0"
+              className="w-1/2 h-full shrink-0 px-1 flex flex-col overflow-hidden"
             >
-          <div className="lg:col-span-8">
-            {/* Month Navigator */}
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[15px] font-semibold text-slate-900 dark:text-[#F4F4F5]">
-                {formatMonthLabel(monthKey)}
-              </h2>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => onMonthKeyChange(shiftMonthKey(monthKey, -1))}
-                  aria-label="Tháng trước"
-                  className="glass-panel flex h-8 w-8 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onMonthKeyChange(todayISO.slice(0, 7));
-                    onSelectedDateChange(todayISO);
-                  }}
-                  className="glass-panel h-8 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2.5 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  Hôm nay
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onMonthKeyChange(shiftMonthKey(monthKey, 1))}
-                  aria-label="Tháng sau"
-                  className="glass-panel flex h-8 w-8 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
+              {/* Pinned Month Navigator + Shift Legend */}
+              <div className="shrink-0 z-20 bg-slate-50 dark:bg-[#1C1C1E] pb-2 border-b border-slate-200/85 dark:border-white/10 shadow-[0_4px_10px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_4px_12px_-6px_rgba(0,0,0,0.45)]">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[15px] font-semibold text-slate-900 dark:text-[#F4F4F5]">
+                    {formatMonthLabel(monthKey)}
+                  </h2>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onMonthKeyChange(shiftMonthKey(monthKey, -1))}
+                      aria-label="Tháng trước"
+                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-[#2C2C2E] text-slate-600 dark:text-[#A1A1AA] shadow-xs hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onMonthKeyChange(todayISO.slice(0, 7));
+                        onSelectedDateChange(todayISO);
+                      }}
+                      className="h-8 rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-[#2C2C2E] px-2.5 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] shadow-xs hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Hôm nay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onMonthKeyChange(shiftMonthKey(monthKey, 1))}
+                      aria-label="Tháng sau"
+                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-[#2C2C2E] text-slate-600 dark:text-[#A1A1AA] shadow-xs hover:bg-slate-50 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Compact Shift Legend (Sáng · Chiều · Tối) */}
+                <div className="mt-1.5 flex items-center gap-3.5 text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('morning')}`} />
+                    Sáng
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('afternoon')}`} />
+                    Chiều
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('evening')}`} />
+                    Tối
+                  </span>
+                </div>
               </div>
-            </div>
 
-            {/* Compact Shift Legend (Sáng · Chiều · Tối) */}
-            <div className="mt-1.5 mb-2 flex items-center gap-3.5 text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA]">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('morning')}`} />
-                Sáng
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('afternoon')}`} />
-                Chiều
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('evening')}`} />
-                Tối
-              </span>
-            </div>
-
-            {/* Month Grid */}
+              {/* Scrollable Month Grid + Selected Day Detail */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]">
+                <div className="space-y-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0">
+                  <div className="lg:col-span-8">
+                    {/* Month Grid */}
             <div className="glass-panel overflow-hidden rounded-2xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85">
               {/* Weekday Header Row */}
               <div className="grid grid-cols-7 border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/75 dark:bg-[#2C2C2E]/90">
@@ -880,6 +862,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               </div>
             )}
           </section>
+                </div>
+              </div>
             </div>
           </div>
         </div>
