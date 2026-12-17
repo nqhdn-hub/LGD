@@ -42,8 +42,10 @@ import {
   formatMergeSummaryMessage,
   hasStoredLocalData,
   loadAppData,
+  loadPersistedUIState,
   mergeBackupData,
   saveAppData,
+  savePersistedUIState,
   THEME_KEY,
 } from './utils/storage';
 import { mergeValidExcelRows } from './utils/excelImport';
@@ -74,9 +76,12 @@ import {
 } from './utils/cloudSync';
 import { detectConflicts, type ScheduleConflict } from './utils/conflicts';
 import {
+  clearAppHiddenTimestamp,
   clearAppUnlockedForSession,
-  isAppUnlockedInSession,
+  evaluateAutoLockOnMount,
+  evaluateAutoLockOnResume,
   markAppUnlockedForSession,
+  recordAppHiddenTimestamp,
   registerBiometricCredential,
   saveBiometricCredentialId,
   saveStandaloneAppLock,
@@ -107,13 +112,11 @@ import { StatsTab } from './components/StatsTab';
 
 export default function App() {
   const initialHadLocalRef = React.useRef<boolean>(hasStoredLocalData());
+  const initialUIStateRef = React.useRef(loadPersistedUIState());
   const [data, setData] = useState<AppData>(() => loadAppData());
-  const [isLocked, setIsLocked] = useState<boolean>(() => {
-    const lock = data.appLock;
-    if (!lock?.enabled || !lock.credentialHash) return false;
-    if (!lock.autoLockOnLeave && isAppUnlockedInSession()) return false;
-    return true;
-  });
+  const [isLocked, setIsLocked] = useState<boolean>(() => evaluateAutoLockOnMount(data.appLock));
+  const isLockedRef = React.useRef<boolean>(isLocked);
+  isLockedRef.current = isLocked;
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(() => isFirebaseConfigured);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
@@ -126,10 +129,16 @@ export default function App() {
     getStaticViewerEmails()
   );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const isSyncingRef = React.useRef<boolean>(isSyncing);
+  isSyncingRef.current = isSyncing;
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<AppTab>('schedule');
-  const [calendarMode, setCalendarMode] = useState<CalendarMode>('week');
+  const [activeTab, setActiveTab] = useState<AppTab>(
+    () => initialUIStateRef.current.activeTab ?? 'schedule'
+  );
+  const [calendarMode, setCalendarMode] = useState<CalendarMode>(
+    () => initialUIStateRef.current.calendarMode ?? 'week'
+  );
   const suppressAutoLockRef = React.useRef(false);
 
   const isReadOnlyViewer = accessMode === 'viewer';
@@ -150,29 +159,81 @@ export default function App() {
   latestDataRef.current = data;
   const lastCloudHashRef = React.useRef<string | null>(null);
   const migratedUidsRef = React.useRef<Set<string>>(new Set());
+  const lastResumeSyncCheckRef = React.useRef<number>(0);
 
-  const todayISO = useMemo(() => getTodayISO(), []);
+  const [todayISO, setTodayISO] = useState<string>(() => getTodayISO());
   const currentSystemTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
-  const [weekStart, setWeekStart] = useState<string>(() => getWeekStartMonday(todayISO));
-  const [monthKey, setMonthKey] = useState<string>(() => todayISO.slice(0, 7));
-  const [selectedDate, setSelectedDate] = useState<string>(todayISO);
-  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [weekStart, setWeekStart] = useState<string>(
+    () => initialUIStateRef.current.weekStart ?? getWeekStartMonday(todayISO)
+  );
+  const [monthKey, setMonthKey] = useState<string>(
+    () => initialUIStateRef.current.monthKey ?? todayISO.slice(0, 7)
+  );
+  const [selectedDate, setSelectedDate] = useState<string>(
+    () => initialUIStateRef.current.selectedDate ?? todayISO
+  );
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(
+    () => initialUIStateRef.current.selectedCourseId ?? null
+  );
   const [courseYearFilter, setCourseYearFilter] = useState<string>(() => {
+    if (initialUIStateRef.current.courseYearFilter) {
+      return initialUIStateRef.current.courseYearFilter;
+    }
     const initialYears = mergeAcademicYears(data.academicYears, data.courses, data.sessions);
     if (initialYears.includes(currentSystemTerm.academicYear)) return currentSystemTerm.academicYear;
     return initialYears[0] ?? 'all';
   });
   const [courseSemesterFilter, setCourseSemesterFilter] = useState<'all' | SemesterType>(
-    currentSystemTerm.semester
+    () => initialUIStateRef.current.courseSemesterFilter ?? currentSystemTerm.semester
   );
   const [statYear, setStatYear] = useState<string>(() => {
+    if (initialUIStateRef.current.statYear) {
+      return initialUIStateRef.current.statYear;
+    }
     const initialYears = mergeAcademicYears(data.academicYears, data.courses, data.sessions);
     if (initialYears.includes(currentSystemTerm.academicYear)) return currentSystemTerm.academicYear;
     return initialYears[0] ?? 'all';
   });
   const [statSemester, setStatSemester] = useState<'all' | SemesterType>(
-    currentSystemTerm.semester
+    () => initialUIStateRef.current.statSemester ?? currentSystemTerm.semester
   );
+
+  // Persist active tab, calendar position, and filters so OS tab kills restore exact state
+  useEffect(() => {
+    savePersistedUIState({
+      activeTab,
+      calendarMode,
+      weekStart,
+      monthKey,
+      selectedDate,
+      selectedCourseId,
+      courseYearFilter,
+      courseSemesterFilter,
+      statYear,
+      statSemester,
+    });
+  }, [
+    activeTab,
+    calendarMode,
+    weekStart,
+    monthKey,
+    selectedDate,
+    selectedCourseId,
+    courseYearFilter,
+    courseSemesterFilter,
+    statYear,
+    statSemester,
+  ]);
+
+  // Clear stale restored selectedCourseId only after authoritative course data is available
+  useEffect(() => {
+    if (!selectedCourseId) return;
+    if (accessMode === 'checking') return;
+    if (accessMode === 'viewer' && viewerData === null) return;
+    if (!activeData.courses.some((c) => c.id === selectedCourseId)) {
+      setSelectedCourseId(null);
+    }
+  }, [selectedCourseId, accessMode, viewerData, activeData.courses]);
 
   // Dark / Light mode synced with localStorage
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -200,14 +261,16 @@ export default function App() {
   }, [isDark]);
 
   // Toast feedback
-  const [toast, setToast] = useState<string | null>(null);
-  const notify = useCallback((message: string) => {
-    setToast(message);
+  const [toast, setToast] = useState<{ message: string; durationMs: number; key: number } | null>(
+    null
+  );
+  const notify = useCallback((message: string, durationMs = 2600) => {
+    setToast({ message, durationMs, key: Date.now() });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 2600);
+    const t = window.setTimeout(() => setToast(null), toast.durationMs);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -631,34 +694,115 @@ export default function App() {
     [isOwnerSession, authUser?.uid, notify]
   );
 
-  // Auto-lock when leaving app / switching tabs or reloading (if enabled)
+  // Auto-lock after 1-minute grace period using lgd_last_hidden_at timestamp (no background timers)
   useEffect(() => {
     const lock = data.appLock;
     if (!lock?.enabled || !lock.credentialHash) {
+      clearAppHiddenTimestamp();
       setIsLocked(false);
       return;
     }
-    if (!lock.autoLockOnLeave) return;
 
-    const lockNow = () => {
-      if (suppressAutoLockRef.current) return;
-      clearAppUnlockedForSession();
-      setIsLocked(true);
+    const recordHidden = () => {
+      if (suppressAutoLockRef.current || isLockedRef.current) return;
+      if (!lock.autoLockOnLeave) return;
+      recordAppHiddenTimestamp();
+    };
+
+    const checkResumeLock = () => {
+      const shouldLock = evaluateAutoLockOnResume(lock, isLockedRef.current);
+      if (shouldLock && !isLockedRef.current) {
+        setIsLocked(true);
+      }
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        lockNow();
+        recordHidden();
+      } else if (document.visibilityState === 'visible') {
+        checkResumeLock();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pagehide', lockNow);
+    window.addEventListener('pagehide', recordHidden);
+    window.addEventListener('pageshow', checkResumeLock);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pagehide', lockNow);
+      window.removeEventListener('pagehide', recordHidden);
+      window.removeEventListener('pageshow', checkResumeLock);
     };
   }, [data.appLock]);
+
+  // PWA background wakeup resilience: refresh today's date & perform lightweight sync check (no re-auth)
+  useEffect(() => {
+    const handleAppResume = (persistedRestore: boolean) => {
+      const freshToday = getTodayISO();
+      setTodayISO((prev) => (prev === freshToday ? prev : freshToday));
+
+      const uid = authUser?.uid;
+      if (
+        !isFirebaseConfigured ||
+        !uid ||
+        accessMode === 'checking' ||
+        accessMode === 'local' ||
+        isSyncingRef.current
+      ) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return;
+      }
+
+      const now = Date.now();
+      if (!persistedRestore && now - lastResumeSyncCheckRef.current < 12_000) {
+        return;
+      }
+      lastResumeSyncCheckRef.current = now;
+
+      if (accessMode === 'viewer') {
+        if (persistedRestore && viewerOwnerUid) {
+          fetchOwnerScheduleReadOnly(viewerOwnerUid)
+            .then((res) => {
+              setLastSyncedAt(res.syncedAt);
+              lastCloudHashRef.current = res.hash;
+              setViewerData(res.data ?? createEmptyAppData());
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      const snapshot = latestDataRef.current;
+      const localHash = computeAppDataHash(snapshot);
+      if (lastCloudHashRef.current !== null && lastCloudHashRef.current !== localHash) {
+        lastCloudHashRef.current = localHash;
+        pushUserScheduleDoc(uid, snapshot, clientIdRef.current)
+          .then(() => {
+            setSyncError(null);
+            setLastSyncedAt(Date.now());
+          })
+          .catch(() => {});
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        handleAppResume(false);
+      }
+    };
+
+    const onPageShow = (event: PageTransitionEvent) => {
+      handleAppResume(Boolean(event.persisted));
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [authUser?.uid, accessMode, viewerOwnerUid]);
 
   // Morning schedule reminder: sync state to Service Worker + run foreground/wakeup checks (only for device owner, never viewer)
   useEffect(() => {
@@ -680,9 +824,11 @@ export default function App() {
       }
     };
     const onFocus = () => runCheck();
+    const onPageShow = () => runCheck();
 
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onPageShow);
 
     const onSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === 'REMINDER_SENT' && typeof event.data.date === 'string') {
@@ -696,6 +842,7 @@ export default function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onPageShow);
       sw?.removeEventListener('message', onSwMessage);
     };
   }, [isReadOnlyViewer, data.reminder, data.schools, data.sessions]);
@@ -1301,8 +1448,8 @@ export default function App() {
       setData((prev) => ({ ...prev, appLock: updated }));
       notify(
         autoLockOnLeave
-          ? 'Đã bật tự động khóa khi rời app hoặc tải lại trang.'
-          : 'Đã tắt tự động khóa khi chuyển ứng dụng.'
+          ? 'Đã bật tự động khóa sau 1 phút khi thoát ứng dụng.'
+          : 'Đã tắt tự động khóa khi thoát ứng dụng.'
       );
     },
     [data.appLock, notify]
@@ -1366,12 +1513,14 @@ export default function App() {
   const handleLockNow = useCallback(() => {
     if (!data.appLock?.enabled) return;
     clearAppUnlockedForSession();
+    clearAppHiddenTimestamp();
     setIsLocked(true);
   }, [data.appLock]);
 
   const handleHeaderLockClick = useCallback(() => {
     if (data.appLock?.enabled) {
       clearAppUnlockedForSession();
+      clearAppHiddenTimestamp();
       setIsLocked(true);
       return;
     }
@@ -1394,11 +1543,13 @@ export default function App() {
 
   const handleUnlockApp = useCallback(() => {
     markAppUnlockedForSession();
+    clearAppHiddenTimestamp();
     setIsLocked(false);
   }, []);
 
   const handleRecoverUnlock = useCallback(() => {
     markAppUnlockedForSession();
+    clearAppHiddenTimestamp();
     setData((prev) => {
       if (!prev.appLock) return prev;
       const updated: AppLockConfig = {
@@ -1507,6 +1658,7 @@ export default function App() {
       selectedCourseId={selectedCourseId}
       isLocked={appIsLocked}
       onNavigateState={handleHistoryNavigate}
+      onShowExitToast={notify}
     >
       {appIsLocked && data.appLock ? (
         <AppLockScreen
@@ -1922,10 +2074,11 @@ export default function App() {
       {/* Toast Notification */}
       {toast && (
         <div
+          key={toast.key}
           role="status"
           className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 max-w-[calc(100vw-2rem)] sm:whitespace-nowrap text-center rounded-2xl border border-white/20 dark:border-white/15 bg-slate-900/88 dark:bg-[#F4F4F5]/92 backdrop-blur-xl px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg animate-fade-in"
         >
-          {toast}
+          {toast.message}
         </div>
       )}
 

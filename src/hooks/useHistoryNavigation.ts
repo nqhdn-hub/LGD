@@ -25,11 +25,18 @@ interface LgdHistoryState {
   __lgdNav: true;
   sessionId: string;
   index: number;
-  kind: 'base' | 'nav' | 'layer' | 'lock';
+  kind: 'exit' | 'rootGuard' | 'nav' | 'layer' | 'lock';
+  rootGuard?: boolean;
   tab?: AppTab;
   courseId?: string | null;
   layerId?: string;
 }
+
+type DesiredItem =
+  | { kind: 'exit' }
+  | { kind: 'rootGuard'; nav: NavEntry }
+  | { kind: 'nav'; nav: NavEntry }
+  | { kind: 'layer' | 'lock'; layerId: string };
 
 interface HistoryContextValue {
   registerLayer: (entry: LayerEntry) => void;
@@ -38,6 +45,9 @@ interface HistoryContextValue {
 }
 
 const HistoryNavigationContext = createContext<HistoryContextValue | null>(null);
+
+const DOUBLE_BACK_EXIT_WINDOW_MS = 2000;
+const DOUBLE_BACK_EXIT_MESSAGE = 'Nhấn quay lại lần nữa để thoát';
 
 function createSessionId(): string {
   return `lgd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -60,15 +70,35 @@ function sameNavEntry(a: NavEntry, b: NavEntry): boolean {
 function buildStateFromDesired(
   sessionId: string,
   index: number,
-  item: { kind: 'base' | 'nav'; nav: NavEntry } | { kind: 'layer' | 'lock'; layerId: string }
+  item: DesiredItem
 ): LgdHistoryState {
-  if (!('nav' in item)) {
+  if (item.kind === 'exit') {
     return {
       __lgdNav: true,
       sessionId,
       index,
-      kind: item.kind,
-      layerId: item.layerId,
+      kind: 'exit',
+    };
+  }
+  if (item.kind === 'rootGuard') {
+    return {
+      __lgdNav: true,
+      sessionId,
+      index,
+      kind: 'rootGuard',
+      rootGuard: true,
+      tab: item.nav.tab,
+      courseId: item.nav.courseId,
+    };
+  }
+  if (item.kind === 'nav') {
+    return {
+      __lgdNav: true,
+      sessionId,
+      index,
+      kind: 'nav',
+      tab: item.nav.tab,
+      courseId: item.nav.courseId,
     };
   }
   return {
@@ -76,8 +106,7 @@ function buildStateFromDesired(
     sessionId,
     index,
     kind: item.kind,
-    tab: item.nav.tab,
-    courseId: item.nav.courseId,
+    layerId: item.layerId,
   };
 }
 
@@ -89,6 +118,7 @@ function statesEqual(a: unknown, b: LgdHistoryState): boolean {
     cur.sessionId === b.sessionId &&
     cur.index === b.index &&
     cur.kind === b.kind &&
+    cur.rootGuard === b.rootGuard &&
     cur.tab === b.tab &&
     cur.courseId === b.courseId &&
     cur.layerId === b.layerId
@@ -100,6 +130,7 @@ export interface HistoryNavigationProviderProps {
   selectedCourseId: string | null;
   isLocked: boolean;
   onNavigateState: (tab: AppTab, courseId: string | null) => void;
+  onShowExitToast?: (message: string, durationMs: number) => void;
   children: React.ReactNode;
 }
 
@@ -108,6 +139,7 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
   selectedCourseId,
   isLocked,
   onNavigateState,
+  onShowExitToast,
   children,
 }) => {
   const sessionIdRef = useRef<string>(createSessionId());
@@ -124,27 +156,48 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
   const onNavigateStateRef = useRef(onNavigateState);
   onNavigateStateRef.current = onNavigateState;
 
-  // Logical navigation trail starts at Tab 1 ('schedule', null)
-  const navTrailRef = useRef<NavEntry[]>([{ tab: 'schedule', courseId: null }]);
+  const onShowExitToastRef = useRef(onShowExitToast);
+  onShowExitToastRef.current = onShowExitToast;
+
+  // Logical navigation trail starts at Tab 1 ('schedule', null) anchored at index 1 (rootGuard)
+  const navTrailRef = useRef<NavEntry[]>(
+    (() => {
+      const base: NavEntry[] = [{ tab: 'schedule', courseId: null }];
+      if (activeTab === 'courses' && selectedCourseId) {
+        base.push({ tab: 'courses', courseId: null });
+        base.push({ tab: 'courses', courseId: selectedCourseId });
+      } else if (activeTab !== 'schedule') {
+        base.push({ tab: activeTab, courseId: null });
+      }
+      return base;
+    })()
+  );
   const layersRef = useRef<LayerEntry[]>([]);
   const lockLayersRef = useRef<LayerEntry[]>([]);
 
-  // Browser history synchronization tracking
+  // Browser history synchronization tracking:
+  // index 0 = exit anchor, index 1 = rootGuard anchor, index 2+ = sub-tabs/course detail/modals
   const initializedRef = useRef<boolean>(false);
   const browserIndexRef = useRef<number>(0);
-  const lockedBaseIndexRef = useRef<number>(0);
+  const lockedBaseIndexRef = useRef<number>(1);
+  const lastBackTimeRef = useRef<number>(0);
+  const exitingRef = useRef<boolean>(false);
+  const exitingResetTimerRef = useRef<number | null>(null);
+
   const lastTopStateRef = useRef<LgdHistoryState>({
     __lgdNav: true,
     sessionId: sessionIdRef.current,
-    index: 0,
-    kind: 'base',
+    index: 1,
+    kind: 'rootGuard',
+    rootGuard: true,
     tab: 'schedule',
     courseId: null,
   });
 
   if (prevLockedRef.current !== isLocked) {
     if (isLocked) {
-      lockedBaseIndexRef.current = browserIndexRef.current;
+      lockedBaseIndexRef.current = Math.max(1, browserIndexRef.current);
+      lastBackTimeRef.current = 0;
     }
     prevLockedRef.current = isLocked;
   }
@@ -165,17 +218,13 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
     );
   }, []);
 
-  const getDesiredStack = useCallback((): Array<
-    { kind: 'base' | 'nav'; nav: NavEntry } | { kind: 'layer' | 'lock'; layerId: string }
-  > => {
+  const getDesiredStack = useCallback((): DesiredItem[] => {
     if (isLockedRef.current) {
-      const baseLen = lockedBaseIndexRef.current + 1;
-      const lockedItems: Array<
-        { kind: 'base' | 'nav'; nav: NavEntry } | { kind: 'layer' | 'lock'; layerId: string }
-      > = [];
-      for (let i = 0; i < baseLen; i += 1) {
-        if (i === 0) {
-          lockedItems.push({ kind: 'base', nav: { tab: 'schedule', courseId: null } });
+      const baseLen = Math.max(2, lockedBaseIndexRef.current + 1);
+      const lockedItems: DesiredItem[] = [{ kind: 'exit' }];
+      for (let i = 1; i < baseLen; i += 1) {
+        if (i === 1) {
+          lockedItems.push({ kind: 'rootGuard', nav: { tab: 'schedule', courseId: null } });
         } else {
           lockedItems.push({ kind: 'lock', layerId: `locked_bg_${i}` });
         }
@@ -187,12 +236,13 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
       return lockedItems;
     }
 
-    const items: Array<
-      { kind: 'base' | 'nav'; nav: NavEntry } | { kind: 'layer' | 'lock'; layerId: string }
-    > = navTrailRef.current.map((nav, idx) => ({
-      kind: idx === 0 ? 'base' : 'nav',
-      nav,
-    }));
+    const items: DesiredItem[] = [{ kind: 'exit' }];
+    navTrailRef.current.forEach((nav, idx) => {
+      items.push({
+        kind: idx === 0 ? 'rootGuard' : 'nav',
+        nav,
+      });
+    });
 
     const normalLayers = getSortedNormalLayers();
     for (const layer of normalLayers) {
@@ -205,6 +255,7 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
   const reconcileNow = useCallback(() => {
     reconcileQueuedRef.current = false;
     if (typeof window === 'undefined' || !window.history) return;
+    if (exitingRef.current) return;
 
     // Wait until a pending programmatic history.go(-N) settles via popstate
     if (awaitingPopTargetRef.current !== null) return;
@@ -213,24 +264,20 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
 
     if (!initializedRef.current) {
       initializedRef.current = true;
-      const baseState = buildStateFromDesired(sessionId, 0, {
-        kind: 'base',
-        nav: { tab: 'schedule', courseId: null },
-      });
+      const exitState = buildStateFromDesired(sessionId, 0, { kind: 'exit' });
       const existing =
         window.history.state && typeof window.history.state === 'object'
           ? (window.history.state as Record<string, unknown>)
           : {};
       try {
-        window.history.replaceState({ ...existing, ...baseState }, '');
+        window.history.replaceState({ ...existing, ...exitState }, '');
       } catch {}
       browserIndexRef.current = 0;
-      lockedBaseIndexRef.current = 0;
-      lastTopStateRef.current = baseState;
+      lastTopStateRef.current = exitState;
     }
 
     const desired = getDesiredStack();
-    const targetIndex = Math.max(0, desired.length - 1);
+    const targetIndex = Math.max(1, desired.length - 1);
     const currentBrowserIndex = browserIndexRef.current;
 
     if (currentBrowserIndex > targetIndex) {
@@ -273,29 +320,25 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
       return;
     }
 
-    // Same depth: ensure top state metadata matches desired top entry
+    // Same depth: ensure top state metadata matches desired top entry (never duplicate rootGuard)
     const desiredTopState = buildStateFromDesired(sessionId, targetIndex, desired[targetIndex]);
     lastTopStateRef.current = desiredTopState;
     if (!statesEqual(window.history.state, desiredTopState)) {
       try {
-        const preserve =
-          targetIndex === 0 && window.history.state && typeof window.history.state === 'object'
-            ? (window.history.state as Record<string, unknown>)
-            : {};
-        window.history.replaceState({ ...preserve, ...desiredTopState }, '');
+        window.history.replaceState(desiredTopState, '');
       } catch {}
     }
   }, [getDesiredStack]);
 
   const scheduleReconcile = useCallback(() => {
-    if (reconcileQueuedRef.current) return;
+    if (exitingRef.current || reconcileQueuedRef.current) return;
     reconcileQueuedRef.current = true;
     queueMicrotask(() => {
       reconcileNow();
     });
   }, [reconcileNow]);
 
-  // Ensure initial base history entry exists immediately on mount
+  // Ensure initial exit + single rootGuard history entries exist immediately on mount
   useEffect(() => {
     reconcileNow();
   }, [reconcileNow]);
@@ -303,6 +346,13 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
   // Synchronize Tab & Course Detail navigation into navTrailRef (ignored while locked)
   useEffect(() => {
     if (isLocked) return;
+
+    // Any normal navigation cancels a pending exit window
+    exitingRef.current = false;
+    if (exitingResetTimerRef.current !== null) {
+      window.clearTimeout(exitingResetTimerRef.current);
+      exitingResetTimerRef.current = null;
+    }
 
     const nextEntry: NavEntry = {
       tab: activeTab,
@@ -317,6 +367,8 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
       return;
     }
 
+    lastBackTimeRef.current = 0;
+
     if (nextEntry.tab === 'schedule' && !nextEntry.courseId) {
       navTrailRef.current = [{ tab: 'schedule', courseId: null }];
       scheduleReconcile();
@@ -329,7 +381,7 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
       return;
     }
 
-    // Deduplicate prior non-base entry so tab history stays concise and predictable
+    // Deduplicate prior non-base entry so tab history stays concise and never duplicates rootGuard
     const dedupedTail = trail.slice(1).filter((item) => !sameNavEntry(item, nextEntry));
     navTrailRef.current = [trail[0], ...dedupedTail, nextEntry];
     scheduleReconcile();
@@ -346,6 +398,8 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
   // Central popstate handler (Android Back / Browser Back)
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
+      if (exitingRef.current) return;
+
       const sessionId = sessionIdRef.current;
       const incomingState = event.state;
       const incomingIndex = isLgdState(incomingState, sessionId) ? incomingState.index : -1;
@@ -363,10 +417,10 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
         return;
       }
 
-      // 2. App Lock protection: NEVER unlock or touch background modals/tabs while locked
+      // 2. Priority 0 — PIN Lock Screen: NEVER unlock or allow Back past lock screen
       if (isLockedRef.current) {
         const lockLayers = getSortedLockLayers();
-        const lockedTopIndex = lockedBaseIndexRef.current + lockLayers.length;
+        const lockedTopIndex = Math.max(1, lockedBaseIndexRef.current) + lockLayers.length;
 
         if (lockLayers.length > 0 && incomingIndex < lockedTopIndex) {
           const topLockLayer = lockLayers[lockLayers.length - 1];
@@ -377,8 +431,7 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
           return;
         }
 
-        // Block navigating backwards behind locked background state
-        if (incomingIndex < lockedTopIndex && lockedTopIndex > 0) {
+        if (incomingIndex < lockedTopIndex) {
           try {
             window.history.pushState(lastTopStateRef.current, '');
             browserIndexRef.current = lastTopStateRef.current.index;
@@ -390,9 +443,10 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
         return;
       }
 
+      // Logical top index is 1 (rootGuard) + sub-tabs + open modals
       const desiredTopIndex = Math.max(
-        0,
-        navTrailRef.current.length + layersRef.current.length - 1
+        1,
+        navTrailRef.current.length + layersRef.current.length
       );
 
       // 3. Browser Forward button pressed beyond current UI stack -> snap back
@@ -409,6 +463,7 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
         // Priority 1: Close top-most Modal / Popup / Bottom Sheet / Confirmation
         const sortedLayers = getSortedNormalLayers();
         if (sortedLayers.length > 0) {
+          lastBackTimeRef.current = 0;
           const topLayer = sortedLayers[sortedLayers.length - 1];
           layersRef.current = layersRef.current.filter((l) => l.id !== topLayer.id);
           topLayer.onClose();
@@ -416,8 +471,9 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
           return;
         }
 
-        // Priority 2: Return to previous View / Tab (eventually Tab 1 'schedule')
+        // Priority 2: Return to previous view / Tab 1 ('schedule')
         if (navTrailRef.current.length > 1) {
+          lastBackTimeRef.current = 0;
           navTrailRef.current = navTrailRef.current.slice(0, -1);
           const target = navTrailRef.current[navTrailRef.current.length - 1];
           onNavigateStateRef.current(target.tab, target.courseId);
@@ -425,24 +481,47 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
           return;
         }
 
-        // Fallback safety: if somehow on non-Tab 1 while at base stack, return to Tab 1
         if (activeTabRef.current !== 'schedule' || selectedCourseIdRef.current !== null) {
+          lastBackTimeRef.current = 0;
           navTrailRef.current = [{ tab: 'schedule', courseId: null }];
           onNavigateStateRef.current('schedule', null);
-          if (incomingIndex < 0) {
-            const baseState = buildStateFromDesired(sessionId, 0, {
-              kind: 'base',
-              nav: { tab: 'schedule', courseId: null },
-            });
-            try {
-              window.history.pushState(baseState, '');
-              browserIndexRef.current = 0;
-              lastTopStateRef.current = baseState;
-            } catch {}
-          } else {
-            scheduleReconcile();
-          }
+          scheduleReconcile();
+          return;
         }
+
+        // Priority 3: At Tab 1 with no modals open -> Double-Back within 2s to exit
+        const now = Date.now();
+        if (
+          lastBackTimeRef.current > 0 &&
+          now - lastBackTimeRef.current <= DOUBLE_BACK_EXIT_WINDOW_MS
+        ) {
+          lastBackTimeRef.current = 0;
+          exitingRef.current = true;
+          if (exitingResetTimerRef.current !== null) {
+            window.clearTimeout(exitingResetTimerRef.current);
+          }
+          exitingResetTimerRef.current = window.setTimeout(() => {
+            exitingRef.current = false;
+            exitingResetTimerRef.current = null;
+          }, 1200);
+          try {
+            window.history.back();
+          } catch {}
+          return;
+        }
+
+        // First Back at Tab 1: record timestamp, show 2s toast, re-push rootGuard anchor
+        lastBackTimeRef.current = now;
+        onShowExitToastRef.current?.(DOUBLE_BACK_EXIT_MESSAGE, DOUBLE_BACK_EXIT_WINDOW_MS);
+        const rootGuardState = buildStateFromDesired(sessionId, 1, {
+          kind: 'rootGuard',
+          nav: { tab: 'schedule', courseId: null },
+        });
+        try {
+          window.history.pushState(rootGuardState, '');
+          browserIndexRef.current = 1;
+          lastTopStateRef.current = rootGuardState;
+        } catch {}
       }
     };
 
@@ -451,6 +530,9 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
       window.removeEventListener('popstate', handlePopState);
       if (awaitingPopTimerRef.current !== null) {
         window.clearTimeout(awaitingPopTimerRef.current);
+      }
+      if (exitingResetTimerRef.current !== null) {
+        window.clearTimeout(exitingResetTimerRef.current);
       }
     };
   }, [getSortedLockLayers, getSortedNormalLayers, scheduleReconcile]);
@@ -468,6 +550,8 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
       }
 
       if (isLockedRef.current) return;
+      exitingRef.current = false;
+      lastBackTimeRef.current = 0;
       const exists = layersRef.current.some((l) => l.id === entry.id);
       layersRef.current = exists
         ? layersRef.current.map((l) => (l.id === entry.id ? entry : l))

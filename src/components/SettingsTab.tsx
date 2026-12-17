@@ -478,14 +478,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </button>
               </div>
 
-              {/* Toggle: Auto-lock on leave / reload */}
+              {/* Toggle: Auto-lock after 1 minute grace period */}
               <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-slate-800 dark:text-[#F4F4F5]">
-                    Tự động khóa khi rời app / tải lại trang
+                    Tự động khóa sau 1 phút
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
-                    Tự khóa lại ngay khi chuyển sang ứng dụng khác hoặc tải lại trình duyệt
+                    Tự động khóa sau 1 phút khi thoát ứng dụng.
                   </p>
                 </div>
                 <button
@@ -493,7 +493,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   role="switch"
                   disabled={!appLock}
                   aria-checked={appLock ? appLock.autoLockOnLeave : true}
-                  aria-label="Tự động khóa lại khi rời ứng dụng hoặc tải lại trang"
+                  aria-label="Tự động khóa sau 1 phút khi thoát ứng dụng"
                   onClick={() => {
                     if (!appLock) return;
                     onToggleAutoLockOnLeave(!appLock.autoLockOnLeave);

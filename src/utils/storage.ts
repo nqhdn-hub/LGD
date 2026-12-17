@@ -1,4 +1,12 @@
-import type { AppData, Course, School, TeachingSession } from '../types/schedule';
+import type {
+  AppData,
+  AppTab,
+  CalendarMode,
+  Course,
+  School,
+  SemesterType,
+  TeachingSession,
+} from '../types/schedule';
 import { inferAcademicTerm, mergeAcademicYears } from './academic';
 import { loadStandaloneAppLock, normalizeAppLockConfig, saveStandaloneAppLock } from './appLock';
 import { getTodayISO } from './date';
@@ -12,7 +20,89 @@ import { recalculateCourseSessions, sortSessions } from './scheduleEngine';
 export const STORAGE_KEY = 'lgd_hung_data_v1';
 export const THEME_KEY = 'lgd_hung_theme';
 export const SYNC_ID_KEY = 'lgd_hung_sync_id';
+export const UI_STATE_KEY = 'lgd_hung_ui_state_v1';
 export const DEFAULT_SYNC_ID = 'lgd-hung-main';
+
+export interface PersistedUIState {
+  activeTab: AppTab;
+  calendarMode: CalendarMode;
+  weekStart: string;
+  monthKey: string;
+  selectedDate: string;
+  selectedCourseId: string | null;
+  courseYearFilter: string;
+  courseSemesterFilter: 'all' | SemesterType;
+  statYear: string;
+  statSemester: 'all' | SemesterType;
+}
+
+const VALID_TABS: ReadonlySet<string> = new Set(['schedule', 'courses', 'stats', 'settings']);
+const VALID_CALENDAR_MODES: ReadonlySet<string> = new Set(['week', 'month']);
+const VALID_SEMESTERS: ReadonlySet<string> = new Set(['all', 'HK1', 'HK2', 'HK3']);
+
+export function loadPersistedUIState(): Partial<PersistedUIState> {
+  try {
+    const raw =
+      localStorage.getItem(UI_STATE_KEY) ?? sessionStorage.getItem(UI_STATE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+
+    const result: Partial<PersistedUIState> = {};
+    if (typeof parsed.activeTab === 'string' && VALID_TABS.has(parsed.activeTab)) {
+      result.activeTab = parsed.activeTab as AppTab;
+    }
+    if (typeof parsed.calendarMode === 'string' && VALID_CALENDAR_MODES.has(parsed.calendarMode)) {
+      result.calendarMode = parsed.calendarMode as CalendarMode;
+    }
+    if (typeof parsed.weekStart === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.weekStart)) {
+      result.weekStart = parsed.weekStart;
+    }
+    if (typeof parsed.monthKey === 'string' && /^\d{4}-\d{2}$/.test(parsed.monthKey)) {
+      result.monthKey = parsed.monthKey;
+    }
+    if (
+      typeof parsed.selectedDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(parsed.selectedDate)
+    ) {
+      result.selectedDate = parsed.selectedDate;
+    }
+    if (parsed.selectedCourseId === null || typeof parsed.selectedCourseId === 'string') {
+      result.selectedCourseId =
+        parsed.selectedCourseId && parsed.selectedCourseId.trim()
+          ? parsed.selectedCourseId
+          : null;
+    }
+    if (typeof parsed.courseYearFilter === 'string' && parsed.courseYearFilter.trim()) {
+      result.courseYearFilter = parsed.courseYearFilter;
+    }
+    if (
+      typeof parsed.courseSemesterFilter === 'string' &&
+      VALID_SEMESTERS.has(parsed.courseSemesterFilter)
+    ) {
+      result.courseSemesterFilter = parsed.courseSemesterFilter as 'all' | SemesterType;
+    }
+    if (typeof parsed.statYear === 'string' && parsed.statYear.trim()) {
+      result.statYear = parsed.statYear;
+    }
+    if (typeof parsed.statSemester === 'string' && VALID_SEMESTERS.has(parsed.statSemester)) {
+      result.statSemester = parsed.statSemester as 'all' | SemesterType;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function savePersistedUIState(state: PersistedUIState): void {
+  try {
+    const serialized = JSON.stringify(state);
+    localStorage.setItem(UI_STATE_KEY, serialized);
+    sessionStorage.setItem(UI_STATE_KEY, serialized);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function sanitizeSyncId(raw: string): string {
   return raw

@@ -669,9 +669,9 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
               className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
             />
             <span className="text-xs leading-relaxed text-slate-700 dark:text-[#F4F4F5]">
-              <strong>Tự động khóa lại khi rời ứng dụng / tải lại trang</strong>
+              <strong>Tự động khóa sau 1 phút</strong>
               <span className="block text-[11px] text-slate-500 dark:text-[#A1A1AA]">
-                Yêu cầu nhập lại mã khóa mỗi khi bạn rời app hoặc tải lại trình duyệt.
+                Tự động khóa sau 1 phút khi thoát ứng dụng.
               </span>
             </span>
           </label>

@@ -3,6 +3,8 @@ import type { AppLockConfig, AppLockMode } from '../types/schedule';
 export const APP_LOCK_STORAGE_KEY = 'lgd_hung_app_lock_v1';
 export const APP_LOCK_SESSION_KEY = 'lgd_hung_app_unlocked_session';
 export const APP_LOCK_BIOMETRIC_CRED_KEY = 'lgd_hung_biometric_cred_v1';
+export const LAST_HIDDEN_AT_KEY = 'lgd_last_hidden_at';
+export const AUTO_LOCK_GRACE_MS = 60_000;
 
 const RECOVERY_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -296,6 +298,91 @@ export function isAppUnlockedInSession(): boolean {
   } catch {
     return false;
   }
+}
+
+export function readAppHiddenTimestamp(): number | null {
+  try {
+    const raw = localStorage.getItem(LAST_HIDDEN_AT_KEY);
+    if (!raw) return null;
+    const ts = Number(raw);
+    return Number.isFinite(ts) && ts > 0 ? ts : null;
+  } catch {
+    return null;
+  }
+}
+
+export function recordAppHiddenTimestamp(now = Date.now()): void {
+  try {
+    const existing = readAppHiddenTimestamp();
+    if (existing !== null) return;
+    localStorage.setItem(LAST_HIDDEN_AT_KEY, String(now));
+  } catch {}
+}
+
+export function clearAppHiddenTimestamp(): void {
+  try {
+    localStorage.removeItem(LAST_HIDDEN_AT_KEY);
+  } catch {}
+}
+
+export function evaluateAutoLockOnMount(lock?: AppLockConfig, now = Date.now()): boolean {
+  if (!lock?.enabled || !lock.credentialHash) {
+    clearAppHiddenTimestamp();
+    return false;
+  }
+
+  const hiddenAt = readAppHiddenTimestamp();
+  clearAppHiddenTimestamp();
+
+  if (!lock.autoLockOnLeave) {
+    return !isAppUnlockedInSession();
+  }
+
+  if (hiddenAt !== null) {
+    const elapsed = now - hiddenAt;
+    if (elapsed >= AUTO_LOCK_GRACE_MS) {
+      clearAppUnlockedForSession();
+      return true;
+    }
+    markAppUnlockedForSession();
+    return false;
+  }
+
+  return !isAppUnlockedInSession();
+}
+
+export function evaluateAutoLockOnResume(
+  lock?: AppLockConfig,
+  currentlyLocked = false,
+  now = Date.now()
+): boolean {
+  if (!lock?.enabled || !lock.credentialHash) {
+    clearAppHiddenTimestamp();
+    return false;
+  }
+
+  const hiddenAt = readAppHiddenTimestamp();
+  clearAppHiddenTimestamp();
+
+  if (currentlyLocked) {
+    return true;
+  }
+
+  if (!lock.autoLockOnLeave) {
+    return false;
+  }
+
+  if (hiddenAt !== null) {
+    const elapsed = now - hiddenAt;
+    if (elapsed >= AUTO_LOCK_GRACE_MS) {
+      clearAppUnlockedForSession();
+      return true;
+    }
+    markAppUnlockedForSession();
+    return false;
+  }
+
+  return false;
 }
 
 export const BIOMETRIC_UNSUPPORTED_MESSAGE =
