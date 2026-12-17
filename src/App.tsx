@@ -111,7 +111,6 @@ import {
   setLocalLastNotifiedDate,
   syncReminderStateToServiceWorker,
 } from './utils/morningReminder';
-import { syncOneSignalExternalUser } from './utils/oneSignal';
 import { HistoryNavigationProvider } from './hooks/useHistoryNavigation';
 import { AppLockScreen } from './components/AppLockScreen';
 import { ConflictWarningSheet } from './components/ConflictWarningSheet';
@@ -365,7 +364,6 @@ export default function App() {
       lastCloudHashRef.current = null;
       setSyncError(null);
       setLastSyncedAt(null);
-      void syncOneSignalExternalUser(user?.uid ?? null);
       if (!user) {
         setAccessMode('local');
         setViewerOwnerUid(null);
