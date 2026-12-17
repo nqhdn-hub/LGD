@@ -7,7 +7,7 @@ import {
   normalizeReminderSettings,
   saveStandaloneReminder,
 } from './morningReminder';
-import { sortSessions } from './scheduleEngine';
+import { recalculateCourseSessions, sortSessions } from './scheduleEngine';
 
 export const STORAGE_KEY = 'lgd_hung_data_v1';
 export const THEME_KEY = 'lgd_hung_theme';
@@ -190,6 +190,316 @@ export function validateBackupData(raw: unknown): { valid: true; data: AppData }
     valid: true,
     data: normalized,
   };
+}
+
+export interface MergeImportStats {
+  addedSchools: number;
+  addedAcademicYears: number;
+  addedCourses: number;
+  addedSessions: number;
+  skippedSchools: number;
+  skippedAcademicYears: number;
+  skippedCourses: number;
+  skippedSessions: number;
+  addedTotal: number;
+  skippedTotal: number;
+}
+
+export interface MergeImportResult {
+  mergedData: AppData;
+  stats: MergeImportStats;
+}
+
+function normalizeTextKey(raw: string | undefined): string {
+  return (raw ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function makeCourseNaturalKey(schoolId: string, classCode: string, startDate: string): string {
+  return `${schoolId}::${normalizeTextKey(classCode)}::${startDate.trim()}`;
+}
+
+function makeSessionSlotKey(
+  schoolId: string,
+  classCode: string,
+  date: string,
+  startPeriod: number,
+  endPeriod: number,
+  startTime: string
+): string {
+  return `${schoolId}::${normalizeTextKey(classCode)}::${date.trim()}::${startPeriod}-${endPeriod}::${startTime.trim()}`;
+}
+
+function makeSessionCourseKey(
+  courseId: string,
+  date: string,
+  startPeriod: number,
+  endPeriod: number,
+  startTime: string
+): string {
+  return `${courseId}::${date.trim()}::${startPeriod}-${endPeriod}::${startTime.trim()}`;
+}
+
+/**
+ * Safely merges incoming JSON backup data into existing AppData in merge-only mode:
+ * - Never deletes or overwrites any existing school, academic year, course, session, appLock, or reminder.
+ * - Matches duplicates by ID or natural identity (school name; school + classCode + startDate; session slot).
+ */
+export function mergeBackupData(existing: AppData, incoming: AppData): MergeImportResult {
+  const mergedSchools: School[] = [...existing.schools];
+  const existingSchoolIds = new Set(existing.schools.map((s) => s.id));
+  const existingSchoolByName = new Map<string, School>();
+  for (const s of existing.schools) {
+    const key = normalizeTextKey(s.name);
+    if (key && !existingSchoolByName.has(key)) {
+      existingSchoolByName.set(key, s);
+    }
+  }
+
+  const schoolIdRemap = new Map<string, string>();
+  let addedSchools = 0;
+  let skippedSchools = 0;
+
+  for (const incSchool of incoming.schools) {
+    const normName = normalizeTextKey(incSchool.name);
+    if (existingSchoolIds.has(incSchool.id)) {
+      schoolIdRemap.set(incSchool.id, incSchool.id);
+      skippedSchools += 1;
+      continue;
+    }
+    const nameMatch = normName ? existingSchoolByName.get(normName) : undefined;
+    if (nameMatch) {
+      schoolIdRemap.set(incSchool.id, nameMatch.id);
+      skippedSchools += 1;
+      continue;
+    }
+    mergedSchools.push(incSchool);
+    existingSchoolIds.add(incSchool.id);
+    if (normName) {
+      existingSchoolByName.set(normName, incSchool);
+    }
+    schoolIdRemap.set(incSchool.id, incSchool.id);
+    addedSchools += 1;
+  }
+
+  const resolveSchoolId = (rawSchoolId: string) => schoolIdRemap.get(rawSchoolId) ?? rawSchoolId;
+
+  const mergedCourses: Course[] = [...existing.courses];
+  const existingCourseIds = new Set(existing.courses.map((c) => c.id));
+  const existingCourseByKey = new Map<string, Course>();
+  for (const c of existing.courses) {
+    if (c.classCode.trim() && c.startDate.trim()) {
+      const key = makeCourseNaturalKey(c.schoolId, c.classCode, c.startDate);
+      if (!existingCourseByKey.has(key)) {
+        existingCourseByKey.set(key, c);
+      }
+    }
+  }
+
+  const courseIdRemap = new Map<string, string>();
+  let addedCourses = 0;
+  let skippedCourses = 0;
+
+  for (const incCourse of incoming.courses) {
+    const resolvedSchoolId = resolveSchoolId(incCourse.schoolId);
+    if (existingCourseIds.has(incCourse.id)) {
+      courseIdRemap.set(incCourse.id, incCourse.id);
+      skippedCourses += 1;
+      continue;
+    }
+    const naturalKey =
+      incCourse.classCode.trim() && incCourse.startDate.trim()
+        ? makeCourseNaturalKey(resolvedSchoolId, incCourse.classCode, incCourse.startDate)
+        : '';
+    const naturalMatch = naturalKey ? existingCourseByKey.get(naturalKey) : undefined;
+    if (naturalMatch) {
+      courseIdRemap.set(incCourse.id, naturalMatch.id);
+      skippedCourses += 1;
+      continue;
+    }
+
+    const addedCourse: Course = {
+      ...incCourse,
+      schoolId: resolvedSchoolId,
+    };
+    mergedCourses.push(addedCourse);
+    existingCourseIds.add(addedCourse.id);
+    if (naturalKey) {
+      existingCourseByKey.set(naturalKey, addedCourse);
+    }
+    courseIdRemap.set(incCourse.id, addedCourse.id);
+    addedCourses += 1;
+  }
+
+  let mergedSessions: TeachingSession[] = [...existing.sessions];
+  const existingSessionIds = new Set(existing.sessions.map((s) => s.id));
+  const existingSessionSlotKeys = new Set<string>();
+  const existingSessionCourseKeys = new Set<string>();
+
+  for (const s of existing.sessions) {
+    existingSessionSlotKeys.add(
+      makeSessionSlotKey(
+        s.schoolId,
+        s.classCode,
+        s.date,
+        s.startPeriod,
+        s.endPeriod,
+        s.startTime
+      )
+    );
+    if (s.courseId) {
+      existingSessionCourseKeys.add(
+        makeSessionCourseKey(s.courseId, s.date, s.startPeriod, s.endPeriod, s.startTime)
+      );
+    }
+  }
+
+  const coursesWithAddedSessions = new Set<string>();
+  let addedSessions = 0;
+  let skippedSessions = 0;
+
+  for (const incSes of incoming.sessions) {
+    const resolvedSchoolId = resolveSchoolId(incSes.schoolId);
+    const resolvedCourseId = incSes.courseId
+      ? courseIdRemap.get(incSes.courseId) ?? incSes.courseId
+      : null;
+
+    if (existingSessionIds.has(incSes.id)) {
+      skippedSessions += 1;
+      continue;
+    }
+
+    const slotKey = makeSessionSlotKey(
+      resolvedSchoolId,
+      incSes.classCode,
+      incSes.date,
+      incSes.startPeriod,
+      incSes.endPeriod,
+      incSes.startTime
+    );
+    const courseKey = resolvedCourseId
+      ? makeSessionCourseKey(
+          resolvedCourseId,
+          incSes.date,
+          incSes.startPeriod,
+          incSes.endPeriod,
+          incSes.startTime
+        )
+      : '';
+
+    if (
+      existingSessionSlotKeys.has(slotKey) ||
+      (courseKey && existingSessionCourseKeys.has(courseKey))
+    ) {
+      skippedSessions += 1;
+      continue;
+    }
+
+    const addedSes: TeachingSession = {
+      ...incSes,
+      schoolId: resolvedSchoolId,
+      courseId: resolvedCourseId,
+    };
+    mergedSessions.push(addedSes);
+    existingSessionIds.add(addedSes.id);
+    existingSessionSlotKeys.add(slotKey);
+    if (courseKey) {
+      existingSessionCourseKeys.add(courseKey);
+    }
+    if (resolvedCourseId) {
+      coursesWithAddedSessions.add(resolvedCourseId);
+    }
+    addedSessions += 1;
+  }
+
+  if (coursesWithAddedSessions.size > 0) {
+    const courseMap = new Map(mergedCourses.map((c) => [c.id, c]));
+    for (const cid of coursesWithAddedSessions) {
+      const course = courseMap.get(cid);
+      if (course) {
+        mergedSessions = recalculateCourseSessions(course, mergedSessions, false);
+      }
+    }
+  }
+  mergedSessions = sortSessions(mergedSessions);
+
+  const existingEffectiveYears = mergeAcademicYears(
+    existing.academicYears,
+    existing.courses,
+    existing.sessions
+  );
+  const existingYearSet = new Set(existingEffectiveYears);
+  const incomingEffectiveYears = mergeAcademicYears(
+    incoming.academicYears,
+    incoming.courses,
+    incoming.sessions
+  );
+  const nextAcademicYears = mergeAcademicYears(
+    [...existingEffectiveYears, ...incomingEffectiveYears],
+    mergedCourses,
+    mergedSessions
+  );
+
+  let addedAcademicYears = 0;
+  let skippedAcademicYears = 0;
+  for (const y of incomingEffectiveYears) {
+    if (existingYearSet.has(y)) {
+      skippedAcademicYears += 1;
+    }
+  }
+  for (const y of nextAcademicYears) {
+    if (!existingYearSet.has(y)) {
+      addedAcademicYears += 1;
+    }
+  }
+
+  const addedTotal = addedSchools + addedAcademicYears + addedCourses + addedSessions;
+  const skippedTotal =
+    skippedSchools + skippedAcademicYears + skippedCourses + skippedSessions;
+
+  return {
+    mergedData: {
+      version: 1,
+      schools: mergedSchools,
+      courses: mergedCourses,
+      sessions: mergedSessions,
+      academicYears: nextAcademicYears,
+      ...(existing.appLock ? { appLock: existing.appLock } : {}),
+      ...(existing.reminder ? { reminder: existing.reminder } : {}),
+    },
+    stats: {
+      addedSchools,
+      addedAcademicYears,
+      addedCourses,
+      addedSessions,
+      skippedSchools,
+      skippedAcademicYears,
+      skippedCourses,
+      skippedSessions,
+      addedTotal,
+      skippedTotal,
+    },
+  };
+}
+
+export function formatMergeSummaryMessage(stats: MergeImportStats): string {
+  if (stats.addedTotal === 0) {
+    return stats.skippedTotal > 0
+      ? `Không có dữ liệu mới (bỏ qua ${stats.skippedTotal} mục đã tồn tại).`
+      : 'File JSON không chứa dữ liệu nào để thêm.';
+  }
+
+  const parts: string[] = [];
+  if (stats.addedSchools > 0) parts.push(`${stats.addedSchools} trường`);
+  if (stats.addedAcademicYears > 0) parts.push(`${stats.addedAcademicYears} năm học`);
+  if (stats.addedCourses > 0 || stats.addedSessions > 0) {
+    parts.push(`${stats.addedCourses} môn học`);
+    parts.push(`${stats.addedSessions} buổi dạy`);
+  }
+
+  const skippedSuffix =
+    stats.skippedTotal > 0 ? ` (bỏ qua ${stats.skippedTotal} mục đã tồn tại)` : '';
+
+  return `Đã thêm mới ${parts.join(', ')}${skippedSuffix}.`;
 }
 
 export function downloadBackupJSON(data: AppData): void {

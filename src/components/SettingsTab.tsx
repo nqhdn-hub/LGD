@@ -48,6 +48,9 @@ import {
 import { SCHOOL_COLOR_PALETTE } from '../utils/periods';
 import {
   downloadBackupJSON,
+  formatMergeSummaryMessage,
+  mergeBackupData,
+  type MergeImportStats,
   validateBackupData,
 } from '../utils/storage';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -63,7 +66,7 @@ interface SettingsTabProps {
   onAddSchool: (name: string, color: string) => void;
   onUpdateSchool: (id: string, name: string, color: string) => void;
   onDeleteSchool: (id: string) => void;
-  onImportData: (nextData: AppData) => void;
+  onImportData: (incomingData: AppData) => Promise<MergeImportStats | null> | MergeImportStats | null;
   onClearAllData: () => Promise<void> | void;
   authUser: User | null;
   authLoading: boolean;
@@ -177,9 +180,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   // Backup import & clear state
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<AppData | null>(null);
+  const [importingData, setImportingData] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importResultMsg, setImportResultMsg] = useState<string | null>(null);
   const [clearStep, setClearStep] = useState<0 | 1 | 2>(0);
   const [clearingData, setClearingData] = useState(false);
+
+  const mergePreview = useMemo(
+    () => (pendingImport ? mergeBackupData(data, pendingImport) : null),
+    [data, pendingImport]
+  );
 
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
@@ -285,6 +295,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     onFilePickerActiveChange?.(false);
     setImportError(null);
+    setImportResultMsg(null);
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -1060,33 +1071,92 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <p className="text-xs text-rose-600 dark:text-rose-400">{importError}</p>
             )}
 
-            {!readOnly && pendingImport && (
-              <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 p-3 space-y-2">
-                <p className="text-xs text-blue-900 dark:text-blue-200">
-                  Sẵn sàng nhập <strong>{pendingImport.schools.length}</strong> trường,{' '}
-                  <strong>{pendingImport.courses.length}</strong> môn và{' '}
-                  <strong>{pendingImport.sessions.length}</strong> buổi dạy. Dữ liệu hiện tại sẽ được thay thế.
+            {!readOnly && importResultMsg && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/75 dark:bg-emerald-950/30 px-3 py-2.5 flex items-start justify-between gap-2">
+                <p className="text-xs font-medium text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                  {importResultMsg}
                 </p>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPendingImport(null)}
-                    className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] cursor-pointer"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onImportData(pendingImport);
-                      setPendingImport(null);
-                      onNotify('Đã khôi phục dữ liệu từ file sao lưu.');
-                    }}
-                    className="min-h-[34px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                  >
-                    Xác nhận nhập
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setImportResultMsg(null)}
+                  aria-label="Đóng thông báo kết quả nhập JSON"
+                  className="shrink-0 rounded-md p-0.5 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/40 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {!readOnly && pendingImport && mergePreview && (
+              <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 p-3 space-y-2.5">
+                {mergePreview.stats.addedTotal === 0 ? (
+                  <>
+                    <p className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+                      <strong>Chế độ chỉ gộp dữ liệu:</strong> Tất cả{' '}
+                      <strong>{mergePreview.stats.skippedTotal}</strong> mục trong file JSON đều đã tồn tại trên ứng dụng. Dữ liệu hiện có được giữ nguyên hoàn toàn.
+                    </p>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setPendingImport(null)}
+                        className="min-h-[34px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                      >
+                        Đóng
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+                      <strong>Chế độ chỉ gộp dữ liệu:</strong> Sẽ thêm mới{' '}
+                      {mergePreview.stats.addedSchools > 0 && (
+                        <>
+                          <strong>{mergePreview.stats.addedSchools}</strong> trường,{' '}
+                        </>
+                      )}
+                      {mergePreview.stats.addedAcademicYears > 0 && (
+                        <>
+                          <strong>{mergePreview.stats.addedAcademicYears}</strong> năm học,{' '}
+                        </>
+                      )}
+                      <strong>{mergePreview.stats.addedCourses}</strong> môn học và{' '}
+                      <strong>{mergePreview.stats.addedSessions}</strong> buổi dạy
+                      {mergePreview.stats.skippedTotal > 0 ? (
+                        <> (bỏ qua <strong>{mergePreview.stats.skippedTotal}</strong> mục đã tồn tại)</>
+                      ) : null}
+                      . Dữ liệu hiện có sẽ được giữ nguyên hoàn toàn.
+                    </p>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={importingData}
+                        onClick={() => setPendingImport(null)}
+                        className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="button"
+                        disabled={importingData}
+                        onClick={async () => {
+                          setImportingData(true);
+                          try {
+                            const stats = await onImportData(pendingImport);
+                            if (stats) {
+                              setImportResultMsg(formatMergeSummaryMessage(stats));
+                            }
+                            setPendingImport(null);
+                          } finally {
+                            setImportingData(false);
+                          }
+                        }}
+                        className="min-h-[34px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                      >
+                        {importingData ? 'Đang gộp...' : 'Xác nhận gộp'}
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 

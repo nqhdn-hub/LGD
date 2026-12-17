@@ -39,8 +39,10 @@ import {
 import { type User } from 'firebase/auth';
 import {
   createEmptyAppData,
+  formatMergeSummaryMessage,
   hasStoredLocalData,
   loadAppData,
+  mergeBackupData,
   saveAppData,
   THEME_KEY,
 } from './utils/storage';
@@ -1648,15 +1650,45 @@ export default function App() {
                 onAddSchool={handleAddSchool}
                 onUpdateSchool={handleUpdateSchool}
                 onDeleteSchool={handleDeleteSchool}
-                onImportData={(nextData) => {
-                  if (isReadOnlyViewer) return;
+                onImportData={async (incomingData) => {
+                  if (isReadOnlyViewer) return null;
                   suppressAutoLockRef.current = false;
-                  setData((prev) => ({
-                    ...nextData,
-                    appLock: nextData.appLock ?? prev.appLock,
-                    reminder: nextData.reminder ?? prev.reminder,
-                  }));
+                  const { mergedData, stats } = mergeBackupData(latestDataRef.current, incomingData);
+                  saveAppData(mergedData);
+                  setData(mergedData);
                   setSelectedCourseId(null);
+
+                  const summaryMsg = formatMergeSummaryMessage(stats);
+                  const uid = authUser?.uid;
+                  if (
+                    stats.addedTotal > 0 &&
+                    isFirebaseConfigured &&
+                    uid &&
+                    (accessMode === 'owner' || accessMode === 'personal')
+                  ) {
+                    setIsSyncing(true);
+                    try {
+                      lastCloudHashRef.current = computeAppDataHash(mergedData);
+                      await pushUserScheduleDoc(uid, mergedData, clientIdRef.current);
+                      setSyncError(null);
+                      setLastSyncedAt(Date.now());
+                      notify(summaryMsg);
+                    } catch (err) {
+                      const { code, message } = formatFirestoreErrorMessage(err);
+                      if (code === 'unavailable') {
+                        notify(`${summaryMsg} (Sẽ tự đồng bộ Cloud khi có mạng).`);
+                      } else {
+                        setSyncError(message);
+                        notify(summaryMsg);
+                      }
+                    } finally {
+                      setIsSyncing(false);
+                    }
+                  } else {
+                    notify(summaryMsg);
+                  }
+
+                  return stats;
                 }}
                 onClearAllData={async () => {
                   if (isReadOnlyViewer) return;
@@ -1800,7 +1832,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-white/20 dark:border-white/15 bg-slate-900/88 dark:bg-[#F4F4F5]/92 backdrop-blur-xl px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg whitespace-nowrap animate-fade-in"
+          className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 max-w-[calc(100vw-2rem)] sm:whitespace-nowrap text-center rounded-2xl border border-white/20 dark:border-white/15 bg-slate-900/88 dark:bg-[#F4F4F5]/92 backdrop-blur-xl px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg animate-fade-in"
         >
           {toast}
         </div>
