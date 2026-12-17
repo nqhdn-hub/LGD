@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, Settings } from 'lucide-react';
 import type { CalendarMode, Course, School, TeachingSession } from '../types/schedule';
 import {
@@ -41,6 +41,9 @@ interface ScheduleTabProps {
   onOpenCreateCourse: () => void;
   onOpenSettings: () => void;
   readOnly?: boolean;
+  modalOpen?: boolean;
+  isActive?: boolean;
+  innerSwipeClaimedRef?: React.MutableRefObject<boolean>;
 }
 
 const WEEKDAY_HEADERS = [1, 2, 3, 4, 5, 6, 0];
@@ -64,6 +67,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   onOpenCreateCourse,
   onOpenSettings,
   readOnly = false,
+  modalOpen = false,
+  isActive = true,
+  innerSwipeClaimedRef,
 }) => {
   const todayISO = getTodayISO();
   const currentMins = getCurrentMinutes();
@@ -137,6 +143,184 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     const day = String(d.getDate()).padStart(2, '0');
     return `${y}-${m}-${day}`;
   }, []);
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const weekPaneRef = useRef<HTMLDivElement>(null);
+  const monthPaneRef = useRef<HTMLDivElement>(null);
+
+  const [paneHeights, setPaneHeights] = useState<{ week: number; month: number }>({
+    week: 0,
+    month: 0,
+  });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+
+  const gestureRef = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    startTime: number;
+    axis: 'pending' | 'horizontal' | 'vertical' | 'ignored';
+    paneWidth: number;
+  } | null>(null);
+
+  const hasScheduleData = courses.length > 0 || sessions.length > 0;
+
+  // Measure both carousel panes independently so outer container never leaves excess whitespace
+  useLayoutEffect(() => {
+    if (!hasScheduleData) return;
+    const measure = () => {
+      const w = weekPaneRef.current?.offsetHeight ?? 0;
+      const m = monthPaneRef.current?.offsetHeight ?? 0;
+      setPaneHeights((prev) => (prev.week === w && prev.month === m ? prev : { week: w, month: m }));
+    };
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    if (weekPaneRef.current) observer.observe(weekPaneRef.current);
+    if (monthPaneRef.current) observer.observe(monthPaneRef.current);
+    return () => observer.disconnect();
+  }, [hasScheduleData, weekDays, monthGrid, selectedDate, sessions, courses]);
+
+  // Cancel any in-progress drag cleanly if a modal opens or this tab becomes inactive
+  useEffect(() => {
+    if (!modalOpen && isActive) return;
+    gestureRef.current = null;
+    if (innerSwipeClaimedRef) innerSwipeClaimedRef.current = false;
+    setIsDragging(false);
+    setDragOffsetPx(0);
+  }, [modalOpen, isActive, innerSwipeClaimedRef]);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (innerSwipeClaimedRef) innerSwipeClaimedRef.current = false;
+    if (!isActive || modalOpen || !hasScheduleData || e.touches.length !== 1) {
+      gestureRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('input, textarea, select, [contenteditable="true"]')) {
+      gestureRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    const clientX = touch.clientX;
+    const clientY = touch.clientY;
+    // Ignore edge touches (< 20px) so OS back gestures on Android/iOS stay undisturbed
+    if (clientX < 20 || clientX > window.innerWidth - 20) {
+      gestureRef.current = null;
+      return;
+    }
+    gestureRef.current = {
+      startX: clientX,
+      startY: clientY,
+      lastX: clientX,
+      lastY: clientY,
+      startTime: Date.now(),
+      axis: 'pending',
+      paneWidth: viewportRef.current?.clientWidth || window.innerWidth,
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const gesture = gestureRef.current;
+    if (!gesture || !isActive || modalOpen || e.touches.length !== 1) return;
+    if (gesture.axis === 'vertical' || gesture.axis === 'ignored') return;
+
+    const touch = e.touches[0];
+    gesture.lastX = touch.clientX;
+    gesture.lastY = touch.clientY;
+
+    const deltaX = touch.clientX - gesture.startX;
+    const deltaY = touch.clientY - gesture.startY;
+    const absX = Math.abs(deltaX);
+    const absY = Math.abs(deltaY);
+
+    if (gesture.axis === 'pending') {
+      if (absX < 10 && absY < 10) return;
+      if (absX > absY * 1.5) {
+        if (mode === 'month' && deltaX < 0) {
+          // Left swipe on Month view yields to outer Tab Carousel (Tab 1 Month -> Tab 2)
+          gesture.axis = 'ignored';
+          if (innerSwipeClaimedRef) innerSwipeClaimedRef.current = false;
+          return;
+        }
+        gesture.axis = 'horizontal';
+        if (innerSwipeClaimedRef) innerSwipeClaimedRef.current = true;
+        setIsDragging(true);
+      } else {
+        gesture.axis = 'vertical';
+        if (innerSwipeClaimedRef) innerSwipeClaimedRef.current = false;
+        return;
+      }
+    }
+
+    if (gesture.axis !== 'horizontal') return;
+
+    // Apply gentle rubber-band resistance on outer left edge (Week view); clamp Month drag >= 0
+    let offset = deltaX;
+    const maxSwipe = gesture.paneWidth;
+    if (mode === 'week') {
+      if (deltaX > 0) {
+        offset = Math.min(44, deltaX * 0.22);
+      } else {
+        offset = Math.max(-maxSwipe, deltaX);
+      }
+    } else {
+      offset = Math.max(0, Math.min(maxSwipe, deltaX));
+    }
+    setDragOffsetPx(offset);
+  };
+
+  const finishTouchGesture = (cancelled: boolean, touch?: React.Touch) => {
+    const gesture = gestureRef.current;
+    gestureRef.current = null;
+    if (innerSwipeClaimedRef) innerSwipeClaimedRef.current = false;
+    if (!gesture) return;
+
+    const endX = touch ? touch.clientX : gesture.lastX;
+    const endY = touch ? touch.clientY : gesture.lastY;
+    const deltaX = endX - gesture.startX;
+    const deltaY = endY - gesture.startY;
+    const absDeltaX = Math.abs(deltaX);
+    const absDeltaY = Math.abs(deltaY);
+    const wasHorizontal = gesture.axis === 'horizontal';
+
+    setIsDragging(false);
+    setDragOffsetPx(0);
+
+    if (cancelled || !isActive || modalOpen || !wasHorizontal) return;
+
+    // Require |deltaX| >= 60px and |deltaX| > |deltaY| * 1.5
+    const meetsThreshold = absDeltaX >= 60 && absDeltaX > absDeltaY * 1.5;
+    if (!meetsThreshold) return;
+
+    if (deltaX < 0 && mode === 'week') {
+      onModeChange('month');
+    } else if (deltaX > 0 && mode === 'month') {
+      onModeChange('week');
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.changedTouches.length !== 1) {
+      finishTouchGesture(true);
+      return;
+    }
+    finishTouchGesture(false, e.changedTouches[0]);
+  };
+
+  const handleTouchCancel = () => {
+    finishTouchGesture(true);
+  };
+
+  const activePaneHeight = mode === 'week' ? paneHeights.week : paneHeights.month;
+  const maxPaneHeight = Math.max(paneHeights.week, paneHeights.month);
+  const carouselHeight = isDragging
+    ? maxPaneHeight
+    : activePaneHeight;
+  const baseTranslatePercent = mode === 'week' ? 0 : -50;
 
   return (
     <div className="space-y-5 pb-4">
@@ -249,8 +433,37 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             </div>
           </div>
         )
-      ) : mode === 'week' ? (
-        <div className="space-y-3">
+      ) : (
+        /* Sliding Carousel (200% width flex track inside overflow-x-hidden viewport) */
+        <div
+          ref={viewportRef}
+          className={`overflow-x-hidden overflow-y-hidden ${
+            isDragging ? '' : 'transition-[height] duration-300 ease-out'
+          }`}
+          style={{
+            touchAction: 'pan-y',
+            ...(carouselHeight > 0 ? { height: `${carouselHeight}px` } : {}),
+          }}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchCancel}
+        >
+          <div
+            className={`flex w-[200%] items-start will-change-transform ${
+              isDragging ? '' : 'transition-transform duration-300 ease-out'
+            }`}
+            style={{
+              transform: `translateX(calc(${baseTranslatePercent}% + ${dragOffsetPx}px))`,
+            }}
+          >
+            {/* Pane 1 (Left 50%): Week View */}
+            <div
+              ref={weekPaneRef}
+              aria-hidden={mode !== 'week'}
+              inert={mode !== 'week'}
+              className="w-1/2 shrink-0 space-y-3 pb-1"
+            >
           {/* Compact Week Navigation Bar */}
           <div className="glass-panel flex items-center justify-between gap-1.5 rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-1.5">
             <button
@@ -297,9 +510,14 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             onSelectSession={onSelectSession}
           />
         </div>
-      ) : (
-        /* Month View: Optimized for big bold Class Codes inside spacious cells */
-        <div className="space-y-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0">
+
+            {/* Pane 2 (Right 50%): Month View */}
+            <div
+              ref={monthPaneRef}
+              aria-hidden={mode !== 'month'}
+              inert={mode !== 'month'}
+              className="w-1/2 shrink-0 space-y-4 pb-1 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0"
+            >
           <div className="space-y-3 lg:col-span-8">
             {/* Month Navigator */}
             <div className="flex items-center justify-between gap-2">
@@ -587,6 +805,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               </div>
             )}
           </section>
+            </div>
+          </div>
         </div>
       )}
     </div>

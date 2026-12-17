@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   CalendarClock,
@@ -48,6 +49,8 @@ interface CoursesTabProps {
   readOnly?: boolean;
   externalSearchQuery?: string;
   onExternalSearchChange?: (q: string) => void;
+  isActive?: boolean;
+  onFabOpenChange?: (open: boolean) => void;
 }
 
 export const CoursesTab: React.FC<CoursesTabProps> = ({
@@ -73,6 +76,8 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   readOnly = false,
   externalSearchQuery,
   onExternalSearchChange,
+  isActive = true,
+  onFabOpenChange,
 }) => {
   const [schoolFilter, setSchoolFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | ScheduleType>('all');
@@ -82,13 +87,23 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
 
+  useEffect(() => {
+    if (!isActive && fabOpen) {
+      setFabOpen(false);
+    }
+  }, [isActive, fabOpen]);
+
+  useEffect(() => {
+    onFabOpenChange?.(isActive && fabOpen);
+  }, [isActive, fabOpen, onFabOpenChange]);
+
   useHistoryLayer(
-    !readOnly && Boolean(selectedCourseId) && confirmDeleteCourseId !== null,
+    isActive && !readOnly && Boolean(selectedCourseId) && confirmDeleteCourseId !== null,
     () => setConfirmDeleteCourseId(null),
     { priority: 10 }
   );
   useHistoryLayer(
-    !readOnly && !selectedCourseId && fabOpen,
+    isActive && !readOnly && !selectedCourseId && fabOpen,
     () => setFabOpen(false),
     { priority: 5 }
   );
@@ -661,54 +676,58 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         </div>
       )}
 
-      {/* Floating Circular Blue Action Button (+) */}
-      {!readOnly && (
-        <>
-          <div className="fixed right-4 bottom-24 z-30 flex flex-col items-end gap-2 sm:right-6">
+      {/* Floating Circular Blue Action Button (+) — portaled so carousel transform never offsets fixed position */}
+      {!readOnly &&
+        isActive &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            <div className="fixed right-4 bottom-24 z-30 flex flex-col items-end gap-2 sm:right-6">
+              {fabOpen && (
+                <div className="flex flex-col items-end gap-2 animate-sheet-up">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFabOpen(false);
+                      onOpenCreateStandalone();
+                    }}
+                    className="glass-panel min-h-[42px] rounded-xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85 px-4 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-white dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
+                  >
+                    Thêm buổi dạy lẻ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFabOpen(false);
+                      onOpenCreateCourse();
+                    }}
+                    className="min-h-[42px] rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+                  >
+                    Thêm môn học mới
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setFabOpen((v) => !v)}
+                aria-label="Thêm môn học hoặc buổi lẻ"
+                className={`flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg shadow-blue-600/30 hover:bg-blue-700 active:scale-95 transition-all cursor-pointer ${
+                  fabOpen ? 'rotate-45' : ''
+                }`}
+              >
+                <Plus className="h-6 w-6" />
+              </button>
+            </div>
             {fabOpen && (
-              <div className="flex flex-col items-end gap-2 animate-sheet-up">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFabOpen(false);
-                    onOpenCreateStandalone();
-                  }}
-                  className="glass-panel min-h-[42px] rounded-xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85 px-4 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-white dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
-                >
-                  Thêm buổi dạy lẻ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFabOpen(false);
-                    onOpenCreateCourse();
-                  }}
-                  className="min-h-[42px] rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg hover:bg-blue-700 whitespace-nowrap cursor-pointer"
-                >
-                  Thêm môn học mới
-                </button>
-              </div>
+              <div
+                className="fixed inset-0 z-20"
+                onClick={() => setFabOpen(false)}
+                aria-hidden="true"
+              />
             )}
-            <button
-              type="button"
-              onClick={() => setFabOpen((v) => !v)}
-              aria-label="Thêm môn học hoặc buổi lẻ"
-              className={`flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg shadow-blue-600/30 hover:bg-blue-700 active:scale-95 transition-all cursor-pointer ${
-                fabOpen ? 'rotate-45' : ''
-              }`}
-            >
-              <Plus className="h-6 w-6" />
-            </button>
-          </div>
-          {fabOpen && (
-            <div
-              className="fixed inset-0 z-20"
-              onClick={() => setFabOpen(false)}
-              aria-hidden="true"
-            />
-          )}
-        </>
-      )}
+          </>,
+          document.body
+        )}
     </div>
   );
 };

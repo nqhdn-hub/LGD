@@ -175,6 +175,10 @@ self.addEventListener('periodicsync', (event) => {
 });
 
 self.addEventListener('notificationclick', (event) => {
+  const tag = event.notification && event.notification.tag ? String(event.notification.tag) : '';
+  if (tag && !tag.startsWith('morning-reminder-')) {
+    return;
+  }
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || '/';
   event.waitUntil(

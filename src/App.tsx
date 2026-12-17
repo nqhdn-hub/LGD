@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -111,6 +111,7 @@ import {
   setLocalLastNotifiedDate,
   syncReminderStateToServiceWorker,
 } from './utils/morningReminder';
+import { syncOneSignalExternalUser } from './utils/oneSignal';
 import { HistoryNavigationProvider } from './hooks/useHistoryNavigation';
 import { AppLockScreen } from './components/AppLockScreen';
 import { ConflictWarningSheet } from './components/ConflictWarningSheet';
@@ -245,8 +246,17 @@ export default function App() {
   );
   const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState<string>('');
+  const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
+  const [coursesFabOpen, setCoursesFabOpen] = useState<boolean>(false);
+  const [settingsExcelModalOpen, setSettingsExcelModalOpen] = useState<boolean>(false);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const searchButtonRef = React.useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!globalSearchOpen) {
+      setIsSearchFocused(false);
+    }
+  }, [globalSearchOpen]);
 
   useEffect(() => {
     if (!globalSearchOpen) return;
@@ -364,6 +374,7 @@ export default function App() {
       lastCloudHashRef.current = null;
       setSyncError(null);
       setLastSyncedAt(null);
+      void syncOneSignalExternalUser(user?.uid ?? null);
       if (!user) {
         setAccessMode('local');
         setViewerOwnerUid(null);
@@ -2065,12 +2076,301 @@ export default function App() {
     { id: 'settings', label: 'Cài đặt', icon: Settings },
   ];
 
+  const TABS_ORDER: AppTab[] = ['schedule', 'courses', 'stats', 'settings'];
   const appIsLocked = Boolean(isLocked && data.appLock?.enabled);
 
   const handleHistoryNavigate = useCallback((tab: AppTab, courseId: string | null) => {
     setActiveTab(tab);
     setSelectedCourseId(tab === 'courses' ? courseId : null);
   }, []);
+
+  // Outer 4-tab Sliding Carousel state & nested swipe coordination
+  const tabViewportRef = useRef<HTMLDivElement>(null);
+  const scheduleTabPaneRef = useRef<HTMLDivElement>(null);
+  const coursesTabPaneRef = useRef<HTMLDivElement>(null);
+  const statsTabPaneRef = useRef<HTMLDivElement>(null);
+  const settingsTabPaneRef = useRef<HTMLDivElement>(null);
+  const innerSwipeClaimedRef = useRef<boolean>(false);
+
+  const [tabPaneHeights, setTabPaneHeights] = useState<Record<AppTab, number>>({
+    schedule: 0,
+    courses: 0,
+    stats: 0,
+    settings: 0,
+  });
+  const [isTabDragging, setIsTabDragging] = useState(false);
+  const [tabDragOffsetPx, setTabDragOffsetPx] = useState(0);
+  const [isTabAnimating, setIsTabAnimating] = useState(false);
+
+  const tabGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    axis: 'pending' | 'horizontal' | 'vertical' | 'ignored';
+    paneWidth: number;
+  } | null>(null);
+
+  const activeTabIndex = Math.max(0, TABS_ORDER.indexOf(activeTab));
+  const hasScheduleData = activeData.courses.length > 0 || activeData.sessions.length > 0;
+
+  const isAnyModalOpen =
+    Boolean(conflictModalDate && dayConflictingSessions.length >= 2) ||
+    Boolean(editingSession) ||
+    Boolean(offMakeupSession) ||
+    courseFormOpen ||
+    Boolean(rescheduleCourse) ||
+    standaloneOpen ||
+    Boolean(pendingConflict) ||
+    pinSetupState.open ||
+    settingsExcelModalOpen;
+
+  const isTabSwipeBlocked =
+    appIsLocked ||
+    accessMode === 'checking' ||
+    isAnyModalOpen ||
+    coursesFabOpen ||
+    globalSearchOpen ||
+    isSearchFocused;
+
+  useLayoutEffect(() => {
+    if (appIsLocked || accessMode === 'checking') return;
+    const measure = () => {
+      const s = scheduleTabPaneRef.current?.offsetHeight ?? 0;
+      const c = coursesTabPaneRef.current?.offsetHeight ?? 0;
+      const st = statsTabPaneRef.current?.offsetHeight ?? 0;
+      const se = settingsTabPaneRef.current?.offsetHeight ?? 0;
+      setTabPaneHeights((prev) =>
+        prev.schedule === s && prev.courses === c && prev.stats === st && prev.settings === se
+          ? prev
+          : { schedule: s, courses: c, stats: st, settings: se }
+      );
+    };
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    if (scheduleTabPaneRef.current) observer.observe(scheduleTabPaneRef.current);
+    if (coursesTabPaneRef.current) observer.observe(coursesTabPaneRef.current);
+    if (statsTabPaneRef.current) observer.observe(statsTabPaneRef.current);
+    if (settingsTabPaneRef.current) observer.observe(settingsTabPaneRef.current);
+    return () => observer.disconnect();
+  }, [
+    appIsLocked,
+    accessMode,
+    activeTab,
+    calendarMode,
+    activeData.courses.length,
+    activeData.sessions.length,
+  ]);
+
+  const prevActiveTabRef = useRef<AppTab>(activeTab);
+  useEffect(() => {
+    if (prevActiveTabRef.current === activeTab) return;
+    prevActiveTabRef.current = activeTab;
+    setIsTabAnimating(true);
+    const timer = window.setTimeout(() => setIsTabAnimating(false), 320);
+    if (window.scrollY > 80) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    return () => window.clearTimeout(timer);
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!isTabSwipeBlocked) return;
+    tabGestureRef.current = null;
+    setIsTabDragging(false);
+    setTabDragOffsetPx(0);
+  }, [isTabSwipeBlocked]);
+
+  const isEditableElementActiveOrTarget = (target: EventTarget | null) => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      active instanceof HTMLSelectElement ||
+      (active instanceof HTMLElement && active.isContentEditable)
+    ) {
+      return true;
+    }
+    const el = target instanceof HTMLElement ? target : null;
+    return Boolean(el && el.closest('input, textarea, select, [contenteditable="true"]'));
+  };
+
+  const isInsideHorizontalScrollable = (
+    target: EventTarget | null,
+    boundary: HTMLElement | null
+  ) => {
+    let el = target instanceof HTMLElement ? target : null;
+    while (el && el !== boundary) {
+      const style = window.getComputedStyle(el);
+      if (
+        (style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+        el.scrollWidth > el.clientWidth + 1
+      ) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  };
+
+  const handleTabTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (isTabSwipeBlocked || e.touches.length !== 1) {
+      tabGestureRef.current = null;
+      return;
+    }
+    if (
+      isEditableElementActiveOrTarget(e.target) ||
+      isInsideHorizontalScrollable(e.target, tabViewportRef.current)
+    ) {
+      tabGestureRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    const clientX = touch.clientX;
+    const clientY = touch.clientY;
+    // Ignore edge touches (< 20px) so Android/iOS OS back gestures stay unaffected
+    if (clientX < 20 || clientX > window.innerWidth - 20) {
+      tabGestureRef.current = null;
+      return;
+    }
+    tabGestureRef.current = {
+      startX: clientX,
+      startY: clientY,
+      lastX: clientX,
+      lastY: clientY,
+      axis: 'pending',
+      paneWidth: tabViewportRef.current?.clientWidth || window.innerWidth,
+    };
+  };
+
+  const handleTabTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (innerSwipeClaimedRef.current) {
+      tabGestureRef.current = null;
+      if (isTabDragging) setIsTabDragging(false);
+      if (tabDragOffsetPx !== 0) setTabDragOffsetPx(0);
+      return;
+    }
+    const gesture = tabGestureRef.current;
+    if (!gesture || isTabSwipeBlocked || e.touches.length !== 1) return;
+    if (gesture.axis === 'vertical' || gesture.axis === 'ignored') return;
+
+    const touch = e.touches[0];
+    gesture.lastX = touch.clientX;
+    gesture.lastY = touch.clientY;
+
+    const deltaX = touch.clientX - gesture.startX;
+    const deltaY = touch.clientY - gesture.startY;
+    const absX = Math.abs(deltaX);
+    const absY = Math.abs(deltaY);
+
+    if (gesture.axis === 'pending') {
+      if (absX < 10 && absY < 10) return;
+      if (absX > absY * 1.5) {
+        // Priority rule on Tab 1:
+        // - Week view: keep swipes inside ScheduleTab (Week <-> Month)
+        // - Month view: rightward swipe switches Month -> Week; only leftward swipe goes to Tab 2
+        if (activeTab === 'schedule' && hasScheduleData) {
+          if (calendarMode === 'week' || deltaX > 0) {
+            gesture.axis = 'ignored';
+            return;
+          }
+        }
+        gesture.axis = 'horizontal';
+        setIsTabDragging(true);
+      } else {
+        gesture.axis = 'vertical';
+        return;
+      }
+    }
+
+    if (gesture.axis !== 'horizontal') return;
+
+    const maxSwipe = gesture.paneWidth;
+    let offset = deltaX;
+
+    if (activeTabIndex === 0) {
+      if (hasScheduleData && calendarMode === 'month') {
+        offset = Math.max(-maxSwipe, Math.min(0, deltaX));
+      } else {
+        offset = deltaX > 0 ? Math.min(44, deltaX * 0.22) : Math.max(-maxSwipe, deltaX);
+      }
+    } else if (activeTabIndex === TABS_ORDER.length - 1) {
+      offset = deltaX < 0 ? Math.max(-44, deltaX * 0.22) : Math.min(maxSwipe, deltaX);
+    } else {
+      offset = Math.max(-maxSwipe, Math.min(maxSwipe, deltaX));
+    }
+
+    setTabDragOffsetPx(offset);
+  };
+
+  const finishTabTouchGesture = (cancelled: boolean, touch?: React.Touch) => {
+    const gesture = tabGestureRef.current;
+    tabGestureRef.current = null;
+    if (!gesture) return;
+
+    const endX = touch ? touch.clientX : gesture.lastX;
+    const endY = touch ? touch.clientY : gesture.lastY;
+    const deltaX = endX - gesture.startX;
+    const deltaY = endY - gesture.startY;
+    const absDeltaX = Math.abs(deltaX);
+    const absDeltaY = Math.abs(deltaY);
+    const wasHorizontal = gesture.axis === 'horizontal';
+
+    setIsTabDragging(false);
+    setTabDragOffsetPx(0);
+
+    if (cancelled || innerSwipeClaimedRef.current || isTabSwipeBlocked || !wasHorizontal) {
+      return;
+    }
+
+    const meetsThreshold = absDeltaX >= 60 && absDeltaX > absDeltaY * 1.5;
+    if (!meetsThreshold) return;
+
+    if (deltaX < 0 && activeTabIndex < TABS_ORDER.length - 1) {
+      if (activeTab === 'schedule' && hasScheduleData && calendarMode === 'week') {
+        return;
+      }
+      const nextTab = TABS_ORDER[activeTabIndex + 1];
+      setActiveTab(nextTab);
+      if (nextTab !== 'courses') setSelectedCourseId(null);
+    } else if (deltaX > 0 && activeTabIndex > 0) {
+      const prevTab = TABS_ORDER[activeTabIndex - 1];
+      setActiveTab(prevTab);
+      if (prevTab !== 'courses') setSelectedCourseId(null);
+    }
+  };
+
+  const handleTabTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.changedTouches.length !== 1) {
+      finishTabTouchGesture(true);
+      return;
+    }
+    finishTabTouchGesture(false, e.changedTouches[0]);
+  };
+
+  const handleTabTouchCancel = () => {
+    finishTabTouchGesture(true);
+  };
+
+  const currentTabHeight = tabPaneHeights[activeTab];
+  let dragTargetHeight = currentTabHeight;
+  if (isTabDragging) {
+    if (tabDragOffsetPx < 0 && activeTabIndex < TABS_ORDER.length - 1) {
+      dragTargetHeight = Math.max(
+        currentTabHeight,
+        tabPaneHeights[TABS_ORDER[activeTabIndex + 1]]
+      );
+    } else if (tabDragOffsetPx > 0 && activeTabIndex > 0) {
+      dragTargetHeight = Math.max(
+        currentTabHeight,
+        tabPaneHeights[TABS_ORDER[activeTabIndex - 1]]
+      );
+    }
+  }
+  const tabCarouselHeight = isTabDragging ? dragTargetHeight : currentTabHeight;
+  const tabBaseTranslatePercent = -(activeTabIndex * 25);
 
   return (
     <HistoryNavigationProvider
@@ -2176,6 +2476,8 @@ export default function App() {
                 ref={searchInputRef}
                 type="search"
                 value={globalSearchQuery}
+                onFocus={() => setIsSearchFocused(true)}
+                onBlur={() => setIsSearchFocused(false)}
                 onChange={(e) => {
                   const val = e.target.value;
                   setGlobalSearchQuery(val);
@@ -2225,116 +2527,167 @@ export default function App() {
             </p>
           </div>
         ) : (
-          <>
-            {activeTab === 'schedule' && (
-              <ScheduleTab
-                mode={calendarMode}
-                onModeChange={setCalendarMode}
-                weekStart={weekStart}
-                onWeekStartChange={setWeekStart}
-                monthKey={monthKey}
-                onMonthKeyChange={setMonthKey}
-                selectedDate={selectedDate}
-                onSelectedDateChange={setSelectedDate}
-                schools={activeData.schools}
-                courses={activeData.courses}
-                sessions={activeData.sessions}
-                availableAcademicYears={availableAcademicYears}
-                onSelectSession={(ses) => setEditingSessionId(ses.id)}
-                onOpenDayConflicts={(dateISO) => setConflictModalDate(dateISO)}
-                onOpenQuickAdd={(prefillDate) => {
-                  if (isReadOnlyViewer) return;
-                  setStandalonePrefillDate(prefillDate);
-                  setStandaloneOpen(true);
-                }}
-                onOpenCreateCourse={() => {
-                  if (isReadOnlyViewer) return;
-                  setEditingCourse(null);
-                  setDuplicateCourse(null);
-                  setCourseFormOpen(true);
-                }}
-                onOpenSettings={handleOpenSettings}
-                readOnly={isReadOnlyViewer}
-              />
-            )}
+          /* 4-Tab Horizontal Sliding Carousel */
+          <div
+            ref={tabViewportRef}
+            className={`-mx-1 overflow-x-hidden overflow-y-hidden ${
+              isTabAnimating && !isTabDragging ? 'transition-[height] duration-300 ease-out' : ''
+            }`}
+            style={{
+              touchAction: 'pan-y',
+              ...(tabCarouselHeight > 0 ? { height: `${tabCarouselHeight}px` } : {}),
+            }}
+            onTouchStart={handleTabTouchStart}
+            onTouchMove={handleTabTouchMove}
+            onTouchEnd={handleTabTouchEnd}
+            onTouchCancel={handleTabTouchCancel}
+          >
+            <div
+              className={`flex w-[400%] items-start will-change-transform ${
+                isTabDragging ? '' : 'transition-transform duration-300 ease-out'
+              }`}
+              style={{
+                transform: `translateX(calc(${tabBaseTranslatePercent}% + ${tabDragOffsetPx}px))`,
+              }}
+            >
+              {/* Tab 1: Lịch dạy */}
+              <div
+                ref={scheduleTabPaneRef}
+                aria-hidden={activeTab !== 'schedule'}
+                inert={activeTab !== 'schedule'}
+                className="w-1/4 shrink-0 px-1 pb-1"
+              >
+                <ScheduleTab
+                  mode={calendarMode}
+                  onModeChange={setCalendarMode}
+                  weekStart={weekStart}
+                  onWeekStartChange={setWeekStart}
+                  monthKey={monthKey}
+                  onMonthKeyChange={setMonthKey}
+                  selectedDate={selectedDate}
+                  onSelectedDateChange={setSelectedDate}
+                  schools={activeData.schools}
+                  courses={activeData.courses}
+                  sessions={activeData.sessions}
+                  availableAcademicYears={availableAcademicYears}
+                  onSelectSession={(ses) => setEditingSessionId(ses.id)}
+                  onOpenDayConflicts={(dateISO) => setConflictModalDate(dateISO)}
+                  onOpenQuickAdd={(prefillDate) => {
+                    if (isReadOnlyViewer) return;
+                    setStandalonePrefillDate(prefillDate);
+                    setStandaloneOpen(true);
+                  }}
+                  onOpenCreateCourse={() => {
+                    if (isReadOnlyViewer) return;
+                    setEditingCourse(null);
+                    setDuplicateCourse(null);
+                    setCourseFormOpen(true);
+                  }}
+                  onOpenSettings={handleOpenSettings}
+                  readOnly={isReadOnlyViewer}
+                  modalOpen={isAnyModalOpen || globalSearchOpen || isSearchFocused}
+                  isActive={activeTab === 'schedule'}
+                  innerSwipeClaimedRef={innerSwipeClaimedRef}
+                />
+              </div>
 
-            {activeTab === 'courses' && (
-              <CoursesTab
-                schools={activeData.schools}
-                courses={activeData.courses}
-                sessions={activeData.sessions}
-                availableAcademicYears={availableAcademicYears}
-                yearFilter={courseYearFilter}
-                onYearFilterChange={setCourseYearFilter}
-                semesterFilter={courseSemesterFilter}
-                onSemesterFilterChange={setCourseSemesterFilter}
-                selectedCourseId={selectedCourseId}
-                onSelectCourseId={setSelectedCourseId}
-                onSelectSession={(ses) => setEditingSessionId(ses.id)}
-                onToggleSessionStatus={handleToggleSessionStatus}
-                onOpenCreateCourse={() => {
-                  if (isReadOnlyViewer) return;
-                  setEditingCourse(null);
-                  setDuplicateCourse(null);
-                  setCourseFormOpen(true);
-                }}
-                onOpenCreateStandalone={() => {
-                  if (isReadOnlyViewer) return;
-                  setStandalonePrefillDate(todayISO);
-                  setStandaloneOpen(true);
-                }}
-                onOpenEditCourse={(course) => {
-                  if (isReadOnlyViewer) return;
-                  setDuplicateCourse(null);
-                  setEditingCourse(course);
-                  setCourseFormOpen(true);
-                }}
-                onOpenDuplicateCourse={(course) => {
-                  if (isReadOnlyViewer) return;
-                  setEditingCourse(null);
-                  setDuplicateCourse(course);
-                  setCourseFormOpen(true);
-                }}
-                onOpenRescheduleCourse={(course) => {
-                  if (isReadOnlyViewer) return;
-                  setRescheduleCourse(course);
-                }}
-                onDeleteCourse={handleDeleteCourse}
-                onOpenSettings={handleOpenSettings}
-                readOnly={isReadOnlyViewer}
-                externalSearchQuery={globalSearchQuery}
-                onExternalSearchChange={setGlobalSearchQuery}
-              />
-            )}
+              {/* Tab 2: Môn học */}
+              <div
+                ref={coursesTabPaneRef}
+                aria-hidden={activeTab !== 'courses'}
+                inert={activeTab !== 'courses'}
+                className="w-1/4 shrink-0 px-1 pb-1"
+              >
+                <CoursesTab
+                  schools={activeData.schools}
+                  courses={activeData.courses}
+                  sessions={activeData.sessions}
+                  availableAcademicYears={availableAcademicYears}
+                  yearFilter={courseYearFilter}
+                  onYearFilterChange={setCourseYearFilter}
+                  semesterFilter={courseSemesterFilter}
+                  onSemesterFilterChange={setCourseSemesterFilter}
+                  selectedCourseId={selectedCourseId}
+                  onSelectCourseId={setSelectedCourseId}
+                  onSelectSession={(ses) => setEditingSessionId(ses.id)}
+                  onToggleSessionStatus={handleToggleSessionStatus}
+                  onOpenCreateCourse={() => {
+                    if (isReadOnlyViewer) return;
+                    setEditingCourse(null);
+                    setDuplicateCourse(null);
+                    setCourseFormOpen(true);
+                  }}
+                  onOpenCreateStandalone={() => {
+                    if (isReadOnlyViewer) return;
+                    setStandalonePrefillDate(todayISO);
+                    setStandaloneOpen(true);
+                  }}
+                  onOpenEditCourse={(course) => {
+                    if (isReadOnlyViewer) return;
+                    setDuplicateCourse(null);
+                    setEditingCourse(course);
+                    setCourseFormOpen(true);
+                  }}
+                  onOpenDuplicateCourse={(course) => {
+                    if (isReadOnlyViewer) return;
+                    setEditingCourse(null);
+                    setDuplicateCourse(course);
+                    setCourseFormOpen(true);
+                  }}
+                  onOpenRescheduleCourse={(course) => {
+                    if (isReadOnlyViewer) return;
+                    setRescheduleCourse(course);
+                  }}
+                  onDeleteCourse={handleDeleteCourse}
+                  onOpenSettings={handleOpenSettings}
+                  readOnly={isReadOnlyViewer}
+                  externalSearchQuery={globalSearchQuery}
+                  onExternalSearchChange={setGlobalSearchQuery}
+                  isActive={activeTab === 'courses'}
+                  onFabOpenChange={setCoursesFabOpen}
+                />
+              </div>
 
-            {activeTab === 'stats' && (
-              <StatsTab
-                schools={activeData.schools}
-                courses={activeData.courses}
-                sessions={activeData.sessions}
-                availableAcademicYears={availableAcademicYears}
-                statYear={statYear}
-                onStatYearChange={setStatYear}
-                statSemester={statSemester}
-                onStatSemesterChange={setStatSemester}
-                onOpenCourseDetail={(courseId) => {
-                  setSelectedCourseId(courseId);
-                  setActiveTab('courses');
-                }}
-                onOpenCreateCourse={() => {
-                  if (isReadOnlyViewer) return;
-                  setEditingCourse(null);
-                  setDuplicateCourse(null);
-                  setCourseFormOpen(true);
-                }}
-                onOpenSettings={handleOpenSettings}
-                readOnly={isReadOnlyViewer}
-              />
-            )}
+              {/* Tab 3: Thống kê */}
+              <div
+                ref={statsTabPaneRef}
+                aria-hidden={activeTab !== 'stats'}
+                inert={activeTab !== 'stats'}
+                className="w-1/4 shrink-0 px-1 pb-1"
+              >
+                <StatsTab
+                  schools={activeData.schools}
+                  courses={activeData.courses}
+                  sessions={activeData.sessions}
+                  availableAcademicYears={availableAcademicYears}
+                  statYear={statYear}
+                  onStatYearChange={setStatYear}
+                  statSemester={statSemester}
+                  onStatSemesterChange={setStatSemester}
+                  onOpenCourseDetail={(courseId) => {
+                    setSelectedCourseId(courseId);
+                    setActiveTab('courses');
+                  }}
+                  onOpenCreateCourse={() => {
+                    if (isReadOnlyViewer) return;
+                    setEditingCourse(null);
+                    setDuplicateCourse(null);
+                    setCourseFormOpen(true);
+                  }}
+                  onOpenSettings={handleOpenSettings}
+                  readOnly={isReadOnlyViewer}
+                />
+              </div>
 
-            {activeTab === 'settings' && (
-              <SettingsTab
-                data={activeData}
+              {/* Tab 4: Cài đặt */}
+              <div
+                ref={settingsTabPaneRef}
+                aria-hidden={activeTab !== 'settings'}
+                inert={activeTab !== 'settings'}
+                className="w-1/4 shrink-0 px-1 pb-1"
+              >
+                <SettingsTab
+                  data={activeData}
                 schools={activeData.schools}
                 courses={activeData.courses}
                 sessions={activeData.sessions}
@@ -2541,10 +2894,13 @@ export default function App() {
                     }, 8000);
                   }
                 }}
-                onNotify={notify}
-              />
-            )}
-          </>
+                  onNotify={notify}
+                  isActive={activeTab === 'settings'}
+                  onExcelModalOpenChange={setSettingsExcelModalOpen}
+                />
+              </div>
+            </div>
+          </div>
         )}
       </main>
 

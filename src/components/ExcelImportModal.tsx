@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -59,9 +60,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     return summary.rows.filter((r) => r.status === filter);
   }, [summary, filter]);
 
-  if (!open || !summary) return null;
+  if (!open || !summary || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4 animate-fade-in"
       role="dialog"
@@ -299,6 +300,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -54,6 +54,14 @@ import {
   DEFAULT_REMINDER_SETTINGS,
   getNotificationPermissionState,
 } from '../utils/morningReminder';
+import {
+  enableOneSignalPush,
+  getOneSignalAppId,
+  getOneSignalStatus,
+  initOneSignalIfConfigured,
+  triggerUpcomingReminderCheck,
+  type OneSignalStatus,
+} from '../utils/oneSignal';
 import { SCHOOL_COLOR_PALETTE } from '../utils/periods';
 import {
   downloadBackupJSON,
@@ -110,6 +118,8 @@ interface SettingsTabProps {
   onTestReminder: () => Promise<void> | void;
   onFilePickerActiveChange?: (active: boolean) => void;
   onNotify: (msg: string) => void;
+  isActive?: boolean;
+  onExcelModalOpenChange?: (open: boolean) => void;
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
@@ -155,10 +165,30 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onTestReminder,
   onFilePickerActiveChange,
   onNotify,
+  isActive = true,
+  onExcelModalOpenChange,
 }) => {
   const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
   const activeReminder = reminder ?? DEFAULT_REMINDER_SETTINGS;
   const [testingReminder, setTestingReminder] = useState(false);
+  const [enablingOneSignal, setEnablingOneSignal] = useState(false);
+  const [checkingUpcomingPush, setCheckingUpcomingPush] = useState(false);
+  const [oneSignalStatus, setOneSignalStatus] = useState<OneSignalStatus>(() => {
+    const appId = getOneSignalAppId();
+    return {
+      configured: Boolean(appId),
+      appId,
+      supported:
+        typeof window !== 'undefined' &&
+        window.isSecureContext &&
+        'Notification' in window &&
+        'serviceWorker' in navigator,
+      initialized: false,
+      permission: getNotificationPermissionState(),
+      optedIn: false,
+      subscriptionId: null,
+    };
+  });
   const [permissionTick, setPermissionTick] = useState(0);
   const [registeringBiometric, setRegisteringBiometric] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -172,6 +202,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     void permissionTick;
     return getNotificationPermissionState();
   }, [permissionTick, activeReminder.enabled]);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    void initOneSignalIfConfigured().then(async () => {
+      const status = await getOneSignalStatus();
+      if (!cancelled) {
+        setOneSignalStatus(status);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   React.useEffect(() => {
     setAvatarFailed(false);
@@ -205,22 +248,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [clearStep, setClearStep] = useState<0 | 1 | 2>(0);
   const [clearingData, setClearingData] = useState(false);
 
+  React.useEffect(() => {
+    onExcelModalOpenChange?.(isActive && Boolean(excelPreview));
+  }, [isActive, excelPreview, onExcelModalOpenChange]);
+
   useHistoryLayer(
-    !readOnly && Boolean(pendingImport),
+    isActive && !readOnly && Boolean(pendingImport),
     () => {
       if (!importingData) setPendingImport(null);
     },
     { priority: 10 }
   );
   useHistoryLayer(
-    !readOnly && clearStep > 0,
+    isActive && !readOnly && clearStep > 0,
     () => {
       if (!clearingData) setClearStep(0);
     },
     { priority: 10 }
   );
   useHistoryLayer(
-    !readOnly && showAddYear,
+    isActive && !readOnly && showAddYear,
     () => {
       setShowAddYear(false);
       setYearError(null);
@@ -228,7 +275,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     { priority: 5 }
   );
   useHistoryLayer(
-    !readOnly && showAddSchool,
+    isActive && !readOnly && showAddSchool,
     () => {
       setShowAddSchool(false);
       setSchoolError(null);
@@ -236,7 +283,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     { priority: 5 }
   );
   useHistoryLayer(
-    !readOnly && editingSchoolId !== null,
+    isActive && !readOnly && editingSchoolId !== null,
     () => {
       setEditingSchoolId(null);
       setSchoolError(null);
@@ -982,6 +1029,79 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
 
             <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3.5">
+              {/* OneSignal Web Push registration */}
+              <div className="space-y-2.5 border-b border-slate-100 dark:border-[#3F3F42] pb-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 dark:text-[#F4F4F5]">
+                      Thông báo đẩy nhắc tiết (OneSignal)
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                      {!oneSignalStatus.configured
+                        ? 'Chưa cấu hình biến môi trường VITE_ONESIGNAL_APP_ID hoặc NEXT_PUBLIC_ONESIGNAL_APP_ID.'
+                        : oneSignalStatus.optedIn
+                        ? `Đã đăng ký thiết bị với OneSignal${
+                            oneSignalStatus.subscriptionId
+                              ? ` (${oneSignalStatus.subscriptionId.slice(0, 8)}…)`
+                              : ''
+                          }. Tự động nhắc trước 15 phút khi sắp vào tiết.`
+                        : 'Cấp quyền thông báo và đăng ký thiết bị này để nhận nhắc lịch trước 15 phút.'}
+                    </p>
+                  </div>
+                  {oneSignalStatus.optedIn && (
+                    <span className="inline-flex shrink-0 items-center rounded-lg bg-emerald-50 dark:bg-emerald-950/50 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      Đã đăng ký
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    disabled={enablingOneSignal}
+                    onClick={async () => {
+                      setEnablingOneSignal(true);
+                      try {
+                        const res = await enableOneSignalPush(authUser?.uid);
+                        setOneSignalStatus(res.status);
+                        setPermissionTick((t) => t + 1);
+                        onNotify(res.message);
+                      } finally {
+                        setEnablingOneSignal(false);
+                      }
+                    }}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    <BellRing className="h-4 w-4 shrink-0" />
+                    {enablingOneSignal ? 'Đang đăng ký thiết bị...' : 'Bật thông báo nhắc lịch'}
+                  </button>
+
+                  {oneSignalStatus.optedIn && (
+                    <button
+                      type="button"
+                      disabled={checkingUpcomingPush}
+                      onClick={async () => {
+                        setCheckingUpcomingPush(true);
+                        try {
+                          const res = await triggerUpcomingReminderCheck({
+                            sessions,
+                            schools,
+                            subscriptionId: oneSignalStatus.subscriptionId,
+                            externalUserId: authUser?.uid,
+                          });
+                          onNotify(res.message);
+                        } finally {
+                          setCheckingUpcomingPush(false);
+                        }
+                      }}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white/80 dark:bg-[#3A3A3C] px-3.5 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {checkingUpcomingPush ? 'Đang kiểm tra...' : 'Kiểm tra lịch 15 phút tới'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
               {/* Toggle: Enable morning reminder */}
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
