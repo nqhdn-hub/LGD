@@ -219,11 +219,11 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     onKeyDown={showStatusColumn ? handleSelectKeyDown : undefined}
                     className={`py-3 ${showStatusColumn ? 'px-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500' : 'px-2'} align-middle ${rowBorderClass}`}
                   >
-                    <div className={`min-w-0 flex flex-col gap-1.5 ${isOff ? 'opacity-55' : ''}`}>
+                    <div className={`min-w-0 flex flex-col ${showCourseInfo ? 'gap-0.5' : 'gap-1.5'} ${isOff ? 'opacity-55' : ''}`}>
                       {showCourseInfo ? (
                         <>
                           {/* Line 1 (Week View): Single-line Class Code · Truncated School */}
-                          <div className="flex items-center gap-1.5 min-w-0 leading-snug">
+                          <div className="flex items-center gap-1.5 min-w-0 leading-tight">
                             <span
                               className={`shrink-0 text-[14px] font-bold ${
                                 isOff
@@ -257,9 +257,9 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                           </div>
 
                           {/* Line 2 (Week View): Shift badge + Room + Conflict Badge */}
-                          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight">
                             <span
-                              className={`inline-block rounded px-1.5 py-[1px] text-[10px] font-semibold ${getShiftBadgeClass(
+                              className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold leading-tight ${getShiftBadgeClass(
                                 ses.shift,
                                 isOff
                               )}`}
