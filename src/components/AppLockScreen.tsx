@@ -4,6 +4,7 @@ import {
   Delete,
   Eye,
   EyeOff,
+  Fingerprint,
   KeyRound,
   Lock,
   Moon,
@@ -12,8 +13,10 @@ import {
 import type { AppLockConfig } from '../types/schedule';
 import {
   getAppLockModeLabel,
+  isBiometricReady,
   verifyAppLockCredential,
   verifyAppLockRecoveryCode,
+  verifyBiometricCredential,
 } from '../utils/appLock';
 
 interface AppLockScreenProps {
@@ -47,8 +50,10 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const [isVerifying, setIsVerifying] = useState(false);
 
   const verifyingRef = useRef(false);
+  const autoBiometricTriggeredRef = useRef(false);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const recoveryInputRef = useRef<HTMLInputElement>(null);
+  const biometricReady = isBiometricReady(config);
 
   const triggerError = useCallback((msg: string) => {
     setErrorMsg(msg);
@@ -129,6 +134,57 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [viewMode, isPinMode, handleDigitPress, handleBackspace]);
+
+  const handleBiometricUnlock = useCallback(
+    async (silentOnCancel = false) => {
+      if (verifyingRef.current || !biometricReady) return;
+      verifyingRef.current = true;
+      setIsVerifying(true);
+      setErrorMsg(null);
+      try {
+        const res = await verifyBiometricCredential();
+        if (res.ok) {
+          onUnlock();
+          return;
+        }
+        if (!silentOnCancel) {
+          if (res.cancelled) {
+            setErrorMsg(
+              isPinMode
+                ? 'Đã hủy quét vân tay. Vui lòng nhập mã PIN để mở khóa.'
+                : 'Đã hủy quét vân tay. Vui lòng nhập mật khẩu để mở khóa.'
+            );
+          } else if (res.message) {
+            setErrorMsg(res.message);
+          }
+        }
+      } finally {
+        verifyingRef.current = false;
+        setIsVerifying(false);
+      }
+    },
+    [biometricReady, isPinMode, onUnlock]
+  );
+
+  useEffect(() => {
+    if (!biometricReady || viewMode !== 'credential' || autoBiometricTriggeredRef.current) {
+      return;
+    }
+    const inIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+    if (inIframe) return;
+
+    autoBiometricTriggeredRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleBiometricUnlock(true);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [biometricReady, viewMode, handleBiometricUnlock]);
 
   useEffect(() => {
     if (viewMode === 'credential' && !isPinMode) {
@@ -341,6 +397,19 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 <Delete className="h-6 w-6" />
               </button>
             </div>
+
+            {biometricReady && (
+              <button
+                type="button"
+                disabled={isVerifying}
+                onClick={() => void handleBiometricUnlock(false)}
+                aria-label="Mở khóa bằng vân tay"
+                className="glass-panel mt-5 inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#2C2C2E]/80 px-5 text-xs font-semibold text-[#2563EB] dark:text-blue-400 shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 active:scale-95 disabled:opacity-50 transition-all cursor-pointer"
+              >
+                <Fingerprint className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>{isVerifying ? 'Đang xác thực...' : 'Mở khóa bằng vân tay'}</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -389,6 +458,19 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
             >
               {isVerifying ? 'Đang kiểm tra...' : 'Mở khóa'}
             </button>
+
+            {biometricReady && (
+              <button
+                type="button"
+                disabled={isVerifying}
+                onClick={() => void handleBiometricUnlock(false)}
+                aria-label="Mở khóa bằng vân tay"
+                className="glass-panel inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-white/75 dark:border-white/12 bg-white/80 dark:bg-[#2C2C2E]/80 px-4 text-xs font-semibold text-[#2563EB] dark:text-blue-400 shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 active:scale-[0.99] disabled:opacity-50 transition-all cursor-pointer"
+              >
+                <Fingerprint className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>{isVerifying ? 'Đang xác thực...' : 'Mở khóa bằng vân tay'}</span>
+              </button>
+            )}
 
             <div className="text-center">
               <button

@@ -59,6 +59,8 @@ import {
   isAppUnlockedInSession,
   markAppUnlockedForSession,
   regenerateAppLockRecoveryCode,
+  registerBiometricCredential,
+  saveBiometricCredentialId,
   saveStandaloneAppLock,
 } from './utils/appLock';
 import {
@@ -770,9 +772,15 @@ export default function App() {
 
   // App Lock handlers
   const handleSaveAppLock = useCallback((nextLock: AppLockConfig) => {
-    saveStandaloneAppLock(nextLock);
+    setData((prev) => {
+      const merged: AppLockConfig = {
+        ...nextLock,
+        ...(prev.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
+      };
+      saveStandaloneAppLock(merged);
+      return { ...prev, appLock: merged };
+    });
     markAppUnlockedForSession();
-    setData((prev) => ({ ...prev, appLock: nextLock }));
   }, []);
 
   const handleToggleAppLockEnabled = useCallback(
@@ -811,6 +819,53 @@ export default function App() {
           ? 'Đã bật tự động khóa khi rời app hoặc tải lại trang.'
           : 'Đã tắt tự động khóa khi chuyển ứng dụng.'
       );
+    },
+    [data.appLock, notify]
+  );
+
+  const handleToggleBiometric = useCallback(
+    async (enabled: boolean) => {
+      const current = data.appLock;
+      if (!current?.enabled) {
+        notify('Vui lòng bật khóa mã PIN / Mật khẩu trước.');
+        return;
+      }
+
+      if (!enabled) {
+        saveBiometricCredentialId(null);
+        const updated: AppLockConfig = {
+          ...current,
+          biometricEnabled: false,
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAppLock(updated);
+        setData((prev) => ({ ...prev, appLock: updated }));
+        notify('Đã tắt mở khóa bằng vân tay.');
+        return;
+      }
+
+      const result = await registerBiometricCredential();
+      if (!result.ok) {
+        saveBiometricCredentialId(null);
+        const updated: AppLockConfig = {
+          ...current,
+          biometricEnabled: false,
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAppLock(updated);
+        setData((prev) => ({ ...prev, appLock: updated }));
+        notify(result.message);
+        return;
+      }
+
+      const updated: AppLockConfig = {
+        ...current,
+        biometricEnabled: true,
+        updatedAt: new Date().toISOString(),
+      };
+      saveStandaloneAppLock(updated);
+      setData((prev) => ({ ...prev, appLock: updated }));
+      notify('Đã bật mở khóa bằng vân tay / sinh trắc học.');
     },
     [data.appLock, notify]
   );
@@ -1133,6 +1188,7 @@ export default function App() {
             appLock={data.appLock}
             onToggleAppLockEnabled={handleToggleAppLockEnabled}
             onToggleAutoLockOnLeave={handleToggleAutoLockOnLeave}
+            onToggleBiometric={handleToggleBiometric}
             onOpenPinSetup={(intent) => setPinSetupState({ open: true, intent })}
             onRegenerateRecoveryCode={() => {
               void handleRegenerateRecoveryCode();

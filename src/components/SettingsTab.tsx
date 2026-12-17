@@ -6,6 +6,7 @@ import {
   Cloud,
   Copy,
   Download,
+  Fingerprint,
   KeyRound,
   Lock,
   Pencil,
@@ -31,7 +32,7 @@ import {
   getSuggestedAcademicYears,
   parseAcademicYearInput,
 } from '../utils/academic';
-import { getAppLockModeLabel } from '../utils/appLock';
+import { getAppLockModeLabel, loadBiometricCredentialId } from '../utils/appLock';
 import { downloadScheduleICS } from '../utils/icsExport';
 import {
   DEFAULT_REMINDER_SETTINGS,
@@ -67,6 +68,7 @@ interface SettingsTabProps {
   appLock?: AppLockConfig;
   onToggleAppLockEnabled: (enabled: boolean) => void;
   onToggleAutoLockOnLeave: (autoLock: boolean) => void;
+  onToggleBiometric: (enabled: boolean) => Promise<void> | void;
   onOpenPinSetup: (intent: 'setup' | 'change') => void;
   onRegenerateRecoveryCode: () => void;
   onLockNow: () => void;
@@ -99,6 +101,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   appLock,
   onToggleAppLockEnabled,
   onToggleAutoLockOnLeave,
+  onToggleBiometric,
   onOpenPinSetup,
   onRegenerateRecoveryCode,
   onLockNow,
@@ -113,6 +116,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const activeReminder = reminder ?? DEFAULT_REMINDER_SETTINGS;
   const [testingReminder, setTestingReminder] = useState(false);
   const [permissionTick, setPermissionTick] = useState(0);
+  const [registeringBiometric, setRegisteringBiometric] = useState(false);
+  const biometricEnabled = Boolean(
+    appLock?.enabled && appLock?.biometricEnabled && loadBiometricCredentialId()
+  );
   const notificationPermission = useMemo(() => {
     void permissionTick;
     return getNotificationPermissionState();
@@ -379,6 +386,57 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <span
                   className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
                     (appLock ? appLock.autoLockOnLeave : true) ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Toggle: Biometric / Fingerprint unlock (WebAuthn) */}
+            <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Fingerprint
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    biometricEnabled
+                      ? 'text-[#2563EB] dark:text-blue-400'
+                      : 'text-slate-400 dark:text-[#A1A1AA]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-800 dark:text-[#F4F4F5]">
+                    Mở khóa bằng vân tay
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                    {!appLock?.enabled
+                      ? 'Chỉ khả dụng khi đã bật khóa bảo vệ bằng mã PIN hoặc Mật khẩu'
+                      : biometricEnabled
+                      ? 'Đang bật · Xác thực vân tay / sinh trắc học cục bộ trên thiết bị này'
+                      : 'Dùng vân tay hoặc Face ID để mở khóa nhanh kết hợp cùng mã PIN'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                disabled={!appLock?.enabled || registeringBiometric}
+                aria-checked={biometricEnabled}
+                aria-label="Bật hoặc tắt mở khóa bằng vân tay"
+                onClick={async () => {
+                  if (!appLock?.enabled || registeringBiometric) return;
+                  setRegisteringBiometric(true);
+                  try {
+                    await onToggleBiometric(!biometricEnabled);
+                  } finally {
+                    setRegisteringBiometric(false);
+                  }
+                }}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  biometricEnabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-[#3A3A3C]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                    biometricEnabled ? 'translate-x-6' : 'translate-x-1'
                   }`}
                 />
               </button>

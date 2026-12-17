@@ -77,6 +77,7 @@ export interface AppLockConfig {
   recoveryCodeHash: string;
   recoveryCodeSalt: string;
   autoLockOnLeave: boolean;
+  biometricEnabled?: boolean;
   updatedAt: string;
 }
 

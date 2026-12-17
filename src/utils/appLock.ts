@@ -2,6 +2,7 @@ import type { AppLockConfig, AppLockMode } from '../types/schedule';
 
 export const APP_LOCK_STORAGE_KEY = 'lgd_hung_app_lock_v1';
 export const APP_LOCK_SESSION_KEY = 'lgd_hung_app_unlocked_session';
+export const APP_LOCK_BIOMETRIC_CRED_KEY = 'lgd_hung_biometric_cred_v1';
 
 const RECOVERY_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -244,6 +245,9 @@ export function normalizeAppLockConfig(raw: unknown): AppLockConfig | undefined 
     recoveryCodeHash: obj.recoveryCodeHash,
     recoveryCodeSalt: obj.recoveryCodeSalt,
     autoLockOnLeave: obj.autoLockOnLeave !== false,
+    ...(obj.biometricEnabled !== undefined
+      ? { biometricEnabled: Boolean(obj.biometricEnabled) }
+      : {}),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
   };
 }
@@ -287,5 +291,198 @@ export function isAppUnlockedInSession(): boolean {
     return sessionStorage.getItem(APP_LOCK_SESSION_KEY) === '1';
   } catch {
     return false;
+  }
+}
+
+export const BIOMETRIC_UNSUPPORTED_MESSAGE =
+  'Thiết bị hoặc môi trường hiện tại chưa hỗ trợ vân tay, vui lòng mở app ở chế độ HTTPS / cài đặt PWA.';
+
+function arrayBufferToBase64Url(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToArrayBuffer(base64url: string): ArrayBuffer {
+  const padding = '='.repeat((4 - (base64url.length % 4)) % 4);
+  const base64 = (base64url + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const buffer = new ArrayBuffer(raw.length);
+  const view = new Uint8Array(buffer);
+  for (let i = 0; i < raw.length; i++) {
+    view[i] = raw.charCodeAt(i);
+  }
+  return buffer;
+}
+
+function createChallengeBuffer(byteLength = 32): ArrayBuffer {
+  const buffer = new ArrayBuffer(byteLength);
+  const view = new Uint8Array(buffer);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(view);
+  } else {
+    for (let i = 0; i < byteLength; i++) {
+      view[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return buffer;
+}
+
+export function loadBiometricCredentialId(): string | null {
+  try {
+    const val = localStorage.getItem(APP_LOCK_BIOMETRIC_CRED_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveBiometricCredentialId(credentialId?: string | null): void {
+  try {
+    if (!credentialId) {
+      localStorage.removeItem(APP_LOCK_BIOMETRIC_CRED_KEY);
+    } else {
+      localStorage.setItem(APP_LOCK_BIOMETRIC_CRED_KEY, credentialId);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function isBiometricReady(config?: AppLockConfig): boolean {
+  return Boolean(config?.enabled && config?.biometricEnabled && loadBiometricCredentialId());
+}
+
+export async function isBiometricPlatformAvailable(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (!window.isSecureContext) return false;
+  if (
+    !window.PublicKeyCredential ||
+    typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function'
+  ) {
+    return false;
+  }
+  if (!navigator.credentials || typeof navigator.credentials.create !== 'function') {
+    return false;
+  }
+  try {
+    return await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  } catch {
+    return false;
+  }
+}
+
+export async function registerBiometricCredential(): Promise<
+  | { ok: true; credentialId: string }
+  | { ok: false; message: string }
+> {
+  const available = await isBiometricPlatformAvailable();
+  if (!available) {
+    return { ok: false, message: BIOMETRIC_UNSUPPORTED_MESSAGE };
+  }
+
+  const inIframe = (() => {
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
+
+  try {
+    const userId = createChallengeBuffer(16);
+    const challenge = createChallengeBuffer(32);
+
+    const credential = (await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: {
+          name: 'LGD HUNG',
+        },
+        user: {
+          id: userId,
+          name: 'lgd-hung-local',
+          displayName: 'LGD HUNG',
+        },
+        pubKeyCredParams: [
+          { alg: -7, type: 'public-key' },
+          { alg: -257, type: 'public-key' },
+        ],
+        authenticatorSelection: {
+          authenticatorAttachment: 'platform',
+          userVerification: 'required',
+        },
+        timeout: 60000,
+        attestation: 'none',
+      },
+    })) as PublicKeyCredential | null;
+
+    if (!credential || !credential.rawId) {
+      return { ok: false, message: BIOMETRIC_UNSUPPORTED_MESSAGE };
+    }
+
+    const credentialId = arrayBufferToBase64Url(credential.rawId);
+    saveBiometricCredentialId(credentialId);
+    return { ok: true, credentialId };
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : '';
+    if (
+      inIframe ||
+      name === 'SecurityError' ||
+      name === 'NotSupportedError' ||
+      name === 'NotAllowedError'
+    ) {
+      return { ok: false, message: BIOMETRIC_UNSUPPORTED_MESSAGE };
+    }
+    return { ok: false, message: BIOMETRIC_UNSUPPORTED_MESSAGE };
+  }
+}
+
+export async function verifyBiometricCredential(): Promise<{
+  ok: boolean;
+  cancelled?: boolean;
+  message?: string;
+}> {
+  const credentialId = loadBiometricCredentialId();
+  if (!credentialId) {
+    return { ok: false, message: 'Chưa tìm thấy khóa vân tay trên thiết bị này.' };
+  }
+  if (
+    typeof window === 'undefined' ||
+    !window.PublicKeyCredential ||
+    !navigator.credentials ||
+    typeof navigator.credentials.get !== 'function'
+  ) {
+    return { ok: false, message: BIOMETRIC_UNSUPPORTED_MESSAGE };
+  }
+
+  try {
+    const assertion = (await navigator.credentials.get({
+      publicKey: {
+        challenge: createChallengeBuffer(32),
+        allowCredentials: [
+          {
+            id: base64UrlToArrayBuffer(credentialId),
+            type: 'public-key',
+          },
+        ],
+        userVerification: 'required',
+        timeout: 60000,
+      },
+    })) as PublicKeyCredential | null;
+
+    if (!assertion) {
+      return { ok: false, cancelled: true };
+    }
+    return { ok: true };
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : '';
+    if (name === 'AbortError' || name === 'NotAllowedError') {
+      return { ok: false, cancelled: true };
+    }
+    return { ok: false, message: BIOMETRIC_UNSUPPORTED_MESSAGE };
   }
 }
