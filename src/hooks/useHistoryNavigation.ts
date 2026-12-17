@@ -194,6 +194,9 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
     courseId: null,
   });
 
+  const isHandlingPopStateRef = useRef<boolean>(false);
+  const popstateGuardTimerRef = useRef<number | null>(null);
+
   if (prevLockedRef.current !== isLocked) {
     if (isLocked) {
       lockedBaseIndexRef.current = Math.max(1, browserIndexRef.current);
@@ -330,6 +333,27 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
     }
   }, [getDesiredStack]);
 
+  // Handle bfcache page restoration via pageshow (event.persisted) using replaceState
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && typeof window !== 'undefined' && window.history) {
+        const sessionId = sessionIdRef.current;
+        const desired = getDesiredStack();
+        const targetIndex = Math.max(1, desired.length - 1);
+        const desiredTopState = buildStateFromDesired(sessionId, targetIndex, desired[targetIndex]);
+        try {
+          window.history.replaceState(desiredTopState, '');
+          browserIndexRef.current = targetIndex;
+          lastTopStateRef.current = desiredTopState;
+        } catch {}
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [getDesiredStack]);
+
   const scheduleReconcile = useCallback(() => {
     if (exitingRef.current || reconcileQueuedRef.current) return;
     reconcileQueuedRef.current = true;
@@ -399,6 +423,15 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
       if (exitingRef.current) return;
+
+      isHandlingPopStateRef.current = true;
+      if (popstateGuardTimerRef.current !== null) {
+        window.clearTimeout(popstateGuardTimerRef.current);
+      }
+      popstateGuardTimerRef.current = window.setTimeout(() => {
+        isHandlingPopStateRef.current = false;
+        popstateGuardTimerRef.current = null;
+      }, 300);
 
       const sessionId = sessionIdRef.current;
       const incomingState = event.state;
@@ -582,8 +615,9 @@ export const HistoryNavigationProvider: React.FC<HistoryNavigationProviderProps>
       const had = layersRef.current.some((l) => l.id === id);
       if (!had) return;
       layersRef.current = layersRef.current.filter((l) => l.id !== id);
-      // Do NOT alter browser history when unmounting background components due to locking
-      if (!isLockedRef.current) {
+      // Do NOT alter browser history when unmounting background components due to locking,
+      // or if unmounting was triggered by a popstate back navigation event.
+      if (!isLockedRef.current && !isHandlingPopStateRef.current) {
         scheduleReconcile();
       }
     },

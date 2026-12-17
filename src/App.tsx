@@ -1700,9 +1700,9 @@ export default function App() {
               <Lock className="h-[18px] w-[18px]" />
             </button>
             {isReadOnlyViewer && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/15 px-2 py-1 text-[11px] font-semibold leading-none text-amber-800 dark:text-amber-300 whitespace-nowrap">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/15 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold leading-none text-amber-800 dark:text-amber-300 max-w-[95px] sm:max-w-none truncate whitespace-nowrap">
                 <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
-                Chế độ chỉ xem
+                <span className="truncate">Chế độ chỉ xem</span>
               </span>
             )}
           </div>
