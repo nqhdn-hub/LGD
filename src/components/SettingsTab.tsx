@@ -699,19 +699,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     </div>
                   ) : (
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="h-3 w-3 rounded-full shrink-0"
-                          style={{ backgroundColor: sc.color }}
-                        />
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 dark:text-[#F4F4F5] truncate">
-                            {sc.name}
-                          </p>
-                          <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA] tabular-nums">
-                            {usedCount > 0 ? `${usedCount} môn / buổi` : 'Chưa có dữ liệu'}
-                          </p>
-                        </div>
+                      <div className="min-w-0">
+                        <p
+                          className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5] truncate"
+                          style={{ color: sc.color }}
+                        >
+                          {sc.name}
+                        </p>
+                        <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA] tabular-nums">
+                          {usedCount > 0 ? `${usedCount} môn / buổi` : 'Chưa có dữ liệu'}
+                        </p>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button

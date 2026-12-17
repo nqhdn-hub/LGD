@@ -389,24 +389,24 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           >
             Tất cả trường
           </button>
-          {schools.map((sc) => (
-            <button
-              key={sc.id}
-              type="button"
-              onClick={() => setSchoolFilter(sc.id)}
-              className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                schoolFilter === sc.id
-                  ? 'bg-blue-600 text-white shadow-xs shadow-blue-600/25'
-                  : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
-              }`}
-            >
-              <span
-                className="h-2 w-2 rounded-full shrink-0"
-                style={{ backgroundColor: schoolFilter === sc.id ? '#FFFFFF' : sc.color }}
-              />
-              {sc.name.replace('Trường ', '')}
-            </button>
-          ))}
+          {schools.map((sc) => {
+            const isActive = schoolFilter === sc.id;
+            return (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => setSchoolFilter(sc.id)}
+                className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center ${
+                  isActive
+                    ? 'bg-[#2563EB] text-white shadow-xs shadow-blue-600/25'
+                    : 'bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md border border-white/75 dark:border-white/12 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85'
+                }`}
+                style={isActive ? undefined : { color: sc.color }}
+              >
+                {sc.name.replace('Trường ', '')}
+              </button>
+            );
+          })}
         </div>
 
         <div className="inline-grid grid-cols-3 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">

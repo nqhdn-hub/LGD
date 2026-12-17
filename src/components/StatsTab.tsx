@@ -530,12 +530,11 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                     className="odd:bg-white/85 even:bg-slate-100/75 dark:odd:bg-[#2C2C2E]/85 dark:even:bg-[#3A3A3C]/85"
                   >
                     <td className="py-3 pl-3.5 pr-2">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="min-w-0">
                         <span
-                          className="h-2.5 w-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: row.school.color }}
-                        />
-                        <span className="font-medium text-slate-800 dark:text-[#F4F4F5] truncate">
+                          className="block font-semibold text-slate-800 dark:text-[#F4F4F5] truncate"
+                          style={{ color: row.school.color }}
+                        >
                           {row.school.name}
                         </span>
                       </div>
@@ -893,20 +892,19 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                                 {group.uniqueSchools.length > 0 && (
                                   <>
                                     <span aria-hidden="true">·</span>
-                                    <span className="inline-flex items-center gap-1 min-w-0 truncate">
-                                      {group.uniqueSchools.map((sc) => (
-                                        <span
-                                          key={sc.id}
-                                          className="h-2 w-2 rounded-full shrink-0"
-                                          style={{ backgroundColor: sc.color }}
-                                          aria-hidden="true"
-                                        />
+                                    <span className="truncate">
+                                      {group.uniqueSchools.map((sc, idx) => (
+                                        <React.Fragment key={sc.id}>
+                                          {idx > 0 && (
+                                            <span className="text-slate-400 dark:text-[#A1A1AA]">
+                                              ,{' '}
+                                            </span>
+                                          )}
+                                          <span className="font-semibold" style={{ color: sc.color }}>
+                                            {sc.name.replace(/^Trường\s+/i, '')}
+                                          </span>
+                                        </React.Fragment>
                                       ))}
-                                      <span className="truncate">
-                                        {group.uniqueSchools
-                                          .map((sc) => sc.name.replace(/^Trường\s+/i, ''))
-                                          .join(', ')}
-                                      </span>
                                     </span>
                                   </>
                                 )}
@@ -984,11 +982,6 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                                     >
                                       <div className="min-w-0 flex-1">
                                         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-snug">
-                                          <span
-                                            className="h-2 w-2 rounded-full shrink-0"
-                                            style={{ backgroundColor: school?.color ?? '#2563EB' }}
-                                            aria-hidden="true"
-                                          />
                                           <span className="font-semibold text-slate-900 dark:text-[#F4F4F5]">
                                             {course.classCode}
                                           </span>
@@ -998,7 +991,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                                           >
                                             ·
                                           </span>
-                                          <span className="truncate text-slate-600 dark:text-[#A1A1AA]">
+                                          <span
+                                            className="truncate font-semibold text-slate-600 dark:text-[#A1A1AA]"
+                                            style={
+                                              school?.color ? { color: school.color } : undefined
+                                            }
+                                          >
                                             {shortSchool}
                                           </span>
                                           <span
