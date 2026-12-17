@@ -956,10 +956,10 @@ export default function App() {
         <div className="mx-auto flex h-full max-w-5xl items-center justify-between px-4 sm:px-6">
           <div className="min-w-0 leading-tight">
             <h1 className="text-[17px] font-bold tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap">
-              LGD HUNG
+              Lịch giảng dạy
             </h1>
             <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] -mt-0.5 whitespace-nowrap">
-              Lịch giảng dạy
+              HÙNG
             </p>
           </div>
 
