@@ -3,15 +3,28 @@ import { AlertTriangle, Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from '
 import type { AppLockConfig, AppLockMode } from '../types/schedule';
 import {
   createAppLockConfig,
+  generateRandomSalt,
   getAppLockModeLabel,
   normalizeRecoveryCode,
   regenerateAppLockRecoveryCode,
   verifyAppLockCredential,
   verifyAppLockRecoveryCode,
 } from '../utils/appLock';
+import {
+  deriveEncryptionKeyFromCredential,
+  ENCRYPTION_SALT_BYTES,
+  isWebCryptoAvailable,
+  PBKDF2_ITERATIONS,
+} from '../utils/cryptoStorage';
+import type { RamEncryptionSession } from '../utils/storage';
 import { BottomSheet } from './BottomSheet';
 
-export type PinSetupSheetIntent = 'setup' | 'change' | 'recovery_only' | 'change_recovery';
+export type PinSetupSheetIntent =
+  | 'setup'
+  | 'change'
+  | 'recovery_only'
+  | 'change_recovery'
+  | 'verify_enable';
 
 type RecoveryCreationMode = 'auto' | 'custom';
 
@@ -22,7 +35,14 @@ interface PinSetupSheetProps {
   initialRecoveryCode?: string;
   afterRecoveryUnlock?: boolean;
   onClose: () => void;
-  onSaveConfig: (config: AppLockConfig) => Promise<void> | void;
+  onSaveConfig: (
+    config: AppLockConfig,
+    ramSession?: RamEncryptionSession | null
+  ) => Promise<void> | void;
+  onVerifyEnable?: (
+    ramSession: RamEncryptionSession | null,
+    updatedConfig: AppLockConfig
+  ) => Promise<void> | void;
   onNotify: (msg: string) => void;
 }
 
@@ -51,6 +71,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
   afterRecoveryUnlock = false,
   onClose,
   onSaveConfig,
+  onVerifyEnable,
   onNotify,
 }) => {
   const wasOpenRef = useRef(false);
@@ -90,8 +111,9 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
     wasOpenRef.current = true;
 
     const needsVerification =
-      (intent === 'change' || intent === 'change_recovery') &&
-      Boolean(existingConfig?.enabled && existingConfig.credentialHash);
+      ((intent === 'change' || intent === 'change_recovery') &&
+        Boolean(existingConfig?.enabled && existingConfig.credentialHash)) ||
+      (intent === 'verify_enable' && Boolean(existingConfig?.credentialHash));
 
     setError(null);
     setIsSaving(false);
@@ -181,8 +203,33 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
         onNotify(msg);
         return;
       }
+      const matchedSecret = currentSecret;
       setCurrentSecret('');
       setRecoveryVerifyInput('');
+      if (intent === 'verify_enable') {
+        if (verifyMode === 'credential') {
+          let ramSession: RamEncryptionSession | null = null;
+          const salt =
+            existingConfig.encryptionSalt || generateRandomSalt(ENCRYPTION_SALT_BYTES);
+          const iterations = existingConfig.encryptionIterations || PBKDF2_ITERATIONS;
+          if (isWebCryptoAvailable()) {
+            const key = await deriveEncryptionKeyFromCredential(matchedSecret, salt, iterations);
+            ramSession = { key, salt, iterations };
+          }
+          const updatedConfig: AppLockConfig = {
+            ...existingConfig,
+            enabled: true,
+            encryptionSalt: salt,
+            encryptionIterations: iterations,
+            updatedAt: new Date().toISOString(),
+          };
+          await onVerifyEnable?.(ramSession, updatedConfig);
+          onClose();
+          return;
+        }
+        setStep('choose_new');
+        return;
+      }
       setStep(intent === 'change_recovery' ? 'choose_recovery' : 'choose_new');
     } catch {
       const msg = 'Không thể xác thực lúc này. Vui lòng thử lại.';
@@ -225,11 +272,22 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
         autoLockOnLeave,
         customRecoveryCode: recoveryMode === 'custom' ? customRecovery.trim() : undefined,
       });
-      await onSaveConfig(config);
+      let ramSession: RamEncryptionSession | null = null;
+      if (isWebCryptoAvailable()) {
+        const salt = config.encryptionSalt || generateRandomSalt(ENCRYPTION_SALT_BYTES);
+        const iterations = config.encryptionIterations || PBKDF2_ITERATIONS;
+        const key = await deriveEncryptionKeyFromCredential(secret, salt, iterations);
+        ramSession = { key, salt, iterations };
+      }
+      await onSaveConfig(config, ramSession);
+      setSecret('');
+      setConfirmSecret('');
+      setCustomRecovery('');
+      setConfirmCustomRecovery('');
       setGeneratedRecoveryCode(recoveryCode);
       setSavedRecoveryMode(recoveryMode);
       setStep('show_recovery');
-      onNotify(`Đã lưu mã khóa (${getAppLockModeLabel(mode)}) & mã khôi phục.`);
+      onNotify(`Đã lưu mã khóa (${getAppLockModeLabel(mode)}) & mã hóa dữ liệu cục bộ.`);
     } catch {
       const msg = 'Không thể lưu mã khóa lúc này. Vui lòng thử lại.';
       setError(msg);
@@ -413,7 +471,9 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
     step === 'show_recovery'
       ? 'Mã khôi phục dự phòng'
       : step === 'verify_current'
-      ? 'Xác nhận mã khóa hiện tại'
+      ? intent === 'verify_enable'
+        ? 'Xác nhận PIN để bật khóa & mã hóa'
+        : 'Xác nhận mã khóa hiện tại'
       : step === 'choose_recovery'
       ? 'Tạo lại / Đổi mã khôi phục'
       : existingConfig
@@ -424,10 +484,12 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
     step === 'show_recovery'
       ? 'Lưu lại mã này để mở khóa khi lỡ quên mã PIN'
       : step === 'verify_current'
-      ? 'Xác thực trước khi thay đổi khóa bảo vệ'
+      ? intent === 'verify_enable'
+        ? 'Nhập PIN hiện tại để tạo khóa mã hóa AES-GCM cho dữ liệu cục bộ'
+        : 'Xác thực trước khi thay đổi khóa bảo vệ'
       : step === 'choose_recovery'
       ? 'Chọn tạo mã ngẫu nhiên mới hoặc tự nhập mã khôi phục dễ nhớ'
-      : 'Bảo vệ lịch giảng dạy riêng tư trên thiết bị';
+      : 'Bảo vệ lịch giảng dạy riêng tư bằng AES-GCM trên thiết bị';
 
   return (
     <BottomSheet
@@ -774,8 +836,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             </div>
 
             <p className="text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
-              Mã PIN và mã khôi phục chỉ được lưu dưới dạng băm bảo mật{' '}
-              <strong className="text-slate-900 dark:text-[#F4F4F5]">SHA-256</strong> và đồng bộ an toàn (nếu đã đăng nhập Google). Hãy ghi nhớ hoặc sao chép mã này trước khi bấm <strong>Tôi đã lưu mã</strong>.
+              Mã PIN và mã khôi phục chỉ lưu dạng băm <strong className="text-slate-900 dark:text-[#F4F4F5]">SHA-256</strong>, còn dữ liệu lịch dạy cục bộ được mã hóa bằng <strong className="text-slate-900 dark:text-[#F4F4F5]">AES-GCM + PBKDF2</strong> với khóa chỉ giữ tạm trong RAM. Hãy ghi nhớ hoặc sao chép mã này trước khi bấm <strong>Tôi đã lưu mã</strong>.
             </p>
           </div>
         </div>

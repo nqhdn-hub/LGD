@@ -140,6 +140,9 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
     <BottomSheet
       open={open}
       onClose={onClose}
+      historyPriority={5}
+      zIndexClass="z-[52]"
+      disableEscape={confirmDelete}
       title={session.courseName}
       subtitle={`${session.classCode} · ${school?.name ?? ''}${
         session.scheduleType === 'fixed' ? ' · Cố định' : ' · Thỉnh giảng'

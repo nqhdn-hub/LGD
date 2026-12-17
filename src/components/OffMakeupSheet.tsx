@@ -92,6 +92,8 @@ export const OffMakeupSheet: React.FC<OffMakeupSheetProps> = ({
     <BottomSheet
       open={open}
       onClose={onClose}
+      historyPriority={8}
+      zIndexClass="z-[55]"
       title="Nghỉ / Dời buổi dạy"
       subtitle={`${session.classCode} · ${session.courseName} (${formatDateWithDay(session.date)})`}
       footer={

@@ -40,16 +40,22 @@ import {
 } from './utils/scheduleEngine';
 import { type User } from 'firebase/auth';
 import {
+  clearStoredScheduleData,
   createEmptyAppData,
   formatMergeSummaryMessage,
   hasStoredLocalData,
+  isLocalDataEncrypted,
+  loadAndDecryptLocalAppData,
   loadAppData,
   loadPersistedUIState,
   mergeBackupData,
-  saveAppData,
+  saveAppDataAuto,
+  saveAppDataStrict,
   savePersistedUIState,
   THEME_KEY,
+  type RamEncryptionSession,
 } from './utils/storage';
+import { isWebCryptoAvailable } from './utils/cryptoStorage';
 import { mergeValidExcelRows } from './utils/excelImport';
 import { isFirebaseConfigured } from './firebase';
 import {
@@ -76,7 +82,7 @@ import {
   subscribeUserScheduleDoc,
   syncUserScheduleNow,
 } from './utils/cloudSync';
-import { detectConflicts, type ScheduleConflict } from './utils/conflicts';
+import { detectConflicts, getDayConflictingSessions, type ScheduleConflict } from './utils/conflicts';
 import {
   clearAppHiddenTimestamp,
   clearAppUnlockedForSession,
@@ -103,6 +109,7 @@ import { AppLockScreen } from './components/AppLockScreen';
 import { ConflictWarningSheet } from './components/ConflictWarningSheet';
 import { CourseFormSheet } from './components/CourseFormSheet';
 import { CoursesTab } from './components/CoursesTab';
+import { DayConflictsSheet } from './components/DayConflictsSheet';
 import { EditSessionSheet } from './components/EditSessionSheet';
 import { OffMakeupSheet } from './components/OffMakeupSheet';
 import { PinSetupSheet, type PinSetupSheetIntent } from './components/PinSetupSheet';
@@ -114,11 +121,36 @@ import { StatsTab } from './components/StatsTab';
 
 export default function App() {
   const initialHadLocalRef = React.useRef<boolean>(hasStoredLocalData());
+  const initialEncryptedRef = React.useRef<boolean>(isLocalDataEncrypted());
   const initialUIStateRef = React.useRef(loadPersistedUIState());
-  const [data, setData] = useState<AppData>(() => loadAppData());
-  const [isLocked, setIsLocked] = useState<boolean>(() => evaluateAutoLockOnMount(data.appLock));
+  const initialSetupRef = React.useRef<{
+    stateData: AppData;
+    locked: boolean;
+    unlockedLocal: boolean;
+  } | null>(null);
+  if (!initialSetupRef.current) {
+    const loaded = loadAppData();
+    const shouldLock = evaluateAutoLockOnMount(loaded.appLock, initialEncryptedRef.current);
+    const stateData: AppData = shouldLock
+      ? {
+          ...createEmptyAppData(),
+          ...(loaded.appLock ? { appLock: loaded.appLock } : {}),
+          ...(loaded.reminder ? { reminder: loaded.reminder } : {}),
+        }
+      : loaded;
+    initialSetupRef.current = {
+      stateData,
+      locked: shouldLock,
+      unlockedLocal: !shouldLock && !initialEncryptedRef.current,
+    };
+  }
+  const [data, setData] = useState<AppData>(() => initialSetupRef.current!.stateData);
+  const [isLocked, setIsLocked] = useState<boolean>(() => initialSetupRef.current!.locked);
   const isLockedRef = React.useRef<boolean>(isLocked);
   isLockedRef.current = isLocked;
+  const ramSessionRef = React.useRef<RamEncryptionSession | null>(null);
+  const hasUnlockedLocalDataRef = React.useRef<boolean>(initialSetupRef.current.unlockedLocal);
+  const recoveryForceDisableLockRef = React.useRef<boolean>(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(() => isFirebaseConfigured);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
@@ -257,12 +289,21 @@ export default function App() {
   // Clear stale restored selectedCourseId only after authoritative course data is available
   useEffect(() => {
     if (!selectedCourseId) return;
+    if (isLocked && data.appLock?.enabled) return;
+    if (!hasUnlockedLocalDataRef.current && accessMode !== 'viewer') return;
     if (accessMode === 'checking') return;
     if (accessMode === 'viewer' && viewerData === null) return;
     if (!activeData.courses.some((c) => c.id === selectedCourseId)) {
       setSelectedCourseId(null);
     }
-  }, [selectedCourseId, accessMode, viewerData, activeData.courses]);
+  }, [
+    selectedCourseId,
+    isLocked,
+    data.appLock?.enabled,
+    accessMode,
+    viewerData,
+    activeData.courses,
+  ]);
 
   // Dark / Light mode synced with localStorage
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -388,6 +429,7 @@ export default function App() {
     const uid = authUser?.uid;
     if (!isFirebaseConfigured || !uid) return;
     if (accessMode === 'checking' || accessMode === 'local') return;
+    if (isLocked && data.appLock?.enabled) return;
 
     if (accessMode === 'viewer') {
       if (!viewerOwnerUid) return;
@@ -437,6 +479,7 @@ export default function App() {
 
     const unsubscribe = subscribeUserScheduleDoc(uid, {
       onRemoteData: (remoteData, remoteHash, syncedAt) => {
+        if (isLockedRef.current || !hasUnlockedLocalDataRef.current) return;
         setSyncError(null);
         setIsSyncing(false);
         setLastSyncedAt(syncedAt);
@@ -444,10 +487,28 @@ export default function App() {
         const currentHash = computeAppDataHash(current);
         lastCloudHashRef.current = remoteHash;
         if (remoteHash !== currentHash) {
-          const mergedAppLock = remoteData.appLock
+          const keepLocalAppLock =
+            recoveryForceDisableLockRef.current ||
+            Boolean(
+              ramSessionRef.current &&
+                current.appLock?.enabled &&
+                remoteData.appLock?.enabled &&
+                remoteData.appLock.credentialHash !== current.appLock.credentialHash
+            );
+          const mergedAppLock = keepLocalAppLock
+            ? current.appLock
+            : remoteData.appLock
             ? {
                 ...remoteData.appLock,
                 ...(current.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
+                ...(!remoteData.appLock.encryptionSalt &&
+                ramSessionRef.current &&
+                remoteData.appLock.credentialHash === current.appLock?.credentialHash
+                  ? {
+                      encryptionSalt: ramSessionRef.current.salt,
+                      encryptionIterations: ramSessionRef.current.iterations,
+                    }
+                  : {}),
               }
             : current.appLock;
           const merged: AppData = {
@@ -460,7 +521,7 @@ export default function App() {
               : {}),
           };
           setData(merged);
-          saveAppData(merged);
+          void saveAppDataAuto(merged, ramSessionRef.current);
         }
       },
       onSyncedAt: (syncedAt) => {
@@ -469,6 +530,10 @@ export default function App() {
         setLastSyncedAt(syncedAt);
       },
       onServerDocMissing: () => {
+        if (isLockedRef.current || !hasUnlockedLocalDataRef.current) {
+          setIsSyncing(false);
+          return;
+        }
         if (migratedUidsRef.current.has(uid)) {
           setIsSyncing(false);
           return;
@@ -509,11 +574,14 @@ export default function App() {
     return () => {
       unsubscribe();
     };
-  }, [authUser?.uid, accessMode, viewerOwnerUid, notify]);
+  }, [authUser?.uid, accessMode, viewerOwnerUid, isLocked, Boolean(data.appLock?.enabled), notify]);
 
   // Persist app data locally on every change (offline-first) and debounce-sync when signed in as owner/personal
   useEffect(() => {
-    saveAppData(data);
+    if (!hasUnlockedLocalDataRef.current || isLockedRef.current) {
+      return;
+    }
+    void saveAppDataAuto(data, ramSessionRef.current);
 
     const uid = authUser?.uid;
     if (
@@ -651,7 +719,7 @@ export default function App() {
             : {}),
         };
         setData(merged);
-        saveAppData(merged);
+        void saveAppDataAuto(merged, ramSessionRef.current);
       }
       notify('Đã đồng bộ dữ liệu với Google Cloud.');
     } catch (err) {
@@ -723,6 +791,28 @@ export default function App() {
     [isOwnerSession, authUser?.uid, notify]
   );
 
+  const wipeRamEncryptionKey = useCallback(() => {
+    ramSessionRef.current = null;
+  }, []);
+
+  const lockAppAndWipeMemory = useCallback(() => {
+    wipeRamEncryptionKey();
+    hasUnlockedLocalDataRef.current = false;
+    isLockedRef.current = true;
+    clearAppUnlockedForSession();
+    clearAppHiddenTimestamp();
+    setIsLocked(true);
+    setData((prev) => {
+      const stripped: AppData = {
+        ...createEmptyAppData(),
+        ...(prev.appLock ? { appLock: prev.appLock } : {}),
+        ...(prev.reminder ? { reminder: prev.reminder } : {}),
+      };
+      latestDataRef.current = stripped;
+      return stripped;
+    });
+  }, [wipeRamEncryptionKey]);
+
   // Auto-lock after 1-minute grace period using lgd_last_hidden_at timestamp (no background timers)
   useEffect(() => {
     const lock = data.appLock;
@@ -741,7 +831,7 @@ export default function App() {
     const checkResumeLock = () => {
       const shouldLock = evaluateAutoLockOnResume(lock, isLockedRef.current);
       if (shouldLock && !isLockedRef.current) {
-        setIsLocked(true);
+        lockAppAndWipeMemory();
       }
     };
 
@@ -761,13 +851,17 @@ export default function App() {
       window.removeEventListener('pagehide', recordHidden);
       window.removeEventListener('pageshow', checkResumeLock);
     };
-  }, [data.appLock]);
+  }, [data.appLock, lockAppAndWipeMemory]);
 
   // PWA background wakeup resilience: refresh today's date & perform lightweight sync check (no re-auth)
   useEffect(() => {
     const handleAppResume = (persistedRestore: boolean) => {
       const freshToday = getTodayISO();
       setTodayISO((prev) => (prev === freshToday ? prev : freshToday));
+
+      if (isLockedRef.current || !hasUnlockedLocalDataRef.current) {
+        return;
+      }
 
       const uid = authUser?.uid;
       if (
@@ -833,9 +927,11 @@ export default function App() {
     };
   }, [authUser?.uid, accessMode, viewerOwnerUid]);
 
-  // Morning schedule reminder: sync state to Service Worker + run foreground/wakeup checks (only for device owner, never viewer)
+  // Morning schedule reminder: sync state to Service Worker + run foreground/wakeup checks (only for device owner when unlocked)
   useEffect(() => {
-    if (isReadOnlyViewer) return;
+    if (isReadOnlyViewer || !hasUnlockedLocalDataRef.current || (isLocked && data.appLock?.enabled)) {
+      return;
+    }
     const reminder = data.reminder ?? DEFAULT_REMINDER_SETTINGS;
     void syncReminderStateToServiceWorker(reminder, data.schools, data.sessions);
 
@@ -874,9 +970,10 @@ export default function App() {
       window.removeEventListener('pageshow', onPageShow);
       sw?.removeEventListener('message', onSwMessage);
     };
-  }, [isReadOnlyViewer, data.reminder, data.schools, data.sessions]);
+  }, [isReadOnlyViewer, isLocked, Boolean(data.appLock?.enabled), data.reminder, data.schools, data.sessions]);
 
   // Sheets / Modals state
+  const [conflictModalDate, setConflictModalDate] = useState<string | null>(null);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [offMakeupSessionId, setOffMakeupSessionId] = useState<string | null>(null);
   const [courseFormOpen, setCourseFormOpen] = useState(false);
@@ -895,6 +992,25 @@ export default function App() {
     recoveryCode?: string;
     afterRecoveryUnlock?: boolean;
   }>({ open: false, intent: 'setup' });
+
+  const dayConflictingSessions = useMemo(() => {
+    if (!conflictModalDate) return [];
+    const daySessions = activeData.sessions.filter((s) => s.date === conflictModalDate);
+    return getDayConflictingSessions(daySessions);
+  }, [conflictModalDate, activeData.sessions]);
+
+  // Auto-close conflict list modal once the selected date no longer has >= 2 conflicting sessions
+  useEffect(() => {
+    if (conflictModalDate && dayConflictingSessions.length < 2) {
+      setConflictModalDate(null);
+    }
+  }, [conflictModalDate, dayConflictingSessions.length]);
+
+  useEffect(() => {
+    if (conflictModalDate && (activeTab !== 'schedule' || calendarMode !== 'month')) {
+      setConflictModalDate(null);
+    }
+  }, [conflictModalDate, activeTab, calendarMode]);
 
   // Close any open edit sheets when switching into read-only viewer mode
   useEffect(() => {
@@ -1407,7 +1523,9 @@ export default function App() {
 
   // App Lock handlers
   const handleSaveAppLock = useCallback(
-    async (nextLock: AppLockConfig) => {
+    async (nextLock: AppLockConfig, ramSession?: RamEncryptionSession | null) => {
+      const targetRamSession =
+        ramSession !== undefined ? ramSession : ramSessionRef.current;
       const prev = latestDataRef.current;
       const mergedLock: AppLockConfig = {
         ...nextLock,
@@ -1417,8 +1535,12 @@ export default function App() {
         ...prev,
         appLock: mergedLock,
       };
-      saveStandaloneAppLock(mergedLock);
-      saveAppData(nextData);
+      // Atomic commit: encrypt & write STORAGE_KEY strictly first; if it fails, old key/data remain intact
+      await saveAppDataStrict(nextData, targetRamSession);
+      ramSessionRef.current = targetRamSession;
+      recoveryForceDisableLockRef.current = false;
+      hasUnlockedLocalDataRef.current = true;
+      latestDataRef.current = nextData;
       setData(nextData);
       markAppUnlockedForSession();
 
@@ -1444,6 +1566,30 @@ export default function App() {
     [authUser?.uid, accessMode]
   );
 
+  const handleVerifyEnableAppLock = useCallback(
+    async (ramSession: RamEncryptionSession | null, updatedConfig: AppLockConfig) => {
+      const prev = latestDataRef.current;
+      const mergedLock: AppLockConfig = {
+        ...updatedConfig,
+        enabled: true,
+        ...(prev.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
+      };
+      const nextData: AppData = {
+        ...prev,
+        appLock: mergedLock,
+      };
+      await saveAppDataStrict(nextData, ramSession);
+      ramSessionRef.current = ramSession;
+      recoveryForceDisableLockRef.current = false;
+      hasUnlockedLocalDataRef.current = true;
+      latestDataRef.current = nextData;
+      setData(nextData);
+      markAppUnlockedForSession();
+      notify('Đã bật khóa bảo vệ và mã hóa dữ liệu cục bộ.');
+    },
+    [notify]
+  );
+
   const handleToggleAppLockEnabled = useCallback(
     (enabled: boolean) => {
       const current = data.appLock;
@@ -1452,16 +1598,32 @@ export default function App() {
         return;
       }
       if (!current) return;
+      if (enabled) {
+        if (isWebCryptoAvailable() && !ramSessionRef.current) {
+          setPinSetupState({ open: true, intent: 'verify_enable' });
+          return;
+        }
+        const updated: AppLockConfig = {
+          ...current,
+          enabled: true,
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAppLock(updated);
+        setData((prev) => ({ ...prev, appLock: updated }));
+        notify('Đã bật khóa bảo vệ ứng dụng.');
+        return;
+      }
+      wipeRamEncryptionKey();
       const updated: AppLockConfig = {
         ...current,
-        enabled,
+        enabled: false,
         updatedAt: new Date().toISOString(),
       };
       saveStandaloneAppLock(updated);
       setData((prev) => ({ ...prev, appLock: updated }));
-      notify(enabled ? 'Đã bật khóa bảo vệ ứng dụng.' : 'Đã tạm tắt khóa ứng dụng.');
+      notify('Đã tạm tắt khóa ứng dụng.');
     },
-    [data.appLock, notify]
+    [data.appLock, notify, wipeRamEncryptionKey]
   );
 
   const handleToggleAutoLockOnLeave = useCallback(
@@ -1541,16 +1703,12 @@ export default function App() {
 
   const handleLockNow = useCallback(() => {
     if (!data.appLock?.enabled) return;
-    clearAppUnlockedForSession();
-    clearAppHiddenTimestamp();
-    setIsLocked(true);
-  }, [data.appLock]);
+    lockAppAndWipeMemory();
+  }, [data.appLock, lockAppAndWipeMemory]);
 
   const handleHeaderLockClick = useCallback(() => {
     if (data.appLock?.enabled) {
-      clearAppUnlockedForSession();
-      clearAppHiddenTimestamp();
-      setIsLocked(true);
+      lockAppAndWipeMemory();
       return;
     }
     if (isReadOnlyViewer) {
@@ -1568,35 +1726,127 @@ export default function App() {
         .getElementById('security-app-lock')
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
-  }, [data.appLock, isReadOnlyViewer, notify]);
+  }, [data.appLock, isReadOnlyViewer, lockAppAndWipeMemory, notify]);
 
-  const handleUnlockApp = useCallback(() => {
-    markAppUnlockedForSession();
-    clearAppHiddenTimestamp();
-    setIsLocked(false);
-  }, []);
+  const handleUnlockApp = useCallback(
+    async (ramSession: RamEncryptionSession | null): Promise<boolean> => {
+      if (isWebCryptoAvailable()) {
+        if (!ramSession) {
+          return false;
+        }
+        const res = await loadAndDecryptLocalAppData(ramSession.key);
+        if (res.status === 'decrypt_failed') {
+          wipeRamEncryptionKey();
+          return false;
+        }
+
+        const loadedData = res.data;
+        const needsSaltPatch = Boolean(
+          loadedData.appLock &&
+            (!loadedData.appLock.encryptionSalt || !loadedData.appLock.encryptionIterations)
+        );
+        const patchedLock = loadedData.appLock
+          ? {
+              ...loadedData.appLock,
+              encryptionSalt: loadedData.appLock.encryptionSalt || ramSession.salt,
+              encryptionIterations:
+                loadedData.appLock.encryptionIterations || ramSession.iterations,
+            }
+          : loadedData.appLock;
+        const nextData: AppData = patchedLock
+          ? { ...loadedData, appLock: patchedLock }
+          : loadedData;
+
+        ramSessionRef.current = ramSession;
+        hasUnlockedLocalDataRef.current = true;
+        isLockedRef.current = false;
+        latestDataRef.current = nextData;
+
+        if (
+          res.status === 'migrated_plain' ||
+          needsSaltPatch ||
+          (res.status === 'empty' && !isLocalDataEncrypted())
+        ) {
+          if (nextData.appLock) {
+            saveStandaloneAppLock(nextData.appLock);
+          }
+          await saveAppDataAuto(nextData, ramSession);
+        }
+
+        setData(nextData);
+        markAppUnlockedForSession();
+        clearAppHiddenTimestamp();
+        setIsLocked(false);
+        return true;
+      }
+
+      if (isLocalDataEncrypted()) {
+        return false;
+      }
+      const plain = loadAppData();
+      ramSessionRef.current = null;
+      hasUnlockedLocalDataRef.current = true;
+      isLockedRef.current = false;
+      latestDataRef.current = plain;
+      setData(plain);
+      markAppUnlockedForSession();
+      clearAppHiddenTimestamp();
+      setIsLocked(false);
+      return true;
+    },
+    [wipeRamEncryptionKey]
+  );
 
   const handleRecoverUnlock = useCallback(() => {
+    wipeRamEncryptionKey();
+    recoveryForceDisableLockRef.current = true;
+    const wasEncrypted = isLocalDataEncrypted();
+    const baseData = wasEncrypted ? createEmptyAppData() : loadAppData();
+    if (wasEncrypted) {
+      clearStoredScheduleData();
+    }
+
+    const prev = latestDataRef.current;
+    const nextAppLock: AppLockConfig | undefined = prev.appLock
+      ? {
+          ...prev.appLock,
+          enabled: false,
+          updatedAt: new Date().toISOString(),
+        }
+      : undefined;
+    if (nextAppLock) {
+      saveStandaloneAppLock(nextAppLock);
+    }
+    const nextData: AppData = {
+      ...baseData,
+      ...(nextAppLock ? { appLock: nextAppLock } : {}),
+      ...(prev.reminder ? { reminder: prev.reminder } : {}),
+    };
+
+    hasUnlockedLocalDataRef.current = true;
+    isLockedRef.current = false;
+    latestDataRef.current = nextData;
+    lastCloudHashRef.current = null;
+    void saveAppDataAuto(nextData, null);
+    setData(nextData);
     markAppUnlockedForSession();
     clearAppHiddenTimestamp();
-    setData((prev) => {
-      if (!prev.appLock) return prev;
-      const updated: AppLockConfig = {
-        ...prev.appLock,
-        enabled: false,
-        updatedAt: new Date().toISOString(),
-      };
-      saveStandaloneAppLock(updated);
-      return { ...prev, appLock: updated };
-    });
     setIsLocked(false);
     setPinSetupState({
       open: true,
       intent: 'setup',
       afterRecoveryUnlock: true,
     });
-    notify('Đã mở khóa bằng mã khôi phục. Dữ liệu lịch dạy được giữ nguyên.');
-  }, [notify]);
+    if (wasEncrypted) {
+      notify(
+        isFirebaseConfigured && authUser?.uid && accessMode !== 'viewer'
+          ? 'Đã mở khóa bằng mã khôi phục. Đang đồng bộ lại dữ liệu từ Google Cloud...'
+          : 'Đã mở khóa bằng mã khôi phục. Dữ liệu mã hóa theo PIN cũ đã được đặt lại.'
+      );
+    } else {
+      notify('Đã mở khóa bằng mã khôi phục. Dữ liệu lịch dạy được giữ nguyên.');
+    }
+  }, [accessMode, authUser?.uid, notify, wipeRamEncryptionKey]);
 
   // Morning Reminder handlers
   const handleToggleReminderEnabled = useCallback(
@@ -1850,6 +2100,7 @@ export default function App() {
                 sessions={activeData.sessions}
                 availableAcademicYears={availableAcademicYears}
                 onSelectSession={(ses) => setEditingSessionId(ses.id)}
+                onOpenDayConflicts={(dateISO) => setConflictModalDate(dateISO)}
                 onOpenQuickAdd={(prefillDate) => {
                   if (isReadOnlyViewer) return;
                   setStandalonePrefillDate(prefillDate);
@@ -1956,7 +2207,7 @@ export default function App() {
                   if (isReadOnlyViewer) return null;
                   suppressAutoLockRef.current = false;
                   const { mergedData, stats } = mergeBackupData(latestDataRef.current, incomingData);
-                  saveAppData(mergedData);
+                  void saveAppDataAuto(mergedData, ramSessionRef.current);
                   setData(mergedData);
                   setSelectedCourseId(null);
 
@@ -2001,7 +2252,7 @@ export default function App() {
                     return result;
                   }
 
-                  saveAppData(result.mergedData);
+                  void saveAppDataAuto(result.mergedData, ramSessionRef.current);
                   setData(result.mergedData);
                   setSelectedCourseId(null);
 
@@ -2050,7 +2301,7 @@ export default function App() {
                     sessions: [],
                     academicYears: [],
                   };
-                  saveAppData(nextData);
+                  void saveAppDataAuto(nextData, ramSessionRef.current);
                   setData(nextData);
                   setSelectedCourseId(null);
                   setCourseYearFilter('all');
@@ -2190,6 +2441,25 @@ export default function App() {
       )}
 
       {/* Sheets / Modals */}
+      <DayConflictsSheet
+        open={Boolean(conflictModalDate) && dayConflictingSessions.length >= 2}
+        date={conflictModalDate}
+        sessions={dayConflictingSessions}
+        allSessions={activeData.sessions}
+        schools={activeData.schools}
+        courses={activeData.courses}
+        onClose={() => setConflictModalDate(null)}
+        onEditSession={(ses) => {
+          if (isReadOnlyViewer) return;
+          setEditingSessionId(ses.id);
+        }}
+        onDeleteSession={handleDeleteSession}
+        readOnly={isReadOnlyViewer}
+        hasUpperOverlay={
+          Boolean(editingSession) || Boolean(offMakeupSession) || Boolean(pendingConflict)
+        }
+      />
+
       <EditSessionSheet
         open={!!editingSession}
         onClose={() => setEditingSessionId(null)}
@@ -2272,6 +2542,7 @@ export default function App() {
             afterRecoveryUnlock={pinSetupState.afterRecoveryUnlock}
             onClose={() => setPinSetupState((s) => ({ ...s, open: false }))}
             onSaveConfig={handleSaveAppLock}
+            onVerifyEnable={handleVerifyEnableAppLock}
             onNotify={notify}
           />
         </>

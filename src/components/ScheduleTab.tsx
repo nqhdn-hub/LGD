@@ -18,6 +18,7 @@ import {
   getShiftBadgeClass,
   getShiftDotColor,
 } from '../utils/periods';
+import { getDayConflictingSessions } from '../utils/conflicts';
 import { SessionCard } from './SessionCard';
 import { SessionTable } from './SessionTable';
 
@@ -35,6 +36,7 @@ interface ScheduleTabProps {
   sessions: TeachingSession[];
   availableAcademicYears: string[];
   onSelectSession: (session: TeachingSession) => void;
+  onOpenDayConflicts: (dateISO: string) => void;
   onOpenQuickAdd: (prefillDate?: string) => void;
   onOpenCreateCourse: () => void;
   onOpenSettings: () => void;
@@ -57,6 +59,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   sessions,
   availableAcademicYears,
   onSelectSession,
+  onOpenDayConflicts,
   onOpenQuickAdd,
   onOpenCreateCourse,
   onOpenSettings,
@@ -102,6 +105,10 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const selectedDaySessions = useMemo(
     () => sessionsByDate.get(selectedDate) ?? [],
     [sessionsByDate, selectedDate]
+  );
+  const selectedDayConflicts = useMemo(
+    () => getDayConflictingSessions(selectedDaySessions),
+    [selectedDaySessions]
   );
 
   const renderSessionCard = (session: TeachingSession, highlightUpcoming = false) => {
@@ -363,16 +370,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               <div className="grid grid-cols-7">
                 {monthGrid.map((cell, idx) => {
                   const daySessions = sessionsByDate.get(cell.date) ?? [];
-                  const activeSessions = daySessions.filter((s) => s.status !== 'off');
-                  const hasDayConflict = activeSessions.some((s, sIdx) => {
-                    return activeSessions.some((other, oIdx) => {
-                      if (oIdx === sIdx) return false;
-                      const periodOverlap =
-                        s.startPeriod <= other.endPeriod && s.endPeriod >= other.startPeriod;
-                      const timeOverlap = s.startTime < other.endTime && s.endTime > other.startTime;
-                      return periodOverlap || timeOverlap;
-                    });
-                  });
+                  const conflictingSessions = getDayConflictingSessions(daySessions);
+                  const conflictingIds = new Set(conflictingSessions.map((s) => s.id));
+                  const hasDayConflict = conflictingSessions.length >= 2;
 
                   const isToday = cell.date === todayISO;
                   const isSelected = cell.date === selectedDate;
@@ -385,11 +385,29 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                       key={cell.date}
                       role="button"
                       tabIndex={0}
-                      onClick={() => onSelectedDateChange(cell.date)}
+                      title={
+                        hasDayConflict
+                          ? `Ngày ${formatShortDate(cell.date)} có ${conflictingSessions.length} buổi trùng lịch — Chạm để xem danh sách`
+                          : undefined
+                      }
+                      aria-label={
+                        hasDayConflict
+                          ? `Ngày ${formatShortDate(cell.date)}, có ${conflictingSessions.length} buổi trùng lịch, chạm để mở danh sách`
+                          : undefined
+                      }
+                      onClick={() => {
+                        onSelectedDateChange(cell.date);
+                        if (hasDayConflict) {
+                          onOpenDayConflicts(cell.date);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                           e.preventDefault();
                           onSelectedDateChange(cell.date);
+                          if (hasDayConflict) {
+                            onOpenDayConflicts(cell.date);
+                          }
                         }
                       }}
                       className={`min-h-[82px] sm:min-h-[96px] p-1 flex flex-col items-stretch text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
@@ -451,34 +469,46 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                               key={slotShift}
                               className="min-h-[20px] sm:min-h-[22px] flex flex-col gap-0.5 w-full min-w-0"
                             >
-                              {slotSessions.map((ses) => (
-                                <button
-                                  key={ses.id}
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSelectSession(ses);
-                                  }}
-                                  aria-label={
-                                    readOnly
-                                      ? `Xem chi tiết buổi dạy ${ses.classCode} — ${ses.courseName}`
-                                      : `Chỉnh sửa buổi dạy ${ses.classCode} — ${ses.courseName}`
-                                  }
-                                  className={`h-[20px] sm:h-[22px] w-full rounded px-0.5 flex items-center justify-center text-center text-[10.5px] sm:text-[11.5px] font-semibold leading-none tracking-tight cursor-pointer transition-all hover:brightness-95 dark:hover:brightness-110 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${getShiftBadgeClass(
-                                    ses.shift,
-                                    ses.status === 'off'
-                                  )} ${!cell.inCurrentMonth ? 'opacity-50' : ''}`}
-                                  title={
-                                    readOnly
-                                      ? `Chạm để xem: ${ses.classCode} — ${ses.courseName}`
-                                      : `Chạm để sửa: ${ses.classCode} — ${ses.courseName}`
-                                  }
-                                >
-                                  <span className="truncate w-full">
-                                    {ses.classCode || ses.courseName.slice(0, 6)}
-                                  </span>
-                                </button>
-                              ))}
+                              {slotSessions.map((ses) => {
+                                const isConflictingSes = hasDayConflict && conflictingIds.has(ses.id);
+                                return (
+                                  <button
+                                    key={ses.id}
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isConflictingSes) {
+                                        onSelectedDateChange(cell.date);
+                                        onOpenDayConflicts(cell.date);
+                                      } else {
+                                        onSelectSession(ses);
+                                      }
+                                    }}
+                                    aria-label={
+                                      isConflictingSes
+                                        ? `Xem ${conflictingSessions.length} buổi trùng lịch ngày ${formatShortDate(cell.date)}`
+                                        : readOnly
+                                        ? `Xem chi tiết buổi dạy ${ses.classCode} — ${ses.courseName}`
+                                        : `Chỉnh sửa buổi dạy ${ses.classCode} — ${ses.courseName}`
+                                    }
+                                    className={`h-[20px] sm:h-[22px] w-full rounded px-0.5 flex items-center justify-center text-center text-[10.5px] sm:text-[11.5px] font-semibold leading-none tracking-tight cursor-pointer transition-all hover:brightness-95 dark:hover:brightness-110 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${getShiftBadgeClass(
+                                      ses.shift,
+                                      ses.status === 'off'
+                                    )} ${!cell.inCurrentMonth ? 'opacity-50' : ''}`}
+                                    title={
+                                      isConflictingSes
+                                        ? `Trùng lịch: Chạm để xem danh sách ngày ${formatShortDate(cell.date)}`
+                                        : readOnly
+                                        ? `Chạm để xem: ${ses.classCode} — ${ses.courseName}`
+                                        : `Chạm để sửa: ${ses.classCode} — ${ses.courseName}`
+                                    }
+                                  >
+                                    <span className="truncate w-full">
+                                      {ses.classCode || ses.courseName.slice(0, 6)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
                             </div>
                           );
                         })}
@@ -511,6 +541,26 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 {selectedDaySessions.filter((s) => s.status !== 'off').length} buổi
               </span>
             </div>
+
+            {selectedDayConflicts.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => onOpenDayConflicts(selectedDate)}
+                className="w-full flex items-center justify-between gap-2 rounded-xl border border-red-300 dark:border-red-500/60 bg-red-100/90 dark:bg-red-950/75 px-3.5 py-2.5 text-left text-xs font-semibold text-red-900 dark:text-red-100 hover:bg-red-200/80 dark:hover:bg-red-900/75 transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white shrink-0">
+                    Trùng lịch
+                  </span>
+                  <span className="truncate">
+                    Có {selectedDayConflicts.length} buổi bị trùng giờ dạy
+                  </span>
+                </span>
+                <span className="shrink-0 text-[11px] font-bold underline decoration-red-500/60 underline-offset-2">
+                  Xem danh sách
+                </span>
+              </button>
+            )}
 
             {selectedDaySessions.length > 0 ? (
               <div className="space-y-2.5">

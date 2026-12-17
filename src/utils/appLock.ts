@@ -1,4 +1,9 @@
 import type { AppLockConfig, AppLockMode } from '../types/schedule';
+import {
+  ENCRYPTION_SALT_BYTES,
+  isWebCryptoAvailable,
+  PBKDF2_ITERATIONS,
+} from './cryptoStorage';
 
 export const APP_LOCK_STORAGE_KEY = 'lgd_hung_app_lock_v1';
 export const APP_LOCK_SESSION_KEY = 'lgd_hung_app_unlocked_session';
@@ -155,6 +160,7 @@ export async function createAppLockConfig(options: {
 }): Promise<{ config: AppLockConfig; recoveryCode: string }> {
   const credentialSalt = generateRandomSalt();
   const recoveryCodeSalt = generateRandomSalt();
+  const encryptionSalt = generateRandomSalt(ENCRYPTION_SALT_BYTES);
   const trimmedCustom = options.customRecoveryCode?.trim();
   const recoveryCode = trimmedCustom ? trimmedCustom : generateRecoveryCode();
 
@@ -172,6 +178,8 @@ export async function createAppLockConfig(options: {
       credentialSalt,
       recoveryCodeHash,
       recoveryCodeSalt,
+      encryptionSalt,
+      encryptionIterations: PBKDF2_ITERATIONS,
       autoLockOnLeave: options.autoLockOnLeave,
       updatedAt: new Date().toISOString(),
     },
@@ -250,6 +258,14 @@ export function normalizeAppLockConfig(raw: unknown): AppLockConfig | undefined 
     credentialSalt: obj.credentialSalt,
     recoveryCodeHash: obj.recoveryCodeHash,
     recoveryCodeSalt: obj.recoveryCodeSalt,
+    ...(typeof obj.encryptionSalt === 'string' && obj.encryptionSalt.length >= 16
+      ? { encryptionSalt: obj.encryptionSalt }
+      : {}),
+    ...(typeof obj.encryptionIterations === 'number' &&
+    Number.isFinite(obj.encryptionIterations) &&
+    obj.encryptionIterations >= 10_000
+      ? { encryptionIterations: obj.encryptionIterations }
+      : {}),
     autoLockOnLeave: obj.autoLockOnLeave !== false,
     ...(obj.biometricEnabled !== undefined
       ? { biometricEnabled: Boolean(obj.biometricEnabled) }
@@ -325,10 +341,22 @@ export function clearAppHiddenTimestamp(): void {
   } catch {}
 }
 
-export function evaluateAutoLockOnMount(lock?: AppLockConfig, now = Date.now()): boolean {
+export function evaluateAutoLockOnMount(
+  lock?: AppLockConfig,
+  encryptedOnDisk = false,
+  now = Date.now()
+): boolean {
   if (!lock?.enabled || !lock.credentialHash) {
     clearAppHiddenTimestamp();
     return false;
+  }
+
+  // Since derived AES-GCM key is kept exclusively in RAM (never in localStorage/sessionStorage),
+  // a fresh mount/reload requires entering PIN to re-derive the key and decrypt local data.
+  if (encryptedOnDisk || isWebCryptoAvailable()) {
+    clearAppHiddenTimestamp();
+    clearAppUnlockedForSession();
+    return true;
   }
 
   const hiddenAt = readAppHiddenTimestamp();

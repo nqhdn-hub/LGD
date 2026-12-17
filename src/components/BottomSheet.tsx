@@ -11,6 +11,9 @@ interface BottomSheetProps {
   footer?: React.ReactNode;
   maxWidthClass?: string;
   preventDismiss?: boolean;
+  historyPriority?: number;
+  disableEscape?: boolean;
+  zIndexClass?: string;
 }
 
 export const BottomSheet: React.FC<BottomSheetProps> = ({
@@ -22,28 +25,31 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   footer,
   maxWidthClass = 'sm:max-w-lg',
   preventDismiss = false,
+  historyPriority = 0,
+  disableEscape = false,
+  zIndexClass = 'z-50',
 }) => {
-  useHistoryLayer(open, onClose);
+  useHistoryLayer(open, onClose, { priority: historyPriority });
 
   useEffect(() => {
     if (!open) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !preventDismiss) onClose();
+      if (e.key === 'Escape' && !preventDismiss && !disableEscape) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prev;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose, preventDismiss]);
+  }, [open, onClose, preventDismiss, disableEscape]);
 
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4 animate-fade-in"
+      className={`fixed inset-0 ${zIndexClass} flex items-end justify-center sm:items-center sm:p-4 animate-fade-in`}
       role="dialog"
       aria-modal="true"
       aria-label={title}

@@ -15,6 +15,24 @@ function norm(str: string): string {
   return str.trim().toLowerCase();
 }
 
+export function sessionsOverlap(a: TeachingSession, b: TeachingSession): boolean {
+  if (a.status === 'off' || b.status === 'off' || a.date !== b.date) return false;
+  const periodOverlap = a.startPeriod <= b.endPeriod && a.endPeriod >= b.startPeriod;
+  const timeOverlap =
+    timeToMinutes(a.startTime) < timeToMinutes(b.endTime) &&
+    timeToMinutes(a.endTime) > timeToMinutes(b.startTime);
+  return periodOverlap || timeOverlap;
+}
+
+export function getDayConflictingSessions(daySessions: TeachingSession[]): TeachingSession[] {
+  const active = daySessions.filter((s) => s.status !== 'off');
+  if (active.length < 2) return [];
+  const conflicting = active.filter((s, idx) =>
+    active.some((other, oIdx) => oIdx !== idx && sessionsOverlap(s, other))
+  );
+  return conflicting.length >= 2 ? conflicting : [];
+}
+
 export function detectConflicts(
   candidates: TeachingSession[],
   existingSessions: TeachingSession[],

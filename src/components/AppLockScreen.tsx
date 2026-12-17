@@ -13,18 +13,30 @@ import {
 import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import type { AppLockConfig } from '../types/schedule';
 import {
+  generateRandomSalt,
   getAppLockModeLabel,
   isBiometricReady,
   verifyAppLockCredential,
   verifyAppLockRecoveryCode,
   verifyBiometricCredential,
 } from '../utils/appLock';
+import {
+  deriveEncryptionKeyFromCredential,
+  ENCRYPTION_SALT_BYTES,
+  isWebCryptoAvailable,
+  PBKDF2_ITERATIONS,
+} from '../utils/cryptoStorage';
+import {
+  getStoredEncryptionSaltInfo,
+  isLocalDataEncrypted,
+  type RamEncryptionSession,
+} from '../utils/storage';
 
 interface AppLockScreenProps {
   config: AppLockConfig;
   isDark: boolean;
   onToggleDark: () => void;
-  onUnlock: () => void;
+  onUnlock: (ramSession: RamEncryptionSession | null) => Promise<boolean> | boolean | void;
   onRecoverSuccess: () => void;
 }
 
@@ -54,7 +66,9 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const autoBiometricTriggeredRef = useRef(false);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const recoveryInputRef = useRef<HTMLInputElement>(null);
-  const biometricReady = isBiometricReady(config);
+  const encryptedOnDisk = isLocalDataEncrypted();
+  const biometricReady = isBiometricReady(config) && !encryptedOnDisk && !isWebCryptoAvailable();
+  const showEncryptedBiometricHint = isBiometricReady(config) && (encryptedOnDisk || isWebCryptoAvailable());
 
   useHistoryLayer(
     viewMode === 'recovery',
@@ -80,6 +94,28 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
     }, 420);
   }, []);
 
+  const completeCredentialUnlock = useCallback(
+    async (credential: string): Promise<boolean> => {
+      let ramSession: RamEncryptionSession | null = null;
+      if (isWebCryptoAvailable()) {
+        const storedSaltInfo = getStoredEncryptionSaltInfo();
+        const salt =
+          storedSaltInfo?.salt ||
+          config.encryptionSalt ||
+          generateRandomSalt(ENCRYPTION_SALT_BYTES);
+        const iterations =
+          storedSaltInfo?.iterations ||
+          config.encryptionIterations ||
+          PBKDF2_ITERATIONS;
+        const key = await deriveEncryptionKeyFromCredential(credential, salt, iterations);
+        ramSession = { key, salt, iterations };
+      }
+      const res = await onUnlock(ramSession);
+      return res !== false;
+    },
+    [config.encryptionSalt, config.encryptionIterations, onUnlock]
+  );
+
   const verifyPin = useCallback(
     async (candidate: string) => {
       if (verifyingRef.current) return;
@@ -88,8 +124,15 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
       try {
         const ok = await verifyAppLockCredential(config, candidate);
         if (ok) {
-          setErrorMsg(null);
-          onUnlock();
+          const unlocked = await completeCredentialUnlock(candidate);
+          if (unlocked) {
+            setErrorMsg(null);
+            return;
+          }
+          triggerError('Không thể giải mã dữ liệu cục bộ bằng mã PIN này.');
+          window.setTimeout(() => {
+            setPinValue('');
+          }, 260);
         } else {
           triggerError('Mã PIN chưa đúng. Vui lòng thử lại.');
           window.setTimeout(() => {
@@ -101,7 +144,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
         setIsVerifying(false);
       }
     },
-    [config, onUnlock, triggerError]
+    [config, completeCredentialUnlock, triggerError]
   );
 
   const handleDigitPress = useCallback(
@@ -156,7 +199,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
       try {
         const res = await verifyBiometricCredential();
         if (res.ok) {
-          onUnlock();
+          await onUnlock(null);
           return;
         }
         if (!silentOnCancel) {
@@ -218,8 +261,13 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
     try {
       const ok = await verifyAppLockCredential(config, passwordValue);
       if (ok) {
-        setErrorMsg(null);
-        onUnlock();
+        const unlocked = await completeCredentialUnlock(passwordValue);
+        if (unlocked) {
+          setErrorMsg(null);
+          return;
+        }
+        triggerError('Không thể giải mã dữ liệu cục bộ bằng mật khẩu này.');
+        setPasswordValue('');
       } else {
         triggerError('Mật khẩu chưa đúng. Vui lòng thử lại.');
         setPasswordValue('');
@@ -422,6 +470,11 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 <span>{isVerifying ? 'Đang xác thực...' : 'Mở khóa bằng vân tay'}</span>
               </button>
             )}
+            {showEncryptedBiometricHint && (
+              <p className="mt-4 max-w-[280px] text-center text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                Dữ liệu đang được mã hóa AES-GCM theo mã PIN. Vui lòng nhập mã PIN để giải mã.
+              </p>
+            )}
           </div>
         )}
 
@@ -505,7 +558,10 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
           <form onSubmit={handleSubmitRecovery} className="mt-7 w-full max-w-sm space-y-4">
             <div className="glass-panel rounded-2xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3">
               <p className="text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
-                Nhập <strong className="text-slate-900 dark:text-[#F4F4F5]">Mã khôi phục dự phòng</strong> đã được cấp lúc thiết lập khóa. Toàn bộ lịch giảng dạy sẽ được giữ nguyên an toàn.
+                Nhập <strong className="text-slate-900 dark:text-[#F4F4F5]">Mã khôi phục dự phòng</strong> đã được cấp lúc thiết lập khóa.
+                {encryptedOnDisk
+                  ? ' Khi mở khóa bằng mã khôi phục, ứng dụng sẽ đồng bộ lại dữ liệu từ Google Cloud (nếu đã đăng nhập); dữ liệu mã hóa cục bộ theo PIN cũ sẽ được đặt lại.'
+                  : ' Toàn bộ lịch giảng dạy sẽ được giữ nguyên an toàn.'}
               </p>
 
               <div key={shakeCount} className={shakeCount > 0 ? 'animate-pin-shake' : ''}>
@@ -540,7 +596,11 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 disabled={isVerifying}
                 className="inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.99] disabled:opacity-60 transition-all cursor-pointer"
               >
-                {isVerifying ? 'Đang xác minh...' : 'Mở khóa & giữ nguyên dữ liệu'}
+                {isVerifying
+                  ? 'Đang xác minh...'
+                  : encryptedOnDisk
+                  ? 'Mở khóa bằng mã khôi phục'
+                  : 'Mở khóa & giữ nguyên dữ liệu'}
               </button>
             </div>
           </form>
@@ -550,7 +610,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
       {/* Quiet Footer */}
       <div className="relative z-10 pb-4 text-center">
         <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA]">
-          Dữ liệu được bảo vệ cục bộ trên thiết bị bằng mã hóa SHA-256
+          Dữ liệu được mã hóa cục bộ AES-GCM &amp; PBKDF2 trên thiết bị
         </p>
       </div>
     </div>

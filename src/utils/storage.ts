@@ -8,7 +8,21 @@ import type {
   TeachingSession,
 } from '../types/schedule';
 import { inferAcademicTerm, mergeAcademicYears } from './academic';
-import { loadStandaloneAppLock, normalizeAppLockConfig, saveStandaloneAppLock } from './appLock';
+import {
+  generateRandomSalt,
+  loadStandaloneAppLock,
+  normalizeAppLockConfig,
+  saveStandaloneAppLock,
+} from './appLock';
+import {
+  decryptJsonWithKey,
+  ENCRYPTION_SALT_BYTES,
+  encryptJsonWithKey,
+  isEncryptedEnvelope,
+  isWebCryptoAvailable,
+  PBKDF2_ITERATIONS,
+  type EncryptedStorageEnvelope,
+} from './cryptoStorage';
 import { getTodayISO } from './date';
 import {
   loadStandaloneReminder,
@@ -141,6 +155,39 @@ export function hasStoredLocalData(): boolean {
   }
 }
 
+export function isLocalDataEncrypted(): boolean {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    return isEncryptedEnvelope(JSON.parse(raw));
+  } catch {
+    return false;
+  }
+}
+
+export function getStoredEncryptionSaltInfo(): { salt: string; iterations: number } | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isEncryptedEnvelope(parsed)) return null;
+    return {
+      salt: parsed.salt,
+      iterations: parsed.iterations,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearStoredScheduleData(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function createEmptyAppData(): AppData {
   return {
     version: 1,
@@ -207,61 +254,201 @@ export function normalizeAppData(raw: unknown): AppData | null {
   };
 }
 
+export interface RamEncryptionSession {
+  key: CryptoKey;
+  salt: string;
+  iterations: number;
+}
+
+let storageWriteChain: Promise<void> = Promise.resolve();
+
+function enqueueStorageWrite(task: () => Promise<void> | void): Promise<void> {
+  const next = storageWriteChain.then(task, task);
+  storageWriteChain = next.catch(() => {});
+  return next;
+}
+
+function buildFallbackAppData(): AppData {
+  const empty = createEmptyAppData();
+  const standaloneLock = loadStandaloneAppLock();
+  const standaloneReminder = loadStandaloneReminder();
+  if (standaloneLock) {
+    empty.appLock = standaloneLock;
+  }
+  empty.reminder = standaloneReminder;
+  return empty;
+}
+
+function applyStandaloneFallbacks(normalized: AppData): AppData {
+  const standaloneLock = loadStandaloneAppLock();
+  const standaloneReminder = loadStandaloneReminder();
+  if (!normalized.appLock && standaloneLock) {
+    normalized.appLock = standaloneLock;
+  }
+  if (!normalized.reminder) {
+    normalized.reminder = standaloneReminder;
+  }
+  return normalized;
+}
+
 export function loadAppData(): AppData {
   try {
     const standaloneLock = loadStandaloneAppLock();
     const standaloneReminder = loadStandaloneReminder();
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const empty = createEmptyAppData();
-      if (standaloneLock) {
-        empty.appLock = standaloneLock;
+      const empty = buildFallbackAppData();
+      if (!standaloneLock?.enabled) {
+        saveAppData(empty);
       }
-      empty.reminder = standaloneReminder;
-      saveAppData(empty);
       return empty;
     }
     const parsed = JSON.parse(raw) as unknown;
+    // Do NOT overwrite encrypted storage when loading synchronously before PIN unlock
+    if (isEncryptedEnvelope(parsed)) {
+      const placeholder = createEmptyAppData();
+      if (standaloneLock) {
+        placeholder.appLock = standaloneLock;
+      }
+      placeholder.reminder = standaloneReminder;
+      return placeholder;
+    }
     const normalized = normalizeAppData(parsed);
     if (!normalized) {
-      const empty = createEmptyAppData();
-      if (standaloneLock) {
-        empty.appLock = standaloneLock;
-      }
-      empty.reminder = standaloneReminder;
-      return empty;
+      return buildFallbackAppData();
     }
-    if (!normalized.appLock && standaloneLock) {
-      normalized.appLock = standaloneLock;
-    }
-    if (!normalized.reminder) {
-      normalized.reminder = standaloneReminder;
-    }
-    return normalized;
+    return applyStandaloneFallbacks(normalized);
   } catch {
-    const empty = createEmptyAppData();
-    const standaloneLock = loadStandaloneAppLock();
-    const standaloneReminder = loadStandaloneReminder();
-    if (standaloneLock) {
-      empty.appLock = standaloneLock;
+    return buildFallbackAppData();
+  }
+}
+
+export type DecryptLocalDataResult =
+  | { status: 'decrypted'; data: AppData }
+  | { status: 'migrated_plain'; data: AppData }
+  | { status: 'empty'; data: AppData }
+  | { status: 'decrypt_failed' };
+
+export async function loadAndDecryptLocalAppData(
+  key: CryptoKey
+): Promise<DecryptLocalDataResult> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return { status: 'empty', data: buildFallbackAppData() };
     }
-    empty.reminder = standaloneReminder;
-    return empty;
+
+    const parsed = JSON.parse(raw) as unknown;
+    if (isEncryptedEnvelope(parsed)) {
+      try {
+        const json = await decryptJsonWithKey(parsed as EncryptedStorageEnvelope, key);
+        const decryptedObj = JSON.parse(json) as unknown;
+        const normalized = normalizeAppData(decryptedObj);
+        if (!normalized) {
+          return { status: 'decrypt_failed' };
+        }
+        return { status: 'decrypted', data: applyStandaloneFallbacks(normalized) };
+      } catch {
+        return { status: 'decrypt_failed' };
+      }
+    }
+
+    // Legacy unencrypted JSON detected: return as migrated_plain so caller encrypts it immediately
+    const normalizedPlain = normalizeAppData(parsed);
+    if (!normalizedPlain) {
+      return { status: 'empty', data: buildFallbackAppData() };
+    }
+    return { status: 'migrated_plain', data: applyStandaloneFallbacks(normalizedPlain) };
+  } catch {
+    return { status: 'empty', data: buildFallbackAppData() };
   }
 }
 
 export function saveAppData(data: AppData): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  void enqueueStorageWrite(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      if (data.appLock) {
+        saveStandaloneAppLock(data.appLock);
+      }
+      if (data.reminder) {
+        saveStandaloneReminder(data.reminder);
+      }
+    } catch {
+      // Ignore storage quota errors cleanly
+    }
+  });
+}
+
+async function persistAppDataInternal(
+  data: AppData,
+  ramSession: RamEncryptionSession | null,
+  strict: boolean
+): Promise<void> {
+  const execute = async () => {
+    const lockEnabled = Boolean(data.appLock?.enabled && data.appLock?.credentialHash);
+    if (lockEnabled && isWebCryptoAvailable()) {
+      if (!ramSession) {
+        // Security guard: never overwrite encrypted localStorage with plaintext when RAM key is absent
+        if (strict) {
+          throw new Error('Missing RAM encryption key while app lock is enabled.');
+        }
+        return;
+      }
+      const saltHex =
+        ramSession.salt ||
+        data.appLock?.encryptionSalt ||
+        generateRandomSalt(ENCRYPTION_SALT_BYTES);
+      const iterations =
+        ramSession.iterations ||
+        data.appLock?.encryptionIterations ||
+        PBKDF2_ITERATIONS;
+      const envelope = await encryptJsonWithKey(
+        JSON.stringify(data),
+        ramSession.key,
+        saltHex,
+        iterations
+      );
+      // Atomic ordering: commit encrypted blob to STORAGE_KEY FIRST before updating standalone lock metadata
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(envelope));
+    } else {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    }
+
     if (data.appLock) {
       saveStandaloneAppLock(data.appLock);
     }
     if (data.reminder) {
       saveStandaloneReminder(data.reminder);
     }
-  } catch {
-    // Ignore storage quota errors cleanly
+  };
+
+  if (strict) {
+    await enqueueStorageWrite(execute);
+    return;
   }
+
+  await enqueueStorageWrite(async () => {
+    try {
+      await execute();
+    } catch {
+      // Ignore storage quota / encryption errors cleanly for background autosaves
+    }
+  });
+}
+
+export function saveAppDataAuto(
+  data: AppData,
+  ramSession: RamEncryptionSession | null
+): Promise<void> {
+  return persistAppDataInternal(data, ramSession, false);
+}
+
+export function saveAppDataStrict(
+  data: AppData,
+  ramSession: RamEncryptionSession | null
+): Promise<void> {
+  return persistAppDataInternal(data, ramSession, true);
 }
 
 export function validateBackupData(raw: unknown): { valid: true; data: AppData } | { valid: false; error: string } {
