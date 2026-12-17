@@ -2345,18 +2345,18 @@ export default function App() {
       </div>
 
       {/* Compact Sticky Frosted Glass Top Header */}
-      <header className="sticky top-0 z-30 shrink-0 h-14 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
-        <div className="mx-auto grid h-full max-w-5xl grid-cols-[auto_1fr_auto] items-center gap-2 px-4 sm:px-6">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
+        <div className="mx-auto grid max-w-5xl grid-cols-[auto_1fr_auto] items-center gap-2 px-3.5 sm:px-6 py-2">
           {/* Left: App Lock button & Viewer badge */}
-          <div className="flex items-center gap-2 justify-start min-w-0">
+          <div className="flex items-center gap-1.5 justify-start min-w-0">
             <button
               type="button"
               onClick={handleHeaderLockClick}
               aria-label={data.appLock?.enabled ? 'Khóa ứng dụng ngay' : 'Thiết lập khóa bảo mật'}
               title={data.appLock?.enabled ? 'Khóa ứng dụng ngay' : 'Thiết lập khóa bảo mật'}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-[#F4F4F5] shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-[#F4F4F5] shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
             >
-              <Lock className="h-[18px] w-[18px]" />
+              <Lock className="h-4 w-4" />
             </button>
             {isReadOnlyViewer && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/15 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold leading-none text-amber-800 dark:text-amber-300 max-w-[95px] sm:max-w-none truncate whitespace-nowrap">
@@ -2368,13 +2368,13 @@ export default function App() {
 
           {/* Center: Absolute centered uppercase title */}
           <div className="text-center min-w-0 px-1">
-            <h1 className="text-[15px] sm:text-[17px] font-bold leading-none tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap uppercase">
+            <h1 className="text-[15px] sm:text-base font-bold leading-none tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap uppercase">
               LỊCH GIẢNG DẠY
             </h1>
           </div>
 
           {/* Right: Search button + Dark/Light toggle */}
-          <div className="flex items-center gap-2 justify-end shrink-0">
+          <div className="flex items-center gap-1.5 justify-end shrink-0">
             <button
               ref={searchButtonRef}
               type="button"
@@ -2389,21 +2389,21 @@ export default function App() {
               }}
               aria-label="Tìm kiếm môn học"
               title="Tìm kiếm môn học"
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 backdrop-blur-md shadow-xs transition-colors cursor-pointer ${
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 backdrop-blur-md shadow-xs transition-colors cursor-pointer ${
                 globalSearchOpen || globalSearchQuery.trim()
                   ? 'bg-blue-600 text-white border-blue-600'
                   : 'bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-700 dark:text-[#F4F4F5] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90'
               }`}
             >
-              <Search className="h-[18px] w-[18px]" />
+              <Search className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={() => setIsDark((v) => !v)}
               aria-label={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-amber-300 shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-amber-300 shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
             >
-              {isDark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
         </div>
@@ -2460,7 +2460,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 mx-auto w-full flex-1 max-w-5xl px-4 sm:px-6 pt-4 pb-28">
+      <main className="relative z-10 mx-auto w-full flex-1 max-w-5xl px-3.5 sm:px-6 pt-2.5 pb-28">
         {accessMode === 'checking' ? (
           <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-5 py-12 text-center">
             <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">

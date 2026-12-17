@@ -392,11 +392,11 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const baseTranslatePercent = mode === 'week' ? 0 : -50;
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="space-y-3 pb-4">
       {/* Segmented Mode Control (Liquid Glass + Blue Accent) */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-2">
         <div
-          className="inline-grid grid-cols-2 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] w-full max-w-[260px]"
+          className="inline-grid grid-cols-2 rounded-xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-0.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] w-full max-w-[228px]"
           role="tablist"
           aria-label="Chế độ xem lịch"
         >
@@ -405,7 +405,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             role="tab"
             aria-selected={mode === 'week'}
             onClick={() => onModeChange('week')}
-            className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`min-h-[32px] py-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
               mode === 'week'
                 ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
                 : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
@@ -418,7 +418,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             role="tab"
             aria-selected={mode === 'month'}
             onClick={() => onModeChange('month')}
-            className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`min-h-[32px] py-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
               mode === 'month'
                 ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
                 : 'text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5]'
@@ -432,9 +432,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           <button
             type="button"
             onClick={() => onOpenQuickAdd(mode === 'month' ? selectedDate : todayISO)}
-            className="glass-panel inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors whitespace-nowrap cursor-pointer"
+            className="glass-panel inline-flex min-h-[34px] py-1.5 shrink-0 items-center gap-1 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors whitespace-nowrap cursor-pointer"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-3.5 w-3.5" />
             Thêm buổi
           </button>
         )}
@@ -534,11 +534,11 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               className="w-1/2 shrink-0 space-y-3 pb-1"
             >
           {/* Compact Week Navigation Bar */}
-          <div className="glass-panel flex items-center justify-between gap-1.5 rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-1.5">
+          <div className="glass-panel flex items-center justify-between gap-1 rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-1">
             <button
               type="button"
               onClick={() => onWeekStartChange(addDays(weekStart, -7))}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-3 text-xs font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C]/80 dark:hover:text-[#F4F4F5] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-2.5 text-xs font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C]/80 dark:hover:text-[#F4F4F5] transition-colors whitespace-nowrap cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4 shrink-0" />
               <span className="hidden sm:inline">Tuần trước</span>
@@ -547,7 +547,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             <button
               type="button"
               onClick={() => onWeekStartChange(thisWeekStart)}
-              className={`min-h-[38px] min-w-0 flex-1 rounded-xl px-2 text-center text-xs font-semibold tabular-nums transition-colors whitespace-nowrap truncate cursor-pointer ${
+              className={`h-8 min-w-0 flex-1 rounded-xl px-2 text-center text-xs font-semibold tabular-nums transition-colors whitespace-nowrap truncate cursor-pointer ${
                 weekStart === thisWeekStart
                   ? 'bg-blue-500/12 text-[#2563EB] dark:bg-blue-500/20 dark:text-blue-400'
                   : 'text-slate-800 hover:bg-white/60 dark:text-[#F4F4F5] dark:hover:bg-[#3A3A3C]/70'
@@ -560,7 +560,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             <button
               type="button"
               onClick={() => onWeekStartChange(addDays(weekStart, 7))}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-3 text-xs font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C]/80 dark:hover:text-[#F4F4F5] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-xl px-2 sm:px-2.5 text-xs font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C]/80 dark:hover:text-[#F4F4F5] transition-colors whitespace-nowrap cursor-pointer"
             >
               <span className="hidden sm:inline">Tuần sau</span>
               <ChevronRight className="h-4 w-4 shrink-0" />
@@ -587,10 +587,10 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               inert={mode !== 'month'}
               className="w-1/2 shrink-0 space-y-4 pb-1 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0"
             >
-          <div className="space-y-3 lg:col-span-8">
+          <div className="lg:col-span-8">
             {/* Month Navigator */}
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
+              <h2 className="text-[15px] font-semibold text-slate-900 dark:text-[#F4F4F5]">
                 {formatMonthLabel(monthKey)}
               </h2>
               <div className="flex items-center gap-1">
@@ -598,7 +598,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   type="button"
                   onClick={() => onMonthKeyChange(shiftMonthKey(monthKey, -1))}
                   aria-label="Tháng trước"
-                  className="glass-panel flex h-10 w-10 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer"
+                  className="glass-panel flex h-8 w-8 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -608,7 +608,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                     onMonthKeyChange(todayISO.slice(0, 7));
                     onSelectedDateChange(todayISO);
                   }}
-                  className="glass-panel min-h-[40px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-3 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors whitespace-nowrap cursor-pointer"
+                  className="glass-panel h-8 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2.5 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   Hôm nay
                 </button>
@@ -616,7 +616,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   type="button"
                   onClick={() => onMonthKeyChange(shiftMonthKey(monthKey, 1))}
                   aria-label="Tháng sau"
-                  className="glass-panel flex h-10 w-10 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer"
+                  className="glass-panel flex h-8 w-8 items-center justify-center rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-600 dark:text-[#A1A1AA] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -624,7 +624,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             </div>
 
             {/* Compact Shift Legend (Sáng · Chiều · Tối) */}
-            <div className="flex items-center gap-4 text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+            <div className="mt-1.5 mb-2 flex items-center gap-3.5 text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA]">
               <span className="inline-flex items-center gap-1.5">
                 <span className={`h-2.5 w-2.5 rounded-sm ${getShiftDotColor('morning')}`} />
                 Sáng
