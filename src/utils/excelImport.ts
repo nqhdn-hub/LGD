@@ -774,7 +774,6 @@ export function mergeValidExcelRows(
       sessions: nextSessions,
       academicYears: nextAcademicYears,
       ...(existing.appLock ? { appLock: existing.appLock } : {}),
-      ...(existing.reminder ? { reminder: existing.reminder } : {}),
     },
     importedSessions: validRows.length,
     createdCourses,

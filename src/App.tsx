@@ -101,17 +101,6 @@ import {
   saveBiometricCredentialId,
   saveStandaloneAppLock,
 } from './utils/appLock';
-import {
-  checkAndTriggerMorningReminder,
-  DEFAULT_REMINDER_SETTINGS,
-  getNotificationPermissionState,
-  requestNotificationPermission,
-  saveStandaloneReminder,
-  sendTestMorningReminder,
-  setLocalLastNotifiedDate,
-  syncReminderStateToServiceWorker,
-} from './utils/morningReminder';
-import { syncOneSignalExternalUser } from './utils/oneSignal';
 import { HistoryNavigationProvider } from './hooks/useHistoryNavigation';
 import { AppLockScreen } from './components/AppLockScreen';
 import { ConflictWarningSheet } from './components/ConflictWarningSheet';
@@ -144,12 +133,11 @@ export default function App() {
     const loaded = loadAppData();
     const shouldLock = evaluateAutoLockOnMount(loaded.appLock, initialEncryptedRef.current);
     const stateData: AppData = shouldLock
-      ? {
-          ...createEmptyAppData(),
-          ...(loaded.appLock ? { appLock: loaded.appLock } : {}),
-          ...(loaded.reminder ? { reminder: loaded.reminder } : {}),
-        }
-      : loaded;
+        ? {
+            ...createEmptyAppData(),
+            ...(loaded.appLock ? { appLock: loaded.appLock } : {}),
+          }
+        : loaded;
     initialSetupRef.current = {
       stateData,
       locked: shouldLock,
@@ -374,7 +362,6 @@ export default function App() {
       lastCloudHashRef.current = null;
       setSyncError(null);
       setLastSyncedAt(null);
-      void syncOneSignalExternalUser(user?.uid ?? null);
       if (!user) {
         setAccessMode('local');
         setViewerOwnerUid(null);
@@ -537,11 +524,6 @@ export default function App() {
           const merged: AppData = {
             ...remoteData,
             ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
-            ...(remoteData.reminder
-              ? { reminder: remoteData.reminder }
-              : current.reminder
-              ? { reminder: current.reminder }
-              : {}),
           };
           setData(merged);
           void saveAppDataAuto(merged, ramSessionRef.current);
@@ -752,11 +734,6 @@ export default function App() {
         const merged: AppData = {
           ...res.data,
           ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
-          ...(res.data.reminder
-            ? { reminder: res.data.reminder }
-            : current.reminder
-            ? { reminder: current.reminder }
-            : {}),
         };
         setData(merged);
         void saveAppDataAuto(merged, ramSessionRef.current);
@@ -846,7 +823,6 @@ export default function App() {
       const stripped: AppData = {
         ...createEmptyAppData(),
         ...(prev.appLock ? { appLock: prev.appLock } : {}),
-        ...(prev.reminder ? { reminder: prev.reminder } : {}),
       };
       latestDataRef.current = stripped;
       return stripped;
@@ -966,51 +942,6 @@ export default function App() {
       window.removeEventListener('pageshow', onPageShow);
     };
   }, [authUser?.uid, accessMode, viewerOwnerUid]);
-
-  // Morning schedule reminder: sync state to Service Worker + run foreground/wakeup checks (only for device owner when unlocked)
-  useEffect(() => {
-    if (isReadOnlyViewer || !hasUnlockedLocalDataRef.current || (isLocked && data.appLock?.enabled)) {
-      return;
-    }
-    const reminder = data.reminder ?? DEFAULT_REMINDER_SETTINGS;
-    void syncReminderStateToServiceWorker(reminder, data.schools, data.sessions);
-
-    if (!reminder.enabled) return;
-
-    const runCheck = () => {
-      void checkAndTriggerMorningReminder(reminder, data.schools, data.sessions);
-    };
-
-    runCheck();
-    const timer = window.setInterval(runCheck, 30_000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        runCheck();
-      }
-    };
-    const onFocus = () => runCheck();
-    const onPageShow = () => runCheck();
-
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('pageshow', onPageShow);
-
-    const onSwMessage = (event: MessageEvent) => {
-      if (event.data && event.data.type === 'REMINDER_SENT' && typeof event.data.date === 'string') {
-        setLocalLastNotifiedDate(event.data.date);
-      }
-    };
-    const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
-    sw?.addEventListener('message', onSwMessage);
-
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('pageshow', onPageShow);
-      sw?.removeEventListener('message', onSwMessage);
-    };
-  }, [isReadOnlyViewer, isLocked, Boolean(data.appLock?.enabled), data.reminder, data.schools, data.sessions]);
 
   // Sheets / Modals state
   const [conflictModalDate, setConflictModalDate] = useState<string | null>(null);
@@ -1972,7 +1903,6 @@ export default function App() {
     const nextData: AppData = {
       ...baseData,
       ...(nextAppLock ? { appLock: nextAppLock } : {}),
-      ...(prev.reminder ? { reminder: prev.reminder } : {}),
     };
 
     hasUnlockedLocalDataRef.current = true;
@@ -1999,75 +1929,6 @@ export default function App() {
       notify('Đã mở khóa bằng mã khôi phục. Dữ liệu lịch dạy được giữ nguyên.');
     }
   }, [accessMode, authUser?.uid, notify, wipeRamEncryptionKey]);
-
-  // Morning Reminder handlers
-  const handleToggleReminderEnabled = useCallback(
-    async (enabled: boolean) => {
-      const current = data.reminder ?? DEFAULT_REMINDER_SETTINGS;
-      if (enabled) {
-        const currentPerm = getNotificationPermissionState();
-        if (currentPerm === 'unsupported') {
-          notify('Trình duyệt chưa hỗ trợ thông báo. Hãy dùng xuất lịch .ics cho Google Calendar.');
-          return;
-        }
-        const permission =
-          currentPerm === 'granted' ? 'granted' : await requestNotificationPermission();
-        if (permission !== 'granted') {
-          const next = { ...current, enabled: false };
-          saveStandaloneReminder(next);
-          setData((prev) => ({ ...prev, reminder: next }));
-          notify(
-            permission === 'denied'
-              ? 'Quyền thông báo đang bị chặn trong cài đặt trình duyệt.'
-              : 'Bạn chưa cấp quyền thông báo.'
-          );
-          return;
-        }
-      }
-      const next = { ...current, enabled };
-      saveStandaloneReminder(next);
-      setData((prev) => ({ ...prev, reminder: next }));
-      notify(
-        enabled
-          ? `Đã bật nhắc lịch buổi sáng lúc ${next.time}.`
-          : 'Đã tắt thông báo nhắc lịch buổi sáng.'
-      );
-    },
-    [data.reminder, notify]
-  );
-
-  const handleChangeReminderTime = useCallback(
-    (time: string) => {
-      const clean = /^\d{2}:\d{2}$/.test(time) ? time : DEFAULT_REMINDER_SETTINGS.time;
-      const current = data.reminder ?? DEFAULT_REMINDER_SETTINGS;
-      const next = { ...current, time: clean };
-      saveStandaloneReminder(next);
-      setData((prev) => ({ ...prev, reminder: next }));
-      notify(`Đã đặt giờ nhắc lịch buổi sáng là ${clean}.`);
-    },
-    [data.reminder, notify]
-  );
-
-  const handleTestMorningReminder = useCallback(async () => {
-    const result = await sendTestMorningReminder(data.schools, data.sessions);
-    if (result.permission === 'unsupported') {
-      notify('Trình duyệt chưa hỗ trợ Web Notification.');
-      return;
-    }
-    if (result.permission !== 'granted') {
-      notify('Chưa được cấp quyền thông báo. Vui lòng cho phép trong cài đặt trình duyệt.');
-      return;
-    }
-    if (!result.sent) {
-      notify('Không thể gửi thông báo lúc này.');
-      return;
-    }
-    notify(
-      result.sessionCount > 0
-        ? `Đã gửi thông báo thử (${result.sessionCount} ca dạy hôm nay).`
-        : 'Đã gửi thông báo thử (hôm nay chưa có lịch dạy).'
-    );
-  }, [data.schools, data.sessions, notify]);
 
   const navItems: { id: AppTab; label: string; icon: React.FC<{ className?: string }> }[] = [
     { id: 'schedule', label: 'Lịch dạy', icon: CalendarDays },
@@ -2876,16 +2737,6 @@ export default function App() {
                   handleOpenChangeRecovery();
                 }}
                 onLockNow={handleLockNow}
-                reminder={data.reminder}
-                onToggleReminderEnabled={async (enabled) => {
-                  if (isReadOnlyViewer) return;
-                  await handleToggleReminderEnabled(enabled);
-                }}
-                onChangeReminderTime={(time) => {
-                  if (isReadOnlyViewer) return;
-                  handleChangeReminderTime(time);
-                }}
-                onTestReminder={handleTestMorningReminder}
                 onFilePickerActiveChange={(active) => {
                   suppressAutoLockRef.current = active;
                   if (active) {

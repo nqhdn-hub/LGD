@@ -83,11 +83,6 @@ export interface AppLockConfig {
   updatedAt: string;
 }
 
-export interface ReminderSettings {
-  enabled: boolean;
-  time: string; // HH:mm, default '06:00'
-}
-
 export interface AppData {
   version: number;
   schools: School[];
@@ -95,7 +90,6 @@ export interface AppData {
   sessions: TeachingSession[];
   academicYears?: string[];
   appLock?: AppLockConfig;
-  reminder?: ReminderSettings;
 }
 
 export type AppTab = 'schedule' | 'courses' | 'stats' | 'settings';

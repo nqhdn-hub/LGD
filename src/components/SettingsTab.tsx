@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  BellRing,
   CalendarPlus,
   Check,
   Cloud,
@@ -29,7 +28,6 @@ import type {
   AppData,
   AppLockConfig,
   Course,
-  ReminderSettings,
   School,
   TeachingSession,
 } from '../types/schedule';
@@ -50,18 +48,6 @@ import {
   type ParsedExcelRow,
 } from '../utils/excelImport';
 import { downloadScheduleICS } from '../utils/icsExport';
-import {
-  DEFAULT_REMINDER_SETTINGS,
-  getNotificationPermissionState,
-} from '../utils/morningReminder';
-import {
-  enableOneSignalPush,
-  getOneSignalAppId,
-  getOneSignalStatus,
-  initOneSignalIfConfigured,
-  triggerUpcomingReminderCheck,
-  type OneSignalStatus,
-} from '../utils/oneSignal';
 import { SCHOOL_COLOR_PALETTE } from '../utils/periods';
 import {
   downloadBackupJSON,
@@ -112,10 +98,6 @@ interface SettingsTabProps {
   onOpenPinSetup: (intent: 'setup' | 'change') => void;
   onRegenerateRecoveryCode: () => void;
   onLockNow: () => void;
-  reminder?: ReminderSettings;
-  onToggleReminderEnabled: (enabled: boolean) => Promise<void> | void;
-  onChangeReminderTime: (time: string) => void;
-  onTestReminder: () => Promise<void> | void;
   onFilePickerActiveChange?: (active: boolean) => void;
   onNotify: (msg: string) => void;
   isActive?: boolean;
@@ -159,37 +141,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onOpenPinSetup,
   onRegenerateRecoveryCode,
   onLockNow,
-  reminder,
-  onToggleReminderEnabled,
-  onChangeReminderTime,
-  onTestReminder,
   onFilePickerActiveChange,
   onNotify,
   isActive = true,
   onExcelModalOpenChange,
 }) => {
   const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
-  const activeReminder = reminder ?? DEFAULT_REMINDER_SETTINGS;
-  const [testingReminder, setTestingReminder] = useState(false);
-  const [enablingOneSignal, setEnablingOneSignal] = useState(false);
-  const [checkingUpcomingPush, setCheckingUpcomingPush] = useState(false);
-  const [oneSignalStatus, setOneSignalStatus] = useState<OneSignalStatus>(() => {
-    const appId = getOneSignalAppId();
-    return {
-      configured: Boolean(appId),
-      appId,
-      supported:
-        typeof window !== 'undefined' &&
-        window.isSecureContext &&
-        'Notification' in window &&
-        'serviceWorker' in navigator,
-      initialized: false,
-      permission: getNotificationPermissionState(),
-      optedIn: false,
-      subscriptionId: null,
-    };
-  });
-  const [permissionTick, setPermissionTick] = useState(0);
   const [registeringBiometric, setRegisteringBiometric] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [newViewerEmail, setNewViewerEmail] = useState('');
@@ -198,23 +155,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const biometricEnabled = Boolean(
     appLock?.enabled && appLock?.biometricEnabled && loadBiometricCredentialId()
   );
-  const notificationPermission = useMemo(() => {
-    void permissionTick;
-    return getNotificationPermissionState();
-  }, [permissionTick, activeReminder.enabled]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    void initOneSignalIfConfigured().then(async () => {
-      const status = await getOneSignalStatus();
-      if (!cancelled) {
-        setOneSignalStatus(status);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   React.useEffect(() => {
     setAvatarFailed(false);
@@ -1008,195 +948,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </section>
       </div>
 
-      {/* Column 2: Morning Reminder + Data Backup & ICS + Cloud Sync + PWA */}
+      {/* Column 2: Data Backup & ICS + Cloud Sync + PWA */}
       <div className="space-y-6 lg:col-span-6">
-        {/* Morning Schedule Reminder */}
-        {!readOnly && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
-                Thông báo
-              </h2>
-              <span className="text-xs font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
-                {notificationPermission === 'denied'
-                  ? 'Đã chặn quyền'
-                  : notificationPermission === 'unsupported'
-                  ? 'Không hỗ trợ'
-                  : activeReminder.enabled
-                  ? `Đang bật · ${activeReminder.time}`
-                  : 'Đang tắt'}
-              </span>
-            </div>
-
-            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3.5">
-              {/* OneSignal Web Push registration */}
-              <div className="space-y-2.5 border-b border-slate-100 dark:border-[#3F3F42] pb-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-900 dark:text-[#F4F4F5]">
-                      Thông báo đẩy nhắc tiết (OneSignal)
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
-                      {!oneSignalStatus.configured
-                        ? 'Chưa cấu hình biến môi trường VITE_ONESIGNAL_APP_ID hoặc NEXT_PUBLIC_ONESIGNAL_APP_ID.'
-                        : oneSignalStatus.optedIn
-                        ? `Đã đăng ký thiết bị với OneSignal${
-                            oneSignalStatus.subscriptionId
-                              ? ` (${oneSignalStatus.subscriptionId.slice(0, 8)}…)`
-                              : ''
-                          }. Tự động nhắc trước 15 phút khi sắp vào tiết.`
-                        : 'Cấp quyền thông báo và đăng ký thiết bị này để nhận nhắc lịch trước 15 phút.'}
-                    </p>
-                  </div>
-                  {oneSignalStatus.optedIn && (
-                    <span className="inline-flex shrink-0 items-center rounded-lg bg-emerald-50 dark:bg-emerald-950/50 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                      Đã đăng ký
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <button
-                    type="button"
-                    disabled={enablingOneSignal}
-                    onClick={async () => {
-                      setEnablingOneSignal(true);
-                      try {
-                        const res = await enableOneSignalPush(authUser?.uid);
-                        setOneSignalStatus(res.status);
-                        setPermissionTick((t) => t + 1);
-                        onNotify(res.message);
-                      } finally {
-                        setEnablingOneSignal(false);
-                      }
-                    }}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    <BellRing className="h-4 w-4 shrink-0" />
-                    {enablingOneSignal ? 'Đang đăng ký thiết bị...' : 'Bật thông báo nhắc lịch'}
-                  </button>
-
-                  {oneSignalStatus.optedIn && (
-                    <button
-                      type="button"
-                      disabled={checkingUpcomingPush}
-                      onClick={async () => {
-                        setCheckingUpcomingPush(true);
-                        try {
-                          const res = await triggerUpcomingReminderCheck({
-                            sessions,
-                            schools,
-                            subscriptionId: oneSignalStatus.subscriptionId,
-                            externalUserId: authUser?.uid,
-                          });
-                          onNotify(res.message);
-                        } finally {
-                          setCheckingUpcomingPush(false);
-                        }
-                      }}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white/80 dark:bg-[#3A3A3C] px-3.5 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      {checkingUpcomingPush ? 'Đang kiểm tra...' : 'Kiểm tra lịch 15 phút tới'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Toggle: Enable morning reminder */}
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-900 dark:text-[#F4F4F5]">
-                    Bật thông báo nhắc lịch buổi sáng
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
-                    Thông báo các ca dạy trong ngày.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={activeReminder.enabled}
-                  aria-label="Bật thông báo nhắc lịch buổi sáng"
-                  onClick={async () => {
-                    await onToggleReminderEnabled(!activeReminder.enabled);
-                    setPermissionTick((t) => t + 1);
-                  }}
-                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    activeReminder.enabled
-                      ? 'bg-blue-600'
-                      : 'bg-slate-300 dark:bg-[#3A3A3C]'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
-                      activeReminder.enabled ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {notificationPermission === 'denied' && (
-                <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
-                  Trình duyệt đang chặn quyền Thông báo. Hãy mở Cài đặt trang web trên trình duyệt để cho phép Thông báo cho ứng dụng này, hoặc dùng file <strong>.ics</strong> bên dưới để nhắc qua Google Calendar.
-                </div>
-              )}
-
-              {notificationPermission === 'unsupported' && (
-                <div className="rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-slate-50 dark:bg-[#3A3A3C]/50 p-3 text-xs text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
-                  Trình duyệt hiện tại chưa hỗ trợ Web Notification. Bạn có thể xuất lịch <strong>.ics</strong> để Google Calendar tự nhắc 06:00 sáng trên điện thoại.
-                </div>
-              )}
-
-              {/* Time picker */}
-              <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <label
-                    htmlFor="morning-reminder-time"
-                    className="block text-xs font-medium text-slate-800 dark:text-[#F4F4F5]"
-                  >
-                    Giờ nhắc buổi sáng
-                  </label>
-                  <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA]">
-                    Mặc định 06:00 · Chỉ báo 1 lần mỗi ngày có lịch
-                  </p>
-                </div>
-                <input
-                  id="morning-reminder-time"
-                  type="time"
-                  value={activeReminder.time}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      onChangeReminderTime(e.target.value);
-                    }
-                  }}
-                  className="min-h-[42px] w-[112px] shrink-0 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-sm font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                />
-              </div>
-
-              {/* Test notification button */}
-              <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 space-y-2">
-                <button
-                  type="button"
-                  disabled={testingReminder}
-                  onClick={async () => {
-                    setTestingReminder(true);
-                    try {
-                      await onTestReminder();
-                      setPermissionTick((t) => t + 1);
-                    } finally {
-                      setTestingReminder(false);
-                    }
-                  }}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/30 px-4 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/50 disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  <BellRing className="h-4 w-4 shrink-0" />
-                  {testingReminder ? 'Đang gửi thông báo...' : 'Gửi thông báo thử ngay'}
-                </button>
-              </div>
-            </div>
-          </section>
-        )}
-
         {/* Data Backup & Restore + Google Calendar ICS */}
         <section className="space-y-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">

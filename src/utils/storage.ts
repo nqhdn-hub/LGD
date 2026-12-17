@@ -25,11 +25,6 @@ import {
   type WrappedDekSession,
 } from './cryptoStorage';
 import { getTodayISO } from './date';
-import {
-  loadStandaloneReminder,
-  normalizeReminderSettings,
-  saveStandaloneReminder,
-} from './morningReminder';
 import { recalculateCourseSessions, sortSessions } from './scheduleEngine';
 
 export const STORAGE_KEY = 'lgd_hung_data_v1';
@@ -279,7 +274,6 @@ export function normalizeAppData(raw: unknown): AppData | null {
     ? obj.academicYears.filter((y): y is string => typeof y === 'string')
     : undefined;
   const appLock = normalizeAppLockConfig(obj.appLock);
-  const reminder = normalizeReminderSettings(obj.reminder);
   return {
     version: 1,
     schools,
@@ -287,7 +281,6 @@ export function normalizeAppData(raw: unknown): AppData | null {
     sessions,
     academicYears: mergeAcademicYears(savedYears, courses, sessions),
     ...(appLock ? { appLock } : {}),
-    ...(reminder ? { reminder } : {}),
   };
 }
 
@@ -304,23 +297,17 @@ function enqueueStorageWrite(task: () => Promise<void> | void): Promise<void> {
 function buildFallbackAppData(): AppData {
   const empty = createEmptyAppData();
   const standaloneLock = loadStandaloneAppLock();
-  const standaloneReminder = loadStandaloneReminder();
   if (standaloneLock) {
     empty.appLock = standaloneLock;
   }
-  empty.reminder = standaloneReminder;
   return empty;
 }
 
 function applyStandaloneFallbacks(normalized: AppData): AppData {
   const standaloneLock = loadStandaloneAppLock();
-  const standaloneReminder = loadStandaloneReminder();
   // standaloneLock is authoritative so DEK re-wrapping on PIN change stays synced without re-encrypting ciphertext
   if (standaloneLock) {
     normalized.appLock = standaloneLock;
-  }
-  if (!normalized.reminder) {
-    normalized.reminder = standaloneReminder;
   }
   return normalized;
 }
@@ -328,7 +315,6 @@ function applyStandaloneFallbacks(normalized: AppData): AppData {
 export function loadAppData(): AppData {
   try {
     const standaloneLock = loadStandaloneAppLock();
-    const standaloneReminder = loadStandaloneReminder();
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       const empty = buildFallbackAppData();
@@ -344,7 +330,6 @@ export function loadAppData(): AppData {
       if (standaloneLock) {
         placeholder.appLock = standaloneLock;
       }
-      placeholder.reminder = standaloneReminder;
       return placeholder;
     }
     const normalized = normalizeAppData(parsed);
@@ -450,9 +435,6 @@ export function saveAppData(data: AppData): void {
       if (data.appLock) {
         saveStandaloneAppLock(data.appLock);
       }
-      if (data.reminder) {
-        saveStandaloneReminder(data.reminder);
-      }
     } catch {
       // Ignore storage quota errors cleanly
     }
@@ -483,9 +465,6 @@ async function persistAppDataInternal(
 
     if (data.appLock) {
       saveStandaloneAppLock(data.appLock);
-    }
-    if (data.reminder) {
-      saveStandaloneReminder(data.reminder);
     }
   };
 
@@ -615,7 +594,7 @@ function makeSessionCourseKey(
 
 /**
  * Safely merges incoming JSON backup data into existing AppData in merge-only mode:
- * - Never deletes or overwrites any existing school, academic year, course, session, appLock, or reminder.
+ * - Never deletes or overwrites any existing school, academic year, course, session, or appLock.
  * - Matches duplicates by ID or natural identity (school name; school + classCode + startDate; session slot).
  */
 export function mergeBackupData(existing: AppData, incoming: AppData): MergeImportResult {
@@ -838,7 +817,6 @@ export function mergeBackupData(existing: AppData, incoming: AppData): MergeImpo
       sessions: mergedSessions,
       academicYears: nextAcademicYears,
       ...(existing.appLock ? { appLock: existing.appLock } : {}),
-      ...(existing.reminder ? { reminder: existing.reminder } : {}),
     },
     stats: {
       addedSchools,
