@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserState(data) {
+      return data.keys().hasAll(['version', 'schools', 'courses', 'sessions', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'version',
+          'schools',
+          'courses',
+          'sessions',
+          'academicYears',
+          'reminder',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        data.version is int &&
+        data.schools is list &&
+        data.schools.size() <= 100 &&
+        data.courses is list &&
+        data.courses.size() <= 500 &&
+        data.sessions is list &&
+        data.sessions.size() <= 5000 &&
+        (!('academicYears' in data) || (data.academicYears is list && data.academicYears.size() <= 50)) &&
+        (!('reminder' in data) || data.reminder is map) &&
+        data.updatedAt is int &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    match /users/{userId}/data/{docId} {
+      allow get: if isOwner(userId) && docId == 'lgd_state';
+      allow create, update: if isOwner(userId) && docId == 'lgd_state' && isValidUserState(request.resource.data);
+      allow delete: if isOwner(userId) && docId == 'lgd_state';
+    }
+  }
+}

@@ -35,23 +35,25 @@ import {
   toggleSessionTaughtStatus,
   type CustomMakeupOption,
 } from './utils/scheduleEngine';
+import { type User } from 'firebase/auth';
 import {
   DEFAULT_SCHOOLS,
   createSampleData,
   hasStoredLocalData,
   loadAppData,
-  loadSyncId,
-  sanitizeSyncId,
   saveAppData,
-  saveSyncId,
   THEME_KEY,
 } from './utils/storage';
 import { isFirebaseConfigured } from './firebase';
 import {
   computeAppDataHash,
   formatFirestoreErrorMessage,
-  pushScheduleDoc,
-  subscribeScheduleDoc,
+  pushUserScheduleDoc,
+  signInWithGooglePopup,
+  signOutGoogle,
+  subscribeAuthState,
+  subscribeUserScheduleDoc,
+  syncUserScheduleNow,
 } from './utils/cloudSync';
 import { detectConflicts, type ScheduleConflict } from './utils/conflicts';
 import {
@@ -95,7 +97,11 @@ export default function App() {
     if (!lock.autoLockOnLeave && isAppUnlockedInSession()) return false;
     return true;
   });
-  const [syncId, setSyncId] = useState<string>(() => loadSyncId());
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(() => isFirebaseConfigured);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('schedule');
   const [calendarMode, setCalendarMode] = useState<CalendarMode>('week');
@@ -105,7 +111,7 @@ export default function App() {
   const latestDataRef = React.useRef<AppData>(data);
   latestDataRef.current = data;
   const lastCloudHashRef = React.useRef<string | null>(null);
-  const migratedSyncIdsRef = React.useRef<Set<string>>(new Set());
+  const migratedUidsRef = React.useRef<Set<string>>(new Set());
 
   const todayISO = useMemo(() => getTodayISO(), []);
   const currentSystemTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
@@ -159,37 +165,81 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Subscribe to real-time Firestore updates for current Sync ID
+  // Listen to Firebase Auth state changes (Google Sign-In)
   useEffect(() => {
-    if (!isFirebaseConfigured || !syncId) return;
+    const unsubscribe = subscribeAuthState((user) => {
+      setAuthUser(user);
+      setAuthLoading(false);
+      if (!user) {
+        lastCloudHashRef.current = null;
+        setSyncError(null);
+        setLastSyncedAt(null);
+        setIsSyncing(false);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Subscribe to real-time Firestore updates for signed-in user (users/{uid}/data/lgd_state)
+  useEffect(() => {
+    const uid = authUser?.uid;
+    if (!isFirebaseConfigured || !uid) return;
 
     lastCloudHashRef.current = null;
     setSyncError(null);
+    setIsSyncing(true);
 
-    const unsubscribe = subscribeScheduleDoc(syncId, {
-      onRemoteData: (remoteData, remoteHash) => {
+    const unsubscribe = subscribeUserScheduleDoc(uid, {
+      onRemoteData: (remoteData, remoteHash, syncedAt) => {
         setSyncError(null);
-        const currentHash = computeAppDataHash(latestDataRef.current);
+        setIsSyncing(false);
+        setLastSyncedAt(syncedAt);
+        const current = latestDataRef.current;
+        const currentHash = computeAppDataHash(current);
         lastCloudHashRef.current = remoteHash;
         if (remoteHash !== currentHash) {
-          setData(remoteData);
-          saveAppData(remoteData);
+          const merged: AppData = {
+            ...remoteData,
+            ...(current.appLock ? { appLock: current.appLock } : {}),
+            ...(remoteData.reminder
+              ? { reminder: remoteData.reminder }
+              : current.reminder
+              ? { reminder: current.reminder }
+              : {}),
+          };
+          setData(merged);
+          saveAppData(merged);
         }
       },
+      onSyncedAt: (syncedAt) => {
+        setSyncError(null);
+        setIsSyncing(false);
+        setLastSyncedAt(syncedAt);
+      },
       onServerDocMissing: () => {
-        if (migratedSyncIdsRef.current.has(syncId)) return;
-        migratedSyncIdsRef.current.add(syncId);
+        if (migratedUidsRef.current.has(uid)) {
+          setIsSyncing(false);
+          return;
+        }
+        migratedUidsRef.current.add(uid);
         const snapshot = latestDataRef.current;
         const localHash = computeAppDataHash(snapshot);
         lastCloudHashRef.current = localHash;
-        pushScheduleDoc(syncId, snapshot, clientIdRef.current)
+        pushUserScheduleDoc(uid, snapshot, clientIdRef.current)
           .then(() => {
             setSyncError(null);
-            if (initialHadLocalRef.current) {
-              notify('Đã tự động đồng bộ dữ liệu cục bộ lên Cloud.');
+            setIsSyncing(false);
+            setLastSyncedAt(Date.now());
+            if (
+              initialHadLocalRef.current ||
+              snapshot.courses.length > 0 ||
+              snapshot.sessions.length > 0
+            ) {
+              notify('Đã tự động đẩy dữ liệu cục bộ lên tài khoản Google.');
             }
           })
           .catch((err) => {
+            setIsSyncing(false);
             const { code, message } = formatFirestoreErrorMessage(err);
             if (code !== 'unavailable') {
               setSyncError(message);
@@ -197,6 +247,7 @@ export default function App() {
           });
       },
       onError: (message, code) => {
+        setIsSyncing(false);
         if (code !== 'unavailable') {
           setSyncError(message);
         }
@@ -206,25 +257,30 @@ export default function App() {
     return () => {
       unsubscribe();
     };
-  }, [syncId, notify]);
+  }, [authUser?.uid, notify]);
 
-  // Persist app data locally on every change and debounce-sync to Firestore
+  // Persist app data locally on every change (offline-first) and debounce-sync when signed in
   useEffect(() => {
     saveAppData(data);
 
-    if (!isFirebaseConfigured || !syncId) return;
+    const uid = authUser?.uid;
+    if (!isFirebaseConfigured || !uid) return;
     const currentHash = computeAppDataHash(data);
     if (lastCloudHashRef.current === null || lastCloudHashRef.current === currentHash) {
       return;
     }
 
+    setIsSyncing(true);
     const timer = window.setTimeout(() => {
       lastCloudHashRef.current = currentHash;
-      pushScheduleDoc(syncId, data, clientIdRef.current)
+      pushUserScheduleDoc(uid, data, clientIdRef.current)
         .then(() => {
           setSyncError(null);
+          setIsSyncing(false);
+          setLastSyncedAt(Date.now());
         })
         .catch((err) => {
+          setIsSyncing(false);
           const { code, message } = formatFirestoreErrorMessage(err);
           if (code !== 'unavailable') {
             setSyncError(message);
@@ -233,21 +289,86 @@ export default function App() {
     }, 350);
 
     return () => window.clearTimeout(timer);
-  }, [data, syncId]);
+  }, [data, authUser?.uid]);
 
-  const handleChangeSyncId = useCallback(
-    (nextRaw: string): boolean => {
-      const clean = sanitizeSyncId(nextRaw);
-      if (clean.length < 3) return false;
-      saveSyncId(clean);
+  const handleGoogleSignIn = useCallback(async () => {
+    if (authBusy) return;
+    suppressAutoLockRef.current = true;
+    setAuthBusy(true);
+    setSyncError(null);
+    try {
+      const result = await signInWithGooglePopup();
+      if (result.ok) {
+        const label = result.user.displayName || result.user.email || 'Google';
+        notify(`Đã đăng nhập Google (${label}).`);
+      } else {
+        notify(result.message);
+      }
+    } finally {
+      setAuthBusy(false);
+      window.setTimeout(() => {
+        suppressAutoLockRef.current = false;
+      }, 400);
+    }
+  }, [authBusy, notify]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    try {
+      await signOutGoogle();
       lastCloudHashRef.current = null;
+      setLastSyncedAt(null);
       setSyncError(null);
-      setSyncId(clean);
-      notify(`Đã chuyển sang mã đồng bộ "${clean}".`);
-      return true;
-    },
-    [notify]
-  );
+      notify('Đã đăng xuất Google. Dữ liệu cục bộ vẫn được giữ an toàn trên máy.');
+    } catch {
+      notify('Không thể đăng xuất lúc này. Vui lòng thử lại.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [authBusy, notify]);
+
+  const handleSyncNow = useCallback(async () => {
+    const uid = authUser?.uid;
+    if (!uid || isSyncing) return;
+    setIsSyncing(true);
+    setSyncError(null);
+    try {
+      const res = await syncUserScheduleNow(
+        uid,
+        latestDataRef.current,
+        lastCloudHashRef.current,
+        clientIdRef.current
+      );
+      lastCloudHashRef.current = res.hash;
+      setLastSyncedAt(res.syncedAt);
+      if (res.action === 'pulled') {
+        const current = latestDataRef.current;
+        const merged: AppData = {
+          ...res.data,
+          ...(current.appLock ? { appLock: current.appLock } : {}),
+          ...(res.data.reminder
+            ? { reminder: res.data.reminder }
+            : current.reminder
+            ? { reminder: current.reminder }
+            : {}),
+        };
+        setData(merged);
+        saveAppData(merged);
+      }
+      notify('Đã đồng bộ dữ liệu với Google Cloud.');
+    } catch (err) {
+      const { code, message } = formatFirestoreErrorMessage(err);
+      if (code === 'unavailable') {
+        notify('Đang ngoại tuyến — dữ liệu sẽ tự đồng bộ khi có mạng.');
+      } else {
+        setSyncError(message);
+        notify(message);
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [authUser?.uid, isSyncing, notify]);
 
   // Auto-lock when leaving app / switching tabs or reloading (if enabled)
   useEffect(() => {
@@ -1181,10 +1302,16 @@ export default function App() {
               }));
               setSelectedCourseId(null);
             }}
-            syncId={syncId}
+            authUser={authUser}
+            authLoading={authLoading}
+            authBusy={authBusy}
+            isSyncing={isSyncing}
+            lastSyncedAt={lastSyncedAt}
             firebaseConfigured={isFirebaseConfigured}
             syncError={syncError}
-            onChangeSyncId={handleChangeSyncId}
+            onGoogleSignIn={handleGoogleSignIn}
+            onGoogleSignOut={handleGoogleSignOut}
+            onSyncNow={handleSyncNow}
             appLock={data.appLock}
             onToggleAppLockEnabled={handleToggleAppLockEnabled}
             onToggleAutoLockOnLeave={handleToggleAutoLockOnLeave}

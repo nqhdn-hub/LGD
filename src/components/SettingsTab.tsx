@@ -1,16 +1,18 @@
 import React, { useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   BellRing,
   CalendarPlus,
   Check,
   Cloud,
-  Copy,
   Download,
   Fingerprint,
   KeyRound,
   Lock,
+  LogOut,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -40,9 +42,7 @@ import {
 } from '../utils/morningReminder';
 import { SCHOOL_COLOR_PALETTE } from '../utils/periods';
 import {
-  DEFAULT_SYNC_ID,
   downloadBackupJSON,
-  sanitizeSyncId,
   validateBackupData,
 } from '../utils/storage';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -61,10 +61,16 @@ interface SettingsTabProps {
   onImportData: (nextData: AppData) => void;
   onLoadSampleData: () => void;
   onClearAllData: () => void;
-  syncId: string;
+  authUser: User | null;
+  authLoading: boolean;
+  authBusy: boolean;
+  isSyncing: boolean;
+  lastSyncedAt: number | null;
   firebaseConfigured: boolean;
   syncError: string | null;
-  onChangeSyncId: (nextSyncId: string) => boolean;
+  onGoogleSignIn: () => Promise<void> | void;
+  onGoogleSignOut: () => Promise<void> | void;
+  onSyncNow: () => Promise<void> | void;
   appLock?: AppLockConfig;
   onToggleAppLockEnabled: (enabled: boolean) => void;
   onToggleAutoLockOnLeave: (autoLock: boolean) => void;
@@ -94,10 +100,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onImportData,
   onLoadSampleData,
   onClearAllData,
-  syncId,
+  authUser,
+  authLoading,
+  authBusy,
+  isSyncing,
+  lastSyncedAt,
   firebaseConfigured,
   syncError,
-  onChangeSyncId,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  onSyncNow,
   appLock,
   onToggleAppLockEnabled,
   onToggleAutoLockOnLeave,
@@ -117,6 +129,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [testingReminder, setTestingReminder] = useState(false);
   const [permissionTick, setPermissionTick] = useState(0);
   const [registeringBiometric, setRegisteringBiometric] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const biometricEnabled = Boolean(
     appLock?.enabled && appLock?.biometricEnabled && loadBiometricCredentialId()
   );
@@ -125,14 +138,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     return getNotificationPermissionState();
   }, [permissionTick, activeReminder.enabled]);
 
-  // Sync ID state
-  const [syncIdInput, setSyncIdInput] = useState(syncId);
-  const [syncIdError, setSyncIdError] = useState<string | null>(null);
-  const [copiedSyncId, setCopiedSyncId] = useState(false);
-
   React.useEffect(() => {
-    setSyncIdInput(syncId);
-  }, [syncId]);
+    setAvatarFailed(false);
+  }, [authUser?.photoURL]);
 
   // Academic year management state
   const [showAddYear, setShowAddYear] = useState(false);
@@ -228,29 +236,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setYearError(null);
     setShowAddYear(false);
     onNotify(`Đã thêm năm học ${year}.`);
-  };
-
-  const handleApplySyncId = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = sanitizeSyncId(syncIdInput);
-    if (clean.length < 3) {
-      setSyncIdError('Mã đồng bộ cần tối thiểu 3 ký tự (chữ, số hoặc dấu gạch ngang).');
-      return;
-    }
-    setSyncIdError(null);
-    setSyncIdInput(clean);
-    onChangeSyncId(clean);
-  };
-
-  const handleCopySyncId = async () => {
-    try {
-      await navigator.clipboard.writeText(syncId);
-      setCopiedSyncId(true);
-      onNotify(`Đã sao chép mã "${syncId}".`);
-      window.setTimeout(() => setCopiedSyncId(false), 1800);
-    } catch {
-      onNotify('Không thể sao chép tự động, vui lòng bôi đen mã để chép.');
-    }
   };
 
   const handleSaveNewSchool = (e: React.FormEvent) => {
@@ -1074,77 +1059,124 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </section>
 
-        {/* Cloud Sync (Sync ID) */}
+        {/* Cloud Sync (Google Auth + Firestore by UID) */}
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-slate-900 dark:text-[#F4F4F5]">
-              Đồng bộ Cloud (Sync ID)
+              Đồng bộ Cloud
             </h2>
-            {syncId !== DEFAULT_SYNC_ID && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSyncIdInput(DEFAULT_SYNC_ID);
-                  setSyncIdError(null);
-                  onChangeSyncId(DEFAULT_SYNC_ID);
-                }}
-                className="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 cursor-pointer"
-              >
-                Về mặc định
-              </button>
-            )}
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-[#A1A1AA]">
+              <Cloud className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              {authLoading
+                ? 'Đang kiểm tra...'
+                : authUser
+                ? isSyncing
+                  ? 'Đang đồng bộ...'
+                  : 'Đã kết nối'
+                : 'Lưu cục bộ'}
+            </span>
           </div>
 
-          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3">
-            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
-              {firebaseConfigured
-                ? 'Nhập cùng một Mã đồng bộ cá nhân trên điện thoại và máy tính để tự động đồng bộ lịch dạy theo thời gian thực qua Firebase Firestore.'
-                : 'Ứng dụng hiện lưu cục bộ bằng localStorage. Để bật đồng bộ Cloud giữa các thiết bị, hãy cấu hình các biến môi trường VITE_FIREBASE_* trên Vercel hoặc máy chủ.'}
-            </p>
+          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-4 space-y-3.5">
+            {authUser ? (
+              <>
+                <div className="flex items-center gap-3 min-w-0">
+                  {authUser.photoURL && !avatarFailed ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt={authUser.displayName || authUser.email || 'Google Avatar'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="h-11 w-11 shrink-0 rounded-full border border-white/80 dark:border-white/15 object-cover shadow-xs"
+                    />
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-bold text-white shadow-xs">
+                      {(authUser.displayName || authUser.email || 'G').charAt(0).toUpperCase()}
+                    </div>
+                  )}
 
-            <form onSubmit={handleApplySyncId} className="space-y-2.5">
-              <div className="flex items-center gap-2">
-                <div className="relative min-w-0 flex-1">
-                  <Cloud className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-[#A1A1AA]" />
-                  <input
-                    type="text"
-                    value={syncIdInput}
-                    onChange={(e) => {
-                      setSyncIdInput(e.target.value);
-                      if (syncIdError) setSyncIdError(null);
-                    }}
-                    placeholder={DEFAULT_SYNC_ID}
-                    aria-label="Mã đồng bộ cá nhân"
-                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] pl-9 pr-3 text-sm font-mono font-medium text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5] truncate">
+                      {authUser.displayName || 'Tài khoản Google'}
+                    </p>
+                    {authUser.email && (
+                      <p className="text-xs text-slate-500 dark:text-[#A1A1AA] truncate">
+                        {authUser.email}
+                      </p>
+                    )}
+                    <p className="mt-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 tabular-nums">
+                      {isSyncing
+                        ? 'Đang đồng bộ dữ liệu...'
+                        : lastSyncedAt
+                        ? `Đã kết nối · Đã đồng bộ lúc ${new Date(lastSyncedAt).toLocaleTimeString(
+                            'vi-VN',
+                            { hour: '2-digit', minute: '2-digit' }
+                          )}`
+                        : 'Đã kết nối · Sẵn sàng đồng bộ tự động'}
+                    </p>
+                  </div>
                 </div>
+
+                <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={isSyncing || authBusy}
+                    onClick={() => void onSyncNow()}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-xs shadow-blue-600/20 hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    {isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => void onGoogleSignOut()}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/80 px-3 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Đăng xuất
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                  {firebaseConfigured
+                    ? 'Đăng nhập bằng tài khoản Google để tự động đồng bộ lịch giảng dạy hai chiều giữa điện thoại và máy tính. Khi mất mạng, ứng dụng vẫn hoạt động bình thường trên máy.'
+                    : 'Ứng dụng hiện lưu cục bộ bằng localStorage (offline-first). Để bật đồng bộ Google Cloud, hãy cấu hình biến môi trường VITE_FIREBASE_*.'}
+                </p>
+
                 <button
                   type="button"
-                  onClick={handleCopySyncId}
-                  aria-label="Sao chép mã đồng bộ"
-                  title="Sao chép mã đồng bộ"
-                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] text-slate-600 hover:bg-slate-50 dark:text-[#F4F4F5] dark:hover:bg-[#48484A] cursor-pointer"
+                  disabled={authBusy || authLoading}
+                  onClick={() => void onGoogleSignIn()}
+                  className="glass-panel inline-flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl border border-white/85 dark:border-white/15 bg-white/85 dark:bg-[#3A3A3C]/85 backdrop-blur-md px-4 text-xs sm:text-sm font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-xs hover:bg-white dark:hover:bg-[#48484A] active:scale-[0.99] disabled:opacity-50 transition-all cursor-pointer"
                 >
-                  {copiedSyncId ? (
-                    <Check className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
+                  <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                  <span>{authBusy ? 'Đang mở đăng nhập Google...' : 'Đăng nhập bằng Google'}</span>
                 </button>
-              </div>
-
-              {sanitizeSyncId(syncIdInput) !== syncId && (
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[40px] w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
-                >
-                  Lưu &amp; kết nối mã đồng bộ mới
-                </button>
-              )}
-            </form>
-
-            {syncIdError && (
-              <p className="text-xs text-rose-600 dark:text-rose-400">{syncIdError}</p>
+              </>
             )}
 
             {syncError && (
