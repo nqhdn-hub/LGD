@@ -43,7 +43,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
           <tr className="border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/70 dark:bg-[#2C2C2E]/90 text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
             <th
               className={`${
-                showStatusColumn ? 'w-[54px] sm:w-[76px]' : 'w-[58px] sm:w-[76px]'
+                showStatusColumn ? 'w-[54px] sm:w-[76px]' : 'w-[66px] sm:w-[78px]'
               } py-2.5 pl-2.5 pr-1 font-semibold whitespace-nowrap`}
             >
               Thứ/Ngày
@@ -105,7 +105,9 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                 }`}
               >
                 <div
-                  className={`text-[11px] leading-tight whitespace-nowrap ${
+                  className={`${
+                    showCourseInfo ? 'text-[12px] sm:text-[13px]' : 'text-[11px]'
+                  } leading-tight whitespace-nowrap ${
                     isTodayActive
                       ? 'font-bold text-red-600 dark:text-red-400'
                       : isToday
@@ -113,7 +115,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                       : 'font-medium text-slate-500 dark:text-[#A1A1AA]'
                   }`}
                 >
-                  {isToday ? 'Hôm nay' : getDayLabel(dow)}
+                  {isToday ? 'Hôm nay' : getDayLabel(dow, showCourseInfo && dow === 0)}
                 </div>
                 <div
                   className={`mt-0.5 text-[12px] sm:text-[13px] font-bold leading-tight tabular-nums whitespace-nowrap ${

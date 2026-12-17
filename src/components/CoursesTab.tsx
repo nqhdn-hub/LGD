@@ -19,7 +19,7 @@ import {
   getSemesterLabel,
   SEMESTER_OPTIONS,
 } from '../utils/academic';
-import { formatFullDate, formatShortDate } from '../utils/date';
+import { formatFullDate } from '../utils/date';
 import { formatPeriodLabel, getDayLabel, SHIFT_MAP } from '../utils/periods';
 import { getCourseProgress } from '../utils/scheduleEngine';
 import { SessionTable, type SessionTableDayGroup } from './SessionTable';
@@ -509,20 +509,17 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         </div>
       </div>
 
-      {/* Compact 4-Column Minimalist Table */}
+      {/* Compact 3-Column Minimalist Table */}
       {filteredCourses.length > 0 ? (
         <div className="glass-panel overflow-hidden rounded-2xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85">
           <table className="w-full table-fixed border-collapse text-left">
             <thead>
               <tr className="border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/75 dark:bg-[#2C2C2E]/90 text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
                 <th className="py-2.5 pl-3.5 pr-2 font-semibold">Môn &amp; Lớp</th>
-                <th className="w-[74px] sm:w-[104px] py-2.5 px-1.5 text-right font-semibold whitespace-nowrap">
+                <th className="w-[86px] sm:w-[116px] py-2.5 px-2 text-right font-semibold whitespace-nowrap">
                   Tiến độ
                 </th>
-                <th className="w-[54px] sm:w-[74px] py-2.5 px-1 text-center font-semibold whitespace-nowrap">
-                  Kết thúc
-                </th>
-                <th className="w-[28px] sm:w-[36px] py-2.5 pr-2 pl-0" aria-label="Chi tiết" />
+                <th className="w-[32px] sm:w-[38px] py-2.5 pr-2.5 pl-0" aria-label="Chi tiết" />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/70 dark:divide-[#3F3F42]">
@@ -580,7 +577,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                     </td>
 
                     {/* Col 2: Tiến độ */}
-                    <td className="py-3 px-1.5 align-middle text-right">
+                    <td className="py-3 px-2 align-middle text-right">
                       <div className="text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5]">
                         {progress.taughtPeriods}/{course.totalPeriods}
                       </div>
@@ -592,15 +589,8 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                       </div>
                     </td>
 
-                    {/* Col 3: Kết thúc */}
-                    <td className="py-3 px-1 align-middle text-center">
-                      <span className="text-xs font-medium tabular-nums text-slate-600 dark:text-[#A1A1AA] whitespace-nowrap">
-                        {formatShortDate(progress.endDate)}
-                      </span>
-                    </td>
-
-                    {/* Col 4: Chi tiết */}
-                    <td className="py-3 pr-2 pl-0 align-middle text-center">
+                    {/* Col 3: Chi tiết */}
+                    <td className="py-3 pr-2.5 pl-0 align-middle text-center">
                       <ChevronRight className="mx-auto h-4 w-4 text-slate-400 dark:text-[#A1A1AA] transition-transform group-hover:translate-x-0.5" />
                     </td>
                   </tr>
