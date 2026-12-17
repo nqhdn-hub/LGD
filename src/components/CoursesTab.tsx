@@ -451,7 +451,6 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               {filteredCourses.map((course) => {
                 const school = schoolMap.get(course.schoolId);
                 const progress = getCourseProgress(course, sessions);
-                const typeLabel = course.scheduleType === 'fixed' ? 'Cố định' : 'Thỉnh giảng';
 
                 return (
                   <tr
@@ -470,28 +469,26 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                     {/* Col 1: Môn & Lớp */}
                     <td className="py-3 pl-3.5 pr-2 align-middle">
                       <div className="min-w-0">
-                        <div className="text-[13px] sm:text-sm font-semibold leading-snug text-slate-900 dark:text-[#F4F4F5] line-clamp-2">
+                        <div className="text-[14px] sm:text-[15px] font-bold leading-snug text-slate-900 dark:text-[#F4F4F5] line-clamp-2">
                           {course.name}
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
                           <span
                             className="h-2 w-2 rounded-full shrink-0"
                             style={{ backgroundColor: school?.color ?? '#2563EB' }}
                             aria-hidden="true"
                           />
-                          <span className="font-semibold text-slate-700 dark:text-[#F4F4F5]">
+                          <span className="text-[13px] font-semibold text-slate-800 dark:text-[#F4F4F5]">
                             {course.classCode}
                           </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate max-w-[140px] sm:max-w-none">
+                          <span className="text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
+                          <span className="text-[13px] font-medium text-slate-600 dark:text-[#D4D4D8] break-words">
                             {school?.name.replace('Trường ', '') ?? 'Chưa phân trường'}
                           </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="shrink-0">{typeLabel}</span>
                           {yearFilter === 'all' || semesterFilter === 'all' ? (
                             <>
-                              <span aria-hidden="true">·</span>
-                              <span className="shrink-0 tabular-nums">
+                              <span className="text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
+                              <span className="shrink-0 text-xs text-slate-500 dark:text-[#A1A1AA] tabular-nums">
                                 {formatTermShort(
                                   getCourseAcademicTerm(course).academicYear,
                                   getCourseAcademicTerm(course).semester
