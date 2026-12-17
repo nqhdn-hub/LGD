@@ -607,7 +607,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             <thead>
               <tr className="border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/75 dark:bg-[#2C2C2E]/90 text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
                 <th className="py-2.5 pl-3.5 pr-2 font-semibold">Lớp &amp; Môn</th>
-                <th className="w-[86px] sm:w-[116px] py-2.5 px-2 text-right font-semibold whitespace-nowrap">
+                <th className="w-[74px] sm:w-[96px] py-2.5 px-2 text-right font-semibold whitespace-nowrap">
                   Tiến độ
                 </th>
                 <th className="w-[32px] sm:w-[38px] py-2.5 pr-2.5 pl-0" aria-label="Chi tiết" />
@@ -617,6 +617,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               {filteredCourses.map((course) => {
                 const school = schoolMap.get(course.schoolId);
                 const progress = getCourseProgress(course, sessions);
+                const progressPercent =
+                  course.totalPeriods > 0
+                    ? Math.min(100, Math.max(0, (progress.taughtPeriods / course.totalPeriods) * 100))
+                    : 0;
 
                 return (
                   <tr
@@ -633,29 +637,29 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                     className="group cursor-pointer odd:bg-white/85 even:bg-slate-100/75 dark:odd:bg-[#2C2C2E]/85 dark:even:bg-[#3A3A3C]/85 transition-colors hover:bg-slate-200/55 active:bg-blue-50/70 dark:hover:bg-[#48484A]/80 dark:active:bg-blue-950/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                   >
                     {/* Col 1: Môn & Lớp */}
-                    <td className="py-3 pl-3.5 pr-2 align-middle">
+                    <td className="py-3 pl-3.5 pr-2 align-middle min-w-0">
                       <div className="min-w-0">
                         <div className="block min-w-0 truncate text-[13px] sm:text-[13.5px] font-semibold leading-snug text-slate-900 dark:text-[#F4F4F5]">
                           {course.name}
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+                        <div className="mt-1 flex flex-nowrap items-center gap-1.5 min-w-0 leading-snug">
                           <span
-                            className="text-[13px] font-semibold text-slate-800 dark:text-[#F4F4F5]"
+                            className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-slate-800 dark:text-[#F4F4F5]"
                             style={school?.color ? { color: school.color } : undefined}
                           >
                             {course.classCode}
                           </span>
-                          <span className="text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
+                          <span className="shrink-0 text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
                           <span
-                            className="text-[13px] font-medium text-slate-600 dark:text-[#D4D4D8] break-words"
+                            className="truncate min-w-0 text-[13px] font-medium text-slate-600 dark:text-[#D4D4D8]"
                             style={school?.color ? { color: school.color } : undefined}
                           >
                             {school?.name.replace('Trường ', '') ?? 'Chưa phân trường'}
                           </span>
                           {yearFilter === 'all' || semesterFilter === 'all' ? (
                             <>
-                              <span className="text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
-                              <span className="shrink-0 text-xs text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+                              <span className="shrink-0 text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
+                              <span className="shrink-0 whitespace-nowrap text-xs text-slate-500 dark:text-[#A1A1AA] tabular-nums">
                                 {formatTermShort(
                                   getCourseAcademicTerm(course).academicYear,
                                   getCourseAcademicTerm(course).semester
@@ -669,14 +673,16 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
                     {/* Col 2: Tiến độ */}
                     <td className="py-3 px-2 align-middle text-right">
-                      <div className="text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5]">
-                        {progress.taughtPeriods}/{course.totalPeriods}
-                      </div>
-                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#3A3A3C]">
-                        <div
-                          className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
-                          style={{ width: `${progress.percent}%` }}
-                        />
+                      <div className="inline-flex w-fit flex-col items-end">
+                        <span className="whitespace-nowrap text-xs font-semibold tabular-nums text-slate-800 dark:text-[#F4F4F5]">
+                          {progress.taughtPeriods}/{course.totalPeriods}
+                        </span>
+                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/85 dark:bg-[#3A3A3C]">
+                          <div
+                            className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
+                            style={{ width: `${progressPercent}%` }}
+                          />
+                        </div>
                       </div>
                     </td>
 
