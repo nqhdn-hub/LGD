@@ -202,6 +202,30 @@ export default function App() {
   const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState<string>('');
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const searchButtonRef = React.useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!globalSearchOpen) return;
+    const handleMouseDownOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      const searchBox = document.getElementById('global-search-container');
+      if (
+        searchBox &&
+        !searchBox.contains(target) &&
+        searchButtonRef.current &&
+        !searchButtonRef.current.contains(target)
+      ) {
+        setGlobalSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDownOutside);
+    document.addEventListener('touchstart', handleMouseDownOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDownOutside);
+      document.removeEventListener('touchstart', handleMouseDownOutside);
+    };
+  }, [globalSearchOpen]);
 
   // Persist active tab, calendar position, and filters so OS tab kills restore exact state
   useEffect(() => {
@@ -1717,6 +1741,7 @@ export default function App() {
           {/* Right: Search button + Dark/Light toggle */}
           <div className="flex items-center gap-2 justify-end shrink-0">
             <button
+              ref={searchButtonRef}
               type="button"
               onClick={() => {
                 setGlobalSearchOpen((v) => {
@@ -1750,7 +1775,10 @@ export default function App() {
 
         {/* Expandable Search Bar Dropdown */}
         {globalSearchOpen && (
-          <div className="border-t border-white/60 dark:border-white/10 bg-white/90 dark:bg-[#1C1C1E]/95 backdrop-blur-xl px-4 py-2.5 shadow-lg animate-fade-in">
+          <div
+            id="global-search-container"
+            className="border-t border-white/60 dark:border-white/10 bg-white/90 dark:bg-[#1C1C1E]/95 backdrop-blur-xl px-4 py-2.5 shadow-lg animate-fade-in"
+          >
             <div className="mx-auto max-w-5xl relative flex items-center">
               <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-400 dark:text-[#A1A1AA]" />
               <input
@@ -1782,9 +1810,9 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setGlobalSearchQuery('');
-                  setGlobalSearchOpen(false);
+                  searchInputRef.current?.focus();
                 }}
-                aria-label="Đóng thanh tìm kiếm"
+                aria-label="Xóa nội dung tìm kiếm"
                 className="absolute right-2 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] cursor-pointer"
               >
                 <X className="h-4 w-4" />
