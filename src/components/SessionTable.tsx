@@ -185,24 +185,10 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     onKeyDown={showStatusColumn ? handleSelectKeyDown : undefined}
                     className={`py-2.5 ${showStatusColumn ? 'px-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500' : 'px-2'} align-middle ${rowBorderClass}`}
                   >
-                    <div
-                      className={`relative min-w-0 ${showCourseInfo ? 'pl-2.5' : ''} ${
-                        isOff ? 'opacity-55' : ''
-                      }`}
-                    >
-                      {showCourseInfo && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute left-0 top-0.5 bottom-0.5 w-[3px] rounded-full"
-                          style={{
-                            backgroundColor: isOff ? '#A1A1AA' : school?.color ?? '#2563EB',
-                          }}
-                        />
-                      )}
-
+                    <div className={`min-w-0 ${isOff ? 'opacity-55' : ''}`}>
                       {showCourseInfo ? (
                         <>
-                          {/* Line 1 (Week View): Bold Class Code · School */}
+                          {/* Line 1 (Week View): Bold Class Code · Colored School */}
                           <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 leading-snug">
                             <span
                               className={`text-[14px] font-semibold text-slate-900 dark:text-[#F4F4F5] ${
@@ -214,7 +200,14 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                             <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">
                               ·
                             </span>
-                            <span className="text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+                            <span
+                              className={`text-[12px] font-semibold ${
+                                isOff
+                                  ? 'text-slate-500 dark:text-[#A1A1AA]'
+                                  : 'text-slate-600 dark:text-[#A1A1AA]'
+                              }`}
+                              style={!isOff && school?.color ? { color: school.color } : undefined}
+                            >
                               {school?.name.replace(/^Trường\s+/i, '') ?? 'Chưa phân trường'}
                             </span>
                           </div>

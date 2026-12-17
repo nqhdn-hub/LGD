@@ -469,20 +469,18 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                     {/* Col 1: Môn & Lớp */}
                     <td className="py-3 pl-3.5 pr-2 align-middle">
                       <div className="min-w-0">
-                        <div className="text-[14px] sm:text-[15px] font-bold leading-snug text-slate-900 dark:text-[#F4F4F5] line-clamp-2">
+                        <div className="block min-w-0 truncate text-[13px] sm:text-[13.5px] font-semibold leading-snug text-slate-900 dark:text-[#F4F4F5]">
                           {course.name}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
-                          <span
-                            className="h-2 w-2 rounded-full shrink-0"
-                            style={{ backgroundColor: school?.color ?? '#2563EB' }}
-                            aria-hidden="true"
-                          />
                           <span className="text-[13px] font-semibold text-slate-800 dark:text-[#F4F4F5]">
                             {course.classCode}
                           </span>
                           <span className="text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
-                          <span className="text-[13px] font-medium text-slate-600 dark:text-[#D4D4D8] break-words">
+                          <span
+                            className="text-[13px] font-semibold text-slate-600 dark:text-[#D4D4D8] break-words"
+                            style={school?.color ? { color: school.color } : undefined}
+                          >
                             {school?.name.replace('Trường ', '') ?? 'Chưa phân trường'}
                           </span>
                           {yearFilter === 'all' || semesterFilter === 'all' ? (
