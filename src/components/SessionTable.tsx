@@ -188,12 +188,15 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     <div className={`min-w-0 ${isOff ? 'opacity-55' : ''}`}>
                       {showCourseInfo ? (
                         <>
-                          {/* Line 1 (Week View): Bold Class Code · Colored School */}
+                          {/* Line 1 (Week View): Bold Class Code · School (both in school color) */}
                           <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 leading-snug">
                             <span
-                              className={`text-[14px] font-semibold text-slate-900 dark:text-[#F4F4F5] ${
-                                isOff ? 'line-through text-slate-500 dark:text-[#A1A1AA]' : ''
+                              className={`text-[14px] font-semibold ${
+                                isOff
+                                  ? 'line-through text-slate-500 dark:text-[#A1A1AA]'
+                                  : 'text-slate-900 dark:text-[#F4F4F5]'
                               }`}
+                              style={!isOff && school?.color ? { color: school.color } : undefined}
                             >
                               {ses.classCode || ses.courseName}
                             </span>
@@ -201,7 +204,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                               ·
                             </span>
                             <span
-                              className={`text-[12px] font-semibold ${
+                              className={`text-[12px] font-medium ${
                                 isOff
                                   ? 'text-slate-500 dark:text-[#A1A1AA]'
                                   : 'text-slate-600 dark:text-[#A1A1AA]'

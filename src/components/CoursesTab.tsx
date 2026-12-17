@@ -473,12 +473,15 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                           {course.name}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
-                          <span className="text-[13px] font-semibold text-slate-800 dark:text-[#F4F4F5]">
+                          <span
+                            className="text-[13px] font-semibold text-slate-800 dark:text-[#F4F4F5]"
+                            style={school?.color ? { color: school.color } : undefined}
+                          >
                             {course.classCode}
                           </span>
                           <span className="text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
                           <span
-                            className="text-[13px] font-semibold text-slate-600 dark:text-[#D4D4D8] break-words"
+                            className="text-[13px] font-medium text-slate-600 dark:text-[#D4D4D8] break-words"
                             style={school?.color ? { color: school.color } : undefined}
                           >
                             {school?.name.replace('Trường ', '') ?? 'Chưa phân trường'}
