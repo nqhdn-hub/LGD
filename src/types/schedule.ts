@@ -26,11 +26,21 @@ export interface WeeklySlot {
   endDate?: string; // YYYY-MM-DD (optional per-slot end date)
 }
 
+export interface Subject {
+  id: string;
+  name: string;
+  code?: string; // Mã môn viết tắt
+  defaultPeriods?: number; // Số tiết mặc định
+  createdAt?: string;
+}
+
 export interface Course {
   id: string;
+  subjectId?: string;
   schoolId: string;
   scheduleType: ScheduleType;
   name: string;
+  className?: string; // Tên lớp riêng (vd: 25ĐH7B) dùng ghép {tên lớp}-{mã môn học}
   classCode: string;
   academicYear?: string; // e.g. '2026-2027'
   semester?: SemesterType; // 'hk1' | 'hk2' | 'summer'
@@ -86,6 +96,7 @@ export interface AppLockConfig {
 export interface AppData {
   version: number;
   schools: School[];
+  subjects: Subject[];
   courses: Course[];
   sessions: TeachingSession[];
   academicYears?: string[];

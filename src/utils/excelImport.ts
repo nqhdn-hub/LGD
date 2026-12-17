@@ -1,9 +1,18 @@
 import * as XLSX from 'xlsx';
-import type { AppData, Course, School, ShiftType, TeachingSession, WeeklySlot } from '../types/schedule';
+import type {
+  AppData,
+  Course,
+  School,
+  ShiftType,
+  Subject,
+  TeachingSession,
+  WeeklySlot,
+} from '../types/schedule';
 import { inferAcademicTerm, mergeAcademicYears, parseAcademicYearInput } from './academic';
 import { timeToMinutes } from './date';
 import { PERIODS, SCHOOL_COLOR_PALETTE } from './periods';
 import { createId, recalculateCourseSessions, sortSessions } from './scheduleEngine';
+import { formatSubjectName, normalizeSubjectKey } from './subjects';
 
 export type ExcelRowStatus = 'valid' | 'warning' | 'error';
 
@@ -653,6 +662,31 @@ export function mergeValidExcelRows(
     return created;
   };
 
+  const nextSubjects: Subject[] = [...(existing.subjects ?? [])];
+  const subjectByNormName = new Map<string, Subject>();
+  for (const subj of nextSubjects) {
+    const key = normalizeSubjectKey(subj.name);
+    if (key && !subjectByNormName.has(key)) {
+      subjectByNormName.set(key, subj);
+    }
+  }
+
+  const resolveOrCreateSubject = (name: string, defaultPeriods?: number): Subject => {
+    const cleanName = formatSubjectName(name);
+    const key = normalizeSubjectKey(cleanName);
+    const found = subjectByNormName.get(key);
+    if (found) return found;
+    const created: Subject = {
+      id: createId('subj'),
+      name: cleanName,
+      ...(defaultPeriods && defaultPeriods > 0 ? { defaultPeriods: Math.round(defaultPeriods) } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    nextSubjects.push(created);
+    subjectByNormName.set(key, created);
+    return created;
+  };
+
   // Group valid rows by (schoolId, classCode, courseName, academicYear)
   const nextCourses: Course[] = [...existing.courses];
   let nextSessions: TeachingSession[] = [...existing.sessions];
@@ -707,16 +741,20 @@ export function mergeValidExcelRows(
         }
       }
 
+      const totalGroupPeriods = groupRows.reduce((acc, r) => acc + r.periodCount, 0);
+      const linkedSubject = resolveOrCreateSubject(sample.courseName, totalGroupPeriods);
+
       targetCourse = {
         id: createId('crs'),
+        subjectId: linkedSubject.id,
         schoolId: school.id,
         scheduleType: 'fixed',
-        name: sample.courseName.trim(),
+        name: linkedSubject.name,
         classCode: sample.classCode.trim(),
         academicYear,
         semester: inferredTerm.semester,
         startDate: minDate,
-        totalPeriods: groupRows.reduce((acc, r) => acc + r.periodCount, 0),
+        totalPeriods: totalGroupPeriods,
         weeklySlots: Array.from(slotMap.values()),
         createdAt: new Date().toISOString(),
       };
@@ -770,6 +808,7 @@ export function mergeValidExcelRows(
     mergedData: {
       version: 1,
       schools: nextSchools,
+      subjects: nextSubjects,
       courses: nextCourses,
       sessions: nextSessions,
       academicYears: nextAcademicYears,

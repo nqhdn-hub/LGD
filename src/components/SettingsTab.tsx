@@ -1,8 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  BookOpen,
   CalendarPlus,
   Check,
+  ChevronRight,
   Cloud,
   Copy,
   Download,
@@ -29,6 +31,7 @@ import type {
   AppLockConfig,
   Course,
   School,
+  Subject,
   TeachingSession,
 } from '../types/schedule';
 import {
@@ -62,9 +65,11 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface SettingsTabProps {
   data: AppData;
   schools: School[];
+  subjects: Subject[];
   courses: Course[];
   sessions: TeachingSession[];
   availableAcademicYears: string[];
+  onOpenSubjectManager: () => void;
   onAddAcademicYear: (year: string) => void;
   onDeleteAcademicYear: (year: string) => void;
   onAddSchool: (name: string, color: string) => void;
@@ -107,9 +112,11 @@ interface SettingsTabProps {
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   data,
   schools,
+  subjects,
   courses,
   sessions,
   availableAcademicYears,
+  onOpenSubjectManager,
   onAddAcademicYear,
   onDeleteAcademicYear,
   onAddSchool,
@@ -588,6 +595,32 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
           )}
         </section>
+
+        {/* Subject Catalog (single entry row opening modal) */}
+        {!readOnly && (
+          <section>
+            <button
+              type="button"
+              onClick={onOpenSubjectManager}
+              className="glass-panel flex min-h-[48px] w-full items-center justify-between gap-2.5 rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-3 py-2.5 text-left hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                  <BookOpen className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5]">
+                    Quản lý môn học
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-[#A1A1AA] tabular-nums truncate">
+                    {subjects.length} môn học · Thêm, sửa tên &amp; mã môn
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 dark:text-[#A1A1AA]" />
+            </button>
+          </section>
+        )}
 
         {/* Academic Year Management */}
         <section className="space-y-2">
@@ -1068,7 +1101,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                           <strong>{mergePreview.stats.addedAcademicYears}</strong> năm học,{' '}
                         </>
                       )}
-                      <strong>{mergePreview.stats.addedCourses}</strong> môn học và{' '}
+                      {mergePreview.stats.addedSubjects > 0 && (
+                        <>
+                          <strong>{mergePreview.stats.addedSubjects}</strong> môn học,{' '}
+                        </>
+                      )}
+                      <strong>{mergePreview.stats.addedCourses}</strong> lớp học và{' '}
                       <strong>{mergePreview.stats.addedSessions}</strong> buổi dạy
                       {mergePreview.stats.skippedTotal > 0 ? (
                         <> (bỏ qua <strong>{mergePreview.stats.skippedTotal}</strong> mục đã tồn tại)</>
@@ -1211,7 +1249,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 {clearStep === 1 && (
                   <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/75 dark:bg-amber-950/30 p-2.5 space-y-2">
                     <p className="text-xs font-medium text-amber-900 dark:text-amber-200 leading-snug">
-                      <strong>Bước 1/2:</strong> Xóa toàn bộ Trường dạy, Năm học, Môn học và Buổi dạy hiện có? (Cài đặt giao diện Sáng/Tối, khóa PIN/Vân tay và tài khoản Google vẫn được giữ nguyên).
+                      <strong>Bước 1/2:</strong> Xóa toàn bộ Trường dạy, Năm học, Môn học, Lớp học và Buổi dạy hiện có? (Cài đặt giao diện Sáng/Tối, khóa PIN/Vân tay và tài khoản Google vẫn được giữ nguyên).
                     </p>
                     <div className="flex items-center justify-end gap-2">
                       <button
@@ -1235,7 +1273,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 {clearStep === 2 && (
                   <div className="rounded-xl border border-rose-300 dark:border-rose-800/80 bg-rose-50/85 dark:bg-rose-950/40 p-3.5 space-y-2.5">
                     <p className="text-xs font-medium text-rose-900 dark:text-rose-200 leading-relaxed">
-                      <strong>Bước 2/2 — Xác nhận lần cuối:</strong> Toàn bộ trường dạy, năm học, môn học và buổi dạy sẽ bị xóa sạch khỏi thiết bị và đồng bộ trạng thái rỗng lên Google Cloud nếu đang đăng nhập. Không thể hoàn tác.
+                      <strong>Bước 2/2 — Xác nhận lần cuối:</strong> Toàn bộ trường dạy, năm học, môn học, lớp học và buổi dạy sẽ bị xóa sạch khỏi thiết bị và đồng bộ trạng thái rỗng lên Google Cloud nếu đang đăng nhập. Không thể hoàn tác.
                     </p>
                     <div className="flex items-center justify-end gap-2">
                       <button
@@ -1568,8 +1606,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               if (res) {
                 const msg =
                   res.skippedCount > 0
-                    ? `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} môn học mới, bỏ qua ${res.skippedCount} dòng cảnh báo/lỗi).`
-                    : `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} môn học mới).`;
+                    ? `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} lớp mới, bỏ qua ${res.skippedCount} dòng cảnh báo/lỗi).`
+                    : `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} lớp mới).`;
                 setExcelResultMsg(msg);
               }
               setExcelPreview(null);

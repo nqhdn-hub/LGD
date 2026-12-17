@@ -18,6 +18,7 @@ import type {
   CalendarMode,
   Course,
   SemesterType,
+  Subject,
   TeachingSession,
   WeeklySlot,
 } from './types/schedule';
@@ -102,6 +103,7 @@ import {
   saveStandaloneAppLock,
 } from './utils/appLock';
 import { HistoryNavigationProvider } from './hooks/useHistoryNavigation';
+import { AddSubjectSheet } from './components/AddSubjectSheet';
 import { AppLockScreen } from './components/AppLockScreen';
 import { ConflictWarningSheet } from './components/ConflictWarningSheet';
 import { CourseFormSheet } from './components/CourseFormSheet';
@@ -119,6 +121,8 @@ import { ScheduleTab, type ScheduleExternalSwipeBridge } from './components/Sche
 import { SettingsTab } from './components/SettingsTab';
 import { StandaloneSessionSheet } from './components/StandaloneSessionSheet';
 import { StatsTab } from './components/StatsTab';
+import { SubjectManagerSheet } from './components/SubjectManagerSheet';
+import { formatSubjectCode, formatSubjectName, normalizeSubjectKey } from './utils/subjects';
 
 export default function App() {
   const initialHadLocalRef = React.useRef<boolean>(hasStoredLocalData());
@@ -948,6 +952,8 @@ export default function App() {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [offMakeupSessionId, setOffMakeupSessionId] = useState<string | null>(null);
   const [courseFormOpen, setCourseFormOpen] = useState(false);
+  const [addSubjectOpen, setAddSubjectOpen] = useState(false);
+  const [subjectManagerOpen, setSubjectManagerOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
   const [duplicateCourse, setDuplicateCourse] = useState<Course | null>(null);
   const [rescheduleCourse, setRescheduleCourse] = useState<Course | null>(null);
@@ -988,6 +994,8 @@ export default function App() {
     if (!isReadOnlyViewer) return;
     setOffMakeupSessionId(null);
     setCourseFormOpen(false);
+    setAddSubjectOpen(false);
+    setSubjectManagerOpen(false);
     setEditingCourse(null);
     setDuplicateCourse(null);
     setRescheduleCourse(null);
@@ -1109,6 +1117,136 @@ export default function App() {
     [isReadOnlyViewer, currentSystemTerm.academicYear]
   );
 
+  // Subject catalog CRUD handlers
+  const handleCreateSubject = useCallback(
+    (input: { name: string; code?: string; defaultPeriods?: number }): Subject | null => {
+      if (isReadOnlyViewer) return null;
+      const cleanName = formatSubjectName(input.name);
+      const cleanCode = formatSubjectCode(input.code ?? '');
+      const key = normalizeSubjectKey(cleanName);
+      if (!cleanName || !key) return null;
+
+      const existing = latestDataRef.current.subjects.find(
+        (s) => normalizeSubjectKey(s.name) === key
+      );
+      if (existing) {
+        notify(`Môn học "${existing.name}" đã tồn tại trong danh mục.`);
+        return null;
+      }
+
+      const cleanPeriods =
+        typeof input.defaultPeriods === 'number' &&
+        Number.isFinite(input.defaultPeriods) &&
+        input.defaultPeriods > 0
+          ? Math.round(input.defaultPeriods)
+          : undefined;
+
+      const newSubject: Subject = {
+        id: createId('subj'),
+        name: cleanName,
+        ...(cleanCode ? { code: cleanCode } : {}),
+        ...(cleanPeriods !== undefined ? { defaultPeriods: cleanPeriods } : {}),
+        createdAt: new Date().toISOString(),
+      };
+
+      setData((prev) => {
+        if (prev.subjects.some((s) => normalizeSubjectKey(s.name) === key)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          subjects: [...prev.subjects, newSubject],
+        };
+      });
+      notify(`Đã thêm môn học "${newSubject.name}".`);
+      return newSubject;
+    },
+    [isReadOnlyViewer, notify]
+  );
+
+  const handleUpdateSubject = useCallback(
+    (updated: Subject): boolean => {
+      if (isReadOnlyViewer) return false;
+      const cleanName = formatSubjectName(updated.name);
+      const cleanCode = formatSubjectCode(updated.code ?? '');
+      const key = normalizeSubjectKey(cleanName);
+      if (!cleanName || !key) return false;
+
+      const duplicate = latestDataRef.current.subjects.find(
+        (s) => s.id !== updated.id && normalizeSubjectKey(s.name) === key
+      );
+      if (duplicate) {
+        notify(`Môn học "${duplicate.name}" đã tồn tại trong danh mục.`);
+        return false;
+      }
+
+      const cleanPeriods =
+        typeof updated.defaultPeriods === 'number' &&
+        Number.isFinite(updated.defaultPeriods) &&
+        updated.defaultPeriods > 0
+          ? Math.round(updated.defaultPeriods)
+          : undefined;
+
+      const cleanSubject: Subject = {
+        ...updated,
+        name: cleanName,
+        ...(cleanCode ? { code: cleanCode } : { code: undefined }),
+        ...(cleanPeriods !== undefined ? { defaultPeriods: cleanPeriods } : { defaultPeriods: undefined }),
+      };
+
+      setData((prev) => {
+        const nextSubjects = prev.subjects.map((s) =>
+          s.id === cleanSubject.id ? cleanSubject : s
+        );
+        const affectedCourseIds = new Set<string>();
+        const nextCourses = prev.courses.map((c) => {
+          if (c.subjectId !== cleanSubject.id) return c;
+          affectedCourseIds.add(c.id);
+          return c.name === cleanSubject.name ? c : { ...c, name: cleanSubject.name };
+        });
+        const nextSessions =
+          affectedCourseIds.size > 0
+            ? prev.sessions.map((s) =>
+                s.courseId && affectedCourseIds.has(s.courseId) && s.courseName !== cleanSubject.name
+                  ? { ...s, courseName: cleanSubject.name }
+                  : s
+              )
+            : prev.sessions;
+        return {
+          ...prev,
+          subjects: nextSubjects,
+          courses: nextCourses,
+          sessions: nextSessions,
+        };
+      });
+      notify(`Đã cập nhật môn học "${cleanSubject.name}".`);
+      return true;
+    },
+    [isReadOnlyViewer, notify]
+  );
+
+  const handleDeleteSubject = useCallback(
+    (subjectId: string) => {
+      if (isReadOnlyViewer) return;
+      const target = latestDataRef.current.subjects.find((s) => s.id === subjectId);
+      setData((prev) => ({
+        ...prev,
+        subjects: prev.subjects.filter((s) => s.id !== subjectId),
+        courses: prev.courses.map((c) => {
+          if (c.subjectId !== subjectId) return c;
+          const { subjectId: _unlinked, ...rest } = c;
+          return rest;
+        }),
+      }));
+      notify(
+        target
+          ? `Đã xóa môn "${target.name}" khỏi danh mục gốc.`
+          : 'Đã xóa môn học khỏi danh mục.'
+      );
+    },
+    [isReadOnlyViewer, notify]
+  );
+
   // Course CRUD handlers
   const commitCreateCourse = useCallback(
     (course: Course, generated: TeachingSession[]) => {
@@ -1123,7 +1261,7 @@ export default function App() {
           academicYears: mergeAcademicYears(prev.academicYears, nextCourses, recalculated),
         };
       });
-      notify(`Đã tạo môn ${course.classCode} (${generated.length} buổi).`);
+      notify(`Đã tạo lớp ${course.classCode} (${generated.length} buổi).`);
     },
     [notify]
   );
@@ -1184,7 +1322,7 @@ export default function App() {
           academicYears: mergeAcademicYears(prev.academicYears, nextCourses, recalculated),
         };
       });
-      notify('Đã cập nhật thông tin môn học.');
+      notify('Đã cập nhật thông tin lớp học.');
     },
     [isReadOnlyViewer, notify]
   );
@@ -1197,7 +1335,7 @@ export default function App() {
         courses: prev.courses.filter((c) => c.id !== courseId),
         sessions: prev.sessions.filter((s) => s.courseId !== courseId),
       }));
-      notify('Đã xóa môn học.');
+      notify('Đã xóa lớp học.');
     },
     [isReadOnlyViewer, notify]
   );
@@ -1932,7 +2070,7 @@ export default function App() {
 
   const navItems: { id: AppTab; label: string; icon: React.FC<{ className?: string }> }[] = [
     { id: 'schedule', label: 'Lịch dạy', icon: CalendarDays },
-    { id: 'courses', label: 'Môn học', icon: BookOpen },
+    { id: 'courses', label: 'Lớp học', icon: BookOpen },
     { id: 'stats', label: 'Thống kê', icon: BarChart3 },
     { id: 'settings', label: 'Cài đặt', icon: Settings },
   ];
@@ -1987,6 +2125,8 @@ export default function App() {
     Boolean(editingSession) ||
     Boolean(offMakeupSession) ||
     courseFormOpen ||
+    addSubjectOpen ||
+    subjectManagerOpen ||
     Boolean(rescheduleCourse) ||
     standaloneOpen ||
     Boolean(pendingConflict) ||
@@ -2387,8 +2527,8 @@ export default function App() {
                   return next;
                 });
               }}
-              aria-label="Tìm kiếm môn học"
-              title="Tìm kiếm môn học"
+              aria-label="Tìm kiếm lớp học, môn học"
+              title="Tìm kiếm lớp học, môn học"
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 backdrop-blur-md shadow-xs transition-colors cursor-pointer ${
                 globalSearchOpen || globalSearchQuery.trim()
                   ? 'bg-blue-600 text-white border-blue-600'
@@ -2439,8 +2579,8 @@ export default function App() {
                     setGlobalSearchOpen(false);
                   }
                 }}
-                placeholder="Tìm theo tên môn hoặc mã lớp..."
-                aria-label="Tìm theo tên môn hoặc mã lớp"
+                placeholder="Tìm theo mã lớp hoặc tên môn..."
+                aria-label="Tìm theo mã lớp hoặc tên môn"
                 className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] pl-10 pr-10 text-sm text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 dark:placeholder:text-[#A1A1AA] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
               <button
@@ -2531,7 +2671,7 @@ export default function App() {
                 />
               </div>
 
-              {/* Tab 2: Môn học */}
+              {/* Tab 2: Lớp học */}
               <div
                 ref={coursesTabPaneRef}
                 aria-hidden={activeTab !== 'courses'}
@@ -2561,6 +2701,10 @@ export default function App() {
                     if (isReadOnlyViewer) return;
                     setStandalonePrefillDate(todayISO);
                     setStandaloneOpen(true);
+                  }}
+                  onOpenCreateSubject={() => {
+                    if (isReadOnlyViewer) return;
+                    setAddSubjectOpen(true);
                   }}
                   onOpenEditCourse={(course) => {
                     if (isReadOnlyViewer) return;
@@ -2597,6 +2741,7 @@ export default function App() {
               >
                 <StatsTab
                   schools={activeData.schools}
+                  subjects={activeData.subjects}
                   courses={activeData.courses}
                   sessions={activeData.sessions}
                   availableAcademicYears={availableAcademicYears}
@@ -2629,9 +2774,14 @@ export default function App() {
                 <SettingsTab
                   data={activeData}
                 schools={activeData.schools}
+                subjects={activeData.subjects}
                 courses={activeData.courses}
                 sessions={activeData.sessions}
                 availableAcademicYears={availableAcademicYears}
+                onOpenSubjectManager={() => {
+                  if (isReadOnlyViewer) return;
+                  setSubjectManagerOpen(true);
+                }}
                 onAddAcademicYear={handleAddAcademicYear}
                 onDeleteAcademicYear={handleDeleteAcademicYear}
                 onAddSchool={handleAddSchool}
@@ -2692,8 +2842,8 @@ export default function App() {
 
                   const summaryMsg =
                     result.skippedCount > 0
-                      ? `Đã nhập ${result.importedSessions} buổi dạy hợp lệ (${result.createdCourses} môn mới, bỏ qua ${result.skippedCount} dòng cảnh báo/lỗi).`
-                      : `Đã nhập ${result.importedSessions} buổi dạy hợp lệ (${result.createdCourses} môn mới).`;
+                      ? `Đã nhập ${result.importedSessions} buổi dạy hợp lệ (${result.createdCourses} lớp mới, bỏ qua ${result.skippedCount} dòng cảnh báo/lỗi).`
+                      : `Đã nhập ${result.importedSessions} buổi dạy hợp lệ (${result.createdCourses} lớp mới).`;
 
                   const uid = authUser?.uid;
                   if (
@@ -2743,6 +2893,7 @@ export default function App() {
                   const nextData: AppData = {
                     ...prev,
                     schools: [],
+                    subjects: [],
                     courses: [],
                     sessions: [],
                     academicYears: [],
@@ -2775,7 +2926,7 @@ export default function App() {
                       setIsSyncing(false);
                     }
                   } else {
-                    notify('Đã xóa toàn bộ trường dạy, năm học, môn học và lịch dạy.');
+                    notify('Đã xóa toàn bộ trường dạy, năm học, môn học, lớp học và lịch dạy.');
                   }
                 }}
                 authUser={authUser}
@@ -2935,6 +3086,7 @@ export default function App() {
               setDuplicateCourse(null);
             }}
             schools={data.schools}
+            subjects={data.subjects}
             availableAcademicYears={availableAcademicYears}
             onAddAcademicYear={handleAddAcademicYear}
             onOpenSettings={handleOpenSettings}
@@ -2942,6 +3094,24 @@ export default function App() {
             duplicateCourse={duplicateCourse}
             onSaveCreate={handleCreateCourse}
             onSaveEditMeta={handleEditCourseMeta}
+            onQuickAddSubject={handleCreateSubject}
+          />
+
+          <AddSubjectSheet
+            open={addSubjectOpen}
+            onClose={() => setAddSubjectOpen(false)}
+            subjects={data.subjects}
+            onCreateSubject={handleCreateSubject}
+          />
+
+          <SubjectManagerSheet
+            open={subjectManagerOpen}
+            onClose={() => setSubjectManagerOpen(false)}
+            subjects={data.subjects}
+            courses={data.courses}
+            onCreateSubject={handleCreateSubject}
+            onUpdateSubject={handleUpdateSubject}
+            onDeleteSubject={handleDeleteSubject}
           />
 
           <RescheduleSheet

@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookPlus,
   CalendarClock,
+  CalendarPlus,
   ChevronRight,
   Copy,
   Pencil,
   Plus,
-  Search,
   Settings,
   Trash2,
-  X,
 } from 'lucide-react';
 import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import type { Course, ScheduleType, School, SemesterType, TeachingSession } from '../types/schedule';
@@ -40,6 +40,7 @@ interface CoursesTabProps {
   onToggleSessionStatus: (session: TeachingSession) => void;
   onOpenCreateCourse: () => void;
   onOpenCreateStandalone: () => void;
+  onOpenCreateSubject: () => void;
   onOpenEditCourse: (course: Course) => void;
   onOpenDuplicateCourse: (course: Course) => void;
   onOpenRescheduleCourse: (course: Course) => void;
@@ -67,6 +68,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   onToggleSessionStatus,
   onOpenCreateCourse,
   onOpenCreateStandalone,
+  onOpenCreateSubject,
   onOpenEditCourse,
   onOpenDuplicateCourse,
   onOpenRescheduleCourse,
@@ -227,7 +229,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             className="inline-flex min-h-[40px] items-center gap-1.5 -ml-1.5 px-2 text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="h-4 w-4 shrink-0" />
-            Danh sách môn học
+            Danh sách lớp học
           </button>
 
           {!readOnly && (
@@ -237,7 +239,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               className="glass-panel inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Copy className="h-3.5 w-3.5 shrink-0" />
-              Nhân bản môn
+              Nhân bản lớp
             </button>
           )}
         </div>
@@ -272,7 +274,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenEditCourse(selectedCourse)}
-                  aria-label="Sửa thông tin môn"
+                  aria-label="Sửa thông tin lớp học"
                   className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] cursor-pointer"
                 >
                   <Pencil className="h-4 w-4" />
@@ -280,7 +282,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteCourseId(selectedCourse.id)}
-                  aria-label="Xóa môn học"
+                  aria-label="Xóa lớp học"
                   className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -292,7 +294,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           {!readOnly && confirmDeleteCourseId === selectedCourse.id && (
             <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 p-3 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-rose-700 dark:text-rose-300">
-                Xóa môn học và toàn bộ buổi dạy của môn này?
+                Xóa lớp học và toàn bộ buổi dạy của lớp này?
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -311,7 +313,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                   }}
                   className="min-h-[34px] rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
                 >
-                  Xóa môn
+                  Xóa lớp
                 </button>
               </div>
             </div>
@@ -428,7 +430,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           ) : (
             <p className="py-6 text-center text-xs text-slate-400">
               {readOnly
-                ? 'Môn học này hiện chưa có buổi dạy nào.'
+                ? 'Lớp học này hiện chưa có buổi dạy nào.'
                 : 'Chưa có buổi dạy nào. Hãy dùng “Điều chỉnh lịch từ ngày...” để rải lịch.'}
             </p>
           )}
@@ -539,7 +541,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 onClick={() => setFabOpen((v) => !v)}
                 aria-expanded={fabOpen}
                 aria-haspopup="menu"
-                aria-label="Thêm môn học hoặc buổi lẻ"
+                aria-label="Thêm buổi lẻ, lớp học hoặc môn học"
                 className="inline-flex h-[44px] items-center justify-center gap-1 rounded-2xl bg-blue-600 px-2.5 sm:px-3.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer"
               >
                 <Plus
@@ -553,19 +555,8 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
               {fabOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 top-full mt-1.5 flex flex-col items-end gap-1.5 animate-sheet-up"
+                  className="glass-modal absolute right-0 top-full mt-1.5 flex w-[184px] flex-col gap-1 rounded-2xl border border-white/80 dark:border-white/15 bg-white/95 dark:bg-[#2C2C2E]/95 p-1.5 shadow-xl animate-sheet-up"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setFabOpen(false);
-                      onOpenCreateCourse();
-                    }}
-                    className="min-h-[38px] rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 hover:bg-blue-700 whitespace-nowrap cursor-pointer"
-                  >
-                    Thêm môn học mới
-                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -573,9 +564,34 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                       setFabOpen(false);
                       onOpenCreateStandalone();
                     }}
-                    className="glass-panel min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/95 dark:bg-[#2C2C2E]/95 px-3.5 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-lg hover:bg-white dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-slate-100/90 dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
                   >
-                    Thêm buổi dạy lẻ
+                    <CalendarPlus className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                    <span>Thêm buổi lẻ</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFabOpen(false);
+                      onOpenCreateCourse();
+                    }}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-xl bg-blue-600 px-3 text-left text-xs font-semibold text-white shadow-xs hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <span>Thêm lớp học</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFabOpen(false);
+                      onOpenCreateSubject();
+                    }}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-slate-100/90 dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
+                  >
+                    <BookPlus className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>Thêm môn học</span>
                   </button>
                 </div>
               )}
@@ -590,7 +606,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           <table className="w-full table-fixed border-collapse text-left">
             <thead>
               <tr className="border-b border-slate-200/75 dark:border-[#3F3F42] bg-slate-100/75 dark:bg-[#2C2C2E]/90 text-[11px] font-semibold text-slate-500 dark:text-[#A1A1AA]">
-                <th className="py-2.5 pl-3.5 pr-2 font-semibold">Môn &amp; Lớp</th>
+                <th className="py-2.5 pl-3.5 pr-2 font-semibold">Lớp &amp; Môn</th>
                 <th className="w-[86px] sm:w-[116px] py-2.5 px-2 text-right font-semibold whitespace-nowrap">
                   Tiến độ
                 </th>
@@ -678,10 +694,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         readOnly ? (
           <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-2">
             <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
-              Chưa có môn học nào
+              Chưa có lớp học nào
             </p>
             <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-              Chủ sở hữu lịch hiện chưa tạo môn học nào.
+              Chủ sở hữu lịch hiện chưa tạo lớp học nào.
             </p>
           </div>
         ) : schools.length === 0 || availableAcademicYears.length === 0 ? (
@@ -696,7 +712,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 : schools.length === 0
                 ? 'Trường dạy'
                 : 'Năm học'}{' '}
-              trước khi thêm môn học mới.
+              trước khi thêm lớp học mới.
             </p>
             <button
               type="button"
@@ -710,30 +726,40 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         ) : (
           <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
             <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
-              Chưa có môn học nào
+              Chưa có lớp học nào
             </p>
             <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-              Thêm môn học để quản lý lớp, theo dõi tiến độ tiết dạy và ngày kết thúc dự kiến.
+              Thêm lớp học để quản lý lịch dạy, theo dõi tiến độ tiết dạy và ngày kết thúc dự kiến.
             </p>
-            <button
-              type="button"
-              onClick={onOpenCreateCourse}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              Thêm môn học mới
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenCreateCourse}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Thêm lớp học mới
+              </button>
+              <button
+                type="button"
+                onClick={onOpenCreateSubject}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white/80 dark:bg-[#3A3A3C] px-4 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <BookPlus className="h-4 w-4" />
+                Thêm môn học
+              </button>
+            </div>
           </div>
         )
       ) : (
         <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2">
           <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
-            Chưa có môn học nào phù hợp
+            Chưa có lớp học nào phù hợp
           </p>
           <p className="text-xs text-slate-400 dark:text-[#A1A1AA]">
             {searchQuery
               ? 'Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc.'
-              : 'Thử chọn năm học hoặc học kỳ khác để xem danh sách môn học.'}
+              : 'Thử chọn năm học hoặc học kỳ khác để xem danh sách lớp học.'}
           </p>
           {(yearFilter !== 'all' || semesterFilter !== 'all') && (
             <button

@@ -5,8 +5,10 @@ import type {
   Course,
   School,
   SemesterType,
+  Subject,
   TeachingSession,
 } from '../types/schedule';
+import { migrateAndNormalizeSubjects, normalizeSubjectKey } from './subjects';
 import { inferAcademicTerm, mergeAcademicYears } from './academic';
 import {
   generateRandomSalt,
@@ -224,6 +226,7 @@ export function createEmptyAppData(): AppData {
   return {
     version: 1,
     schools: [],
+    subjects: [],
     courses: [],
     sessions: [],
     academicYears: [],
@@ -266,10 +269,11 @@ export function normalizeAppData(raw: unknown): AppData | null {
   const schools = (obj.schools as School[]).filter(
     (s) => s && typeof s.id === 'string' && typeof s.name === 'string'
   );
-  const { courses, sessions } = normalizeAcademicFields(
+  const { courses: academicCourses, sessions } = normalizeAcademicFields(
     obj.courses as Course[],
     obj.sessions as TeachingSession[]
   );
+  const { subjects, courses } = migrateAndNormalizeSubjects(obj.subjects, academicCourses);
   const savedYears = Array.isArray(obj.academicYears)
     ? obj.academicYears.filter((y): y is string => typeof y === 'string')
     : undefined;
@@ -277,6 +281,7 @@ export function normalizeAppData(raw: unknown): AppData | null {
   return {
     version: 1,
     schools,
+    subjects,
     courses,
     sessions,
     academicYears: mergeAcademicYears(savedYears, courses, sessions),
@@ -547,10 +552,12 @@ export function validateBackupData(raw: unknown): { valid: true; data: AppData }
 
 export interface MergeImportStats {
   addedSchools: number;
+  addedSubjects: number;
   addedAcademicYears: number;
   addedCourses: number;
   addedSessions: number;
   skippedSchools: number;
+  skippedSubjects: number;
   skippedAcademicYears: number;
   skippedCourses: number;
   skippedSessions: number;
@@ -636,6 +643,47 @@ export function mergeBackupData(existing: AppData, incoming: AppData): MergeImpo
 
   const resolveSchoolId = (rawSchoolId: string) => schoolIdRemap.get(rawSchoolId) ?? rawSchoolId;
 
+  const existingSubjectsList = existing.subjects ?? [];
+  const incomingSubjectsList = incoming.subjects ?? [];
+  const mergedSubjects: Subject[] = [...existingSubjectsList];
+  const existingSubjectIds = new Set(existingSubjectsList.map((s) => s.id));
+  const existingSubjectByName = new Map<string, Subject>();
+  for (const s of existingSubjectsList) {
+    const key = normalizeSubjectKey(s.name);
+    if (key && !existingSubjectByName.has(key)) {
+      existingSubjectByName.set(key, s);
+    }
+  }
+
+  const subjectIdRemap = new Map<string, string>();
+  let addedSubjects = 0;
+  let skippedSubjects = 0;
+
+  for (const incSubject of incomingSubjectsList) {
+    const normName = normalizeSubjectKey(incSubject.name);
+    if (existingSubjectIds.has(incSubject.id)) {
+      subjectIdRemap.set(incSubject.id, incSubject.id);
+      skippedSubjects += 1;
+      continue;
+    }
+    const nameMatch = normName ? existingSubjectByName.get(normName) : undefined;
+    if (nameMatch) {
+      subjectIdRemap.set(incSubject.id, nameMatch.id);
+      skippedSubjects += 1;
+      continue;
+    }
+    mergedSubjects.push(incSubject);
+    existingSubjectIds.add(incSubject.id);
+    if (normName) {
+      existingSubjectByName.set(normName, incSubject);
+    }
+    subjectIdRemap.set(incSubject.id, incSubject.id);
+    addedSubjects += 1;
+  }
+
+  const resolveSubjectId = (rawSubjectId?: string) =>
+    rawSubjectId ? subjectIdRemap.get(rawSubjectId) ?? rawSubjectId : undefined;
+
   const mergedCourses: Course[] = [...existing.courses];
   const existingCourseIds = new Set(existing.courses.map((c) => c.id));
   const existingCourseByKey = new Map<string, Course>();
@@ -654,6 +702,7 @@ export function mergeBackupData(existing: AppData, incoming: AppData): MergeImpo
 
   for (const incCourse of incoming.courses) {
     const resolvedSchoolId = resolveSchoolId(incCourse.schoolId);
+    const resolvedSubjectId = resolveSubjectId(incCourse.subjectId);
     if (existingCourseIds.has(incCourse.id)) {
       courseIdRemap.set(incCourse.id, incCourse.id);
       skippedCourses += 1;
@@ -673,6 +722,7 @@ export function mergeBackupData(existing: AppData, incoming: AppData): MergeImpo
     const addedCourse: Course = {
       ...incCourse,
       schoolId: resolvedSchoolId,
+      ...(resolvedSubjectId ? { subjectId: resolvedSubjectId } : {}),
     };
     mergedCourses.push(addedCourse);
     existingCourseIds.add(addedCourse.id);
@@ -805,14 +855,16 @@ export function mergeBackupData(existing: AppData, incoming: AppData): MergeImpo
     }
   }
 
-  const addedTotal = addedSchools + addedAcademicYears + addedCourses + addedSessions;
+  const addedTotal =
+    addedSchools + addedSubjects + addedAcademicYears + addedCourses + addedSessions;
   const skippedTotal =
-    skippedSchools + skippedAcademicYears + skippedCourses + skippedSessions;
+    skippedSchools + skippedSubjects + skippedAcademicYears + skippedCourses + skippedSessions;
 
   return {
     mergedData: {
       version: 1,
       schools: mergedSchools,
+      subjects: mergedSubjects,
       courses: mergedCourses,
       sessions: mergedSessions,
       academicYears: nextAcademicYears,
@@ -820,10 +872,12 @@ export function mergeBackupData(existing: AppData, incoming: AppData): MergeImpo
     },
     stats: {
       addedSchools,
+      addedSubjects,
       addedAcademicYears,
       addedCourses,
       addedSessions,
       skippedSchools,
+      skippedSubjects,
       skippedAcademicYears,
       skippedCourses,
       skippedSessions,
@@ -842,9 +896,10 @@ export function formatMergeSummaryMessage(stats: MergeImportStats): string {
 
   const parts: string[] = [];
   if (stats.addedSchools > 0) parts.push(`${stats.addedSchools} trường`);
+  if (stats.addedSubjects > 0) parts.push(`${stats.addedSubjects} môn học`);
   if (stats.addedAcademicYears > 0) parts.push(`${stats.addedAcademicYears} năm học`);
   if (stats.addedCourses > 0 || stats.addedSessions > 0) {
-    parts.push(`${stats.addedCourses} môn học`);
+    parts.push(`${stats.addedCourses} lớp học`);
     parts.push(`${stats.addedSessions} buổi dạy`);
   }
 

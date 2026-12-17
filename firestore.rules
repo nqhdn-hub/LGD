@@ -65,6 +65,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'version',
           'schools',
+          'subjects',
           'courses',
           'sessions',
           'academicYears',
@@ -76,6 +77,7 @@ service cloud.firestore {
         data.version is int &&
         data.schools is list &&
         data.schools.size() <= 100 &&
+        (!('subjects' in data) || (data.subjects is list && data.subjects.size() <= 500)) &&
         data.courses is list &&
         data.courses.size() <= 500 &&
         data.sessions is list &&

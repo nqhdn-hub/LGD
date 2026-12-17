@@ -74,6 +74,7 @@ export function computeAppDataHash(data: AppData): string {
   const canonical = stripUndefinedDeep({
     version: 1,
     schools: data.schools,
+    subjects: data.subjects ?? [],
     courses: data.courses,
     sessions: data.sessions,
     academicYears: data.academicYears ?? [],
@@ -348,6 +349,7 @@ export async function pushUserScheduleDoc(
   const payload = stripUndefinedDeep({
     version: 1,
     schools: data.schools,
+    subjects: data.subjects ?? [],
     courses: data.courses,
     sessions: data.sessions,
     academicYears: data.academicYears ?? [],

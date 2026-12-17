@@ -1,0 +1,159 @@
+import type { Course, Subject } from '../types/schedule';
+
+export function formatSubjectName(raw: string | undefined): string {
+  return (raw ?? '').trim().replace(/\s+/g, ' ');
+}
+
+export function normalizeSubjectKey(raw: string | undefined): string {
+  return formatSubjectName(raw).toLowerCase();
+}
+
+export function formatSubjectCode(raw: string | undefined): string {
+  return (raw ?? '').trim().toLocaleUpperCase('vi').replace(/\s+/g, '');
+}
+
+export function formatClassName(raw: string | undefined): string {
+  return (raw ?? '').trim().replace(/\s+/g, ' ').toLocaleUpperCase('vi');
+}
+
+export function composeClassCode(
+  rawClassName: string | undefined,
+  rawSubjectCode: string | undefined
+): string {
+  const cleanClassName = formatClassName(rawClassName);
+  const cleanSubjectCode = formatSubjectCode(rawSubjectCode);
+  if (!cleanClassName) return '';
+  if (!cleanSubjectCode) return cleanClassName;
+  if (cleanClassName.endsWith(`-${cleanSubjectCode}`)) {
+    return cleanClassName;
+  }
+  return `${cleanClassName}-${cleanSubjectCode}`;
+}
+
+export function extractClassNameFromCourse(
+  course: Pick<Course, 'className' | 'classCode'>,
+  subject?: Pick<Subject, 'code'> | null
+): string {
+  const explicit = formatClassName(course.className);
+  if (explicit) return explicit;
+  const rawCode = formatClassName(course.classCode);
+  const subjCode = formatSubjectCode(subject?.code);
+  if (subjCode && rawCode.endsWith(`-${subjCode}`) && rawCode.length > subjCode.length + 1) {
+    return rawCode.slice(0, -(subjCode.length + 1)).trim();
+  }
+  return rawCode;
+}
+
+/**
+ * Deterministic ID for auto-migrated subjects so repeated normalization/migration
+ * on legacy un-migrated data (localStorage, JSON import, Firestore) stays idempotent.
+ */
+export function makeDeterministicSubjectId(normalizedNameKey: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < normalizedNameKey.length; i++) {
+    hash ^= normalizedNameKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hex = (hash >>> 0).toString(16).padStart(8, '0');
+  return `subj_m_${hex}_${normalizedNameKey.length}`;
+}
+
+export function migrateAndNormalizeSubjects(
+  rawSubjects: unknown,
+  rawCourses: Course[],
+  options?: { autoCreateMissing?: boolean }
+): { subjects: Subject[]; courses: Course[] } {
+  const autoCreateMissing = options?.autoCreateMissing ?? !Array.isArray(rawSubjects);
+  const subjects: Subject[] = [];
+  const subjectById = new Map<string, Subject>();
+  const subjectByKey = new Map<string, Subject>();
+
+  if (Array.isArray(rawSubjects)) {
+    for (const item of rawSubjects) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+      const cleanName = formatSubjectName(typeof obj.name === 'string' ? obj.name : '');
+      const key = normalizeSubjectKey(cleanName);
+      if (!id || !cleanName || !key) continue;
+      if (subjectById.has(id) || subjectByKey.has(key)) continue;
+
+      const cleanCode = formatSubjectCode(typeof obj.code === 'string' ? obj.code : '');
+      const rawPeriods =
+        typeof obj.defaultPeriods === 'number' &&
+        Number.isFinite(obj.defaultPeriods) &&
+        obj.defaultPeriods > 0
+          ? Math.round(obj.defaultPeriods)
+          : undefined;
+
+      const subj: Subject = {
+        id,
+        name: cleanName,
+        ...(cleanCode ? { code: cleanCode } : {}),
+        ...(rawPeriods ? { defaultPeriods: rawPeriods } : {}),
+        ...(typeof obj.createdAt === 'string' && obj.createdAt ? { createdAt: obj.createdAt } : {}),
+      };
+      subjects.push(subj);
+      subjectById.set(subj.id, subj);
+      subjectByKey.set(key, subj);
+    }
+  }
+
+  const courses: Course[] = rawCourses.map((course) => {
+    const cleanCourseName = formatSubjectName(course.name);
+
+    // 1. Existing valid subjectId link
+    if (course.subjectId && subjectById.has(course.subjectId)) {
+      const linked = subjectById.get(course.subjectId)!;
+      return {
+        ...course,
+        subjectId: linked.id,
+        name: linked.name || cleanCourseName,
+      };
+    }
+
+    // 2. Match existing subject by normalized course name, or auto-create during migration
+    const nameKey = normalizeSubjectKey(cleanCourseName);
+    if (!nameKey) {
+      if (!course.subjectId) return course;
+      const next = { ...course };
+      delete next.subjectId;
+      return next;
+    }
+
+    let matched = subjectByKey.get(nameKey);
+    if (!matched && autoCreateMissing) {
+      const defaultPeriods =
+        typeof course.totalPeriods === 'number' &&
+        Number.isFinite(course.totalPeriods) &&
+        course.totalPeriods > 0
+          ? Math.round(course.totalPeriods)
+          : undefined;
+
+      matched = {
+        id: makeDeterministicSubjectId(nameKey),
+        name: cleanCourseName,
+        ...(defaultPeriods ? { defaultPeriods } : {}),
+        ...(course.createdAt ? { createdAt: course.createdAt } : {}),
+      };
+      subjects.push(matched);
+      subjectById.set(matched.id, matched);
+      subjectByKey.set(nameKey, matched);
+    }
+
+    if (!matched) {
+      if (!course.subjectId) return course;
+      const next = { ...course };
+      delete next.subjectId;
+      return next;
+    }
+
+    return {
+      ...course,
+      subjectId: matched.id,
+      name: matched.name,
+    };
+  });
+
+  return { subjects, courses };
+}

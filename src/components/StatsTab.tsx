@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Plus, Settings } from 'lucide-react';
-import type { Course, ScheduleType, School, SemesterType, TeachingSession } from '../types/schedule';
+import type {
+  Course,
+  ScheduleType,
+  School,
+  SemesterType,
+  Subject,
+  TeachingSession,
+} from '../types/schedule';
 import {
   formatTermShort,
   getCourseAcademicTerm,
@@ -21,6 +28,7 @@ type StatsPerspective = 'school' | 'year' | 'course';
 
 interface StatsTabProps {
   schools: School[];
+  subjects?: Subject[];
   courses: Course[];
   sessions: TeachingSession[];
   availableAcademicYears: string[];
@@ -36,6 +44,7 @@ interface StatsTabProps {
 
 export const StatsTab: React.FC<StatsTabProps> = ({
   schools,
+  subjects = [],
   courses,
   sessions,
   availableAcademicYears,
@@ -78,6 +87,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   }, [statYear, availableAcademicYears]);
 
   const schoolMap = useMemo(() => new Map(schools.map((s) => [s.id, s])), [schools]);
+  const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
   const yearOptions = useMemo(() => {
@@ -232,7 +242,8 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     const groupMap = new Map<string, GroupBucket>();
 
     for (const course of filteredClasses) {
-      const trimmedName = course.name.trim().replace(/\s+/g, ' ');
+      const linkedSubject = course.subjectId ? subjectMap.get(course.subjectId) : undefined;
+      const trimmedName = (linkedSubject?.name || course.name).trim().replace(/\s+/g, ' ');
       const normalizedKey = (trimmedName || course.classCode.trim()).toLowerCase();
       const school = schoolMap.get(course.schoolId);
       const progress = getCourseProgress(course, sessions);
@@ -327,6 +338,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     courses,
     sessions,
     schoolMap,
+    subjectMap,
     courseYear,
     statSemester,
     courseSchoolFilter,
@@ -475,7 +487,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 Chưa có dữ liệu thống kê
               </p>
               <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-                Chủ sở hữu lịch hiện chưa có dữ liệu môn học hoặc buổi dạy để thống kê.
+                Chủ sở hữu lịch hiện chưa có dữ liệu lớp học hoặc buổi dạy để thống kê.
               </p>
             </div>
           ) : schools.length === 0 || availableAcademicYears.length === 0 ? (
@@ -485,7 +497,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   Chưa có dữ liệu Trường dạy / Năm học
                 </p>
                 <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-                  Vui lòng vào Cài đặt để thêm Trường dạy và Năm học, sau đó tạo môn học để xem thống kê.
+                  Vui lòng vào Cài đặt để thêm Trường dạy và Năm học, sau đó tạo lớp học để xem thống kê.
                 </p>
               </div>
               {onOpenSettings && (
@@ -506,7 +518,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   Chưa có dữ liệu thống kê
                 </p>
                 <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-                  Thêm môn học để thống kê số tiết theo Trường dạy, Năm học và Tiến độ từng môn.
+                  Thêm lớp học để thống kê số tiết theo Trường dạy, Năm học và Tiến độ từng môn.
                 </p>
               </div>
               {onOpenCreateCourse && (
@@ -516,7 +528,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
-                  Thêm môn học mới
+                  Thêm lớp học mới
                 </button>
               )}
             </div>

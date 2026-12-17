@@ -484,10 +484,10 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             <CalendarDays className="mx-auto h-8 w-8 text-slate-300 dark:text-[#A1A1AA]/70" />
             <div className="space-y-1">
               <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
-                Chưa có môn học nào
+                Chưa có lớp học nào
               </p>
               <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
-                Hãy thêm môn học đầu tiên để tự động tạo lịch giảng dạy theo tuần và tháng.
+                Hãy thêm lớp học đầu tiên để tự động tạo lịch giảng dạy theo tuần và tháng.
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -497,7 +497,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
-                Thêm môn học mới
+                Thêm lớp học mới
               </button>
             </div>
           </div>
