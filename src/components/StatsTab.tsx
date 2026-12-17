@@ -369,7 +369,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   : 'text-slate-600 dark:text-[#A1A1AA]'
               }`}
             >
-              Cả lịch
+              Tất cả
             </button>
           </div>
         )}
@@ -752,7 +752,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                     )}
                   </div>
                   <span className="text-xs font-medium tabular-nums text-slate-500 dark:text-[#A1A1AA]">
-                    {yr.totalSessions} buổi · {countMode === 'taught_only' ? 'Đã dạy' : 'Cả lịch'}
+                    {yr.totalSessions} buổi · {countMode === 'taught_only' ? 'Đã dạy' : 'Tất cả'}
                   </span>
                 </div>
 

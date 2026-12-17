@@ -6,8 +6,10 @@ import {
   Eye,
   Lock,
   Moon,
+  Search,
   Settings,
   Sun,
+  X,
 } from 'lucide-react';
 import type {
   AppData,
@@ -197,6 +199,9 @@ export default function App() {
   const [statSemester, setStatSemester] = useState<'all' | SemesterType>(
     () => initialUIStateRef.current.statSemester ?? currentSystemTerm.semester
   );
+  const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState<string>('');
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Persist active tab, calendar position, and filters so OS tab kills restore exact state
   useEffect(() => {
@@ -1682,20 +1687,9 @@ export default function App() {
 
       {/* Compact Sticky Frosted Glass Top Header */}
       <header className="sticky top-0 z-30 h-14 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
-        <div className="mx-auto flex h-full max-w-5xl items-center justify-between gap-2 px-4 sm:px-6">
-          <div className="flex items-center gap-2 min-w-0">
-            <h1 className="flex items-center min-w-0 text-[17px] font-bold leading-none tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap truncate">
-              Lịch giảng dạy
-            </h1>
-            {isReadOnlyViewer && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/15 px-2 py-1 text-[11px] font-semibold leading-none text-amber-800 dark:text-amber-300 whitespace-nowrap">
-                <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
-                Chế độ chỉ xem
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="mx-auto grid h-full max-w-5xl grid-cols-[auto_1fr_auto] items-center gap-2 px-4 sm:px-6">
+          {/* Left: App Lock button & Viewer badge */}
+          <div className="flex items-center gap-2 justify-start min-w-0">
             <button
               type="button"
               onClick={handleHeaderLockClick}
@@ -1704,6 +1698,44 @@ export default function App() {
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-[#F4F4F5] shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
             >
               <Lock className="h-[18px] w-[18px]" />
+            </button>
+            {isReadOnlyViewer && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/15 px-2 py-1 text-[11px] font-semibold leading-none text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
+                Chế độ chỉ xem
+              </span>
+            )}
+          </div>
+
+          {/* Center: Absolute centered uppercase title */}
+          <div className="text-center min-w-0 px-1">
+            <h1 className="text-[15px] sm:text-[17px] font-bold leading-none tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap uppercase">
+              LỊCH GIẢNG DẠY
+            </h1>
+          </div>
+
+          {/* Right: Search button + Dark/Light toggle */}
+          <div className="flex items-center gap-2 justify-end shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setGlobalSearchOpen((v) => {
+                  const next = !v;
+                  if (next) {
+                    window.setTimeout(() => searchInputRef.current?.focus(), 50);
+                  }
+                  return next;
+                });
+              }}
+              aria-label="Tìm kiếm môn học"
+              title="Tìm kiếm môn học"
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 backdrop-blur-md shadow-xs transition-colors cursor-pointer ${
+                globalSearchOpen || globalSearchQuery.trim()
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white/75 dark:bg-[#2C2C2E]/75 text-slate-700 dark:text-[#F4F4F5] hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90'
+              }`}
+            >
+              <Search className="h-[18px] w-[18px]" />
             </button>
             <button
               type="button"
@@ -1715,6 +1747,51 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {/* Expandable Search Bar Dropdown */}
+        {globalSearchOpen && (
+          <div className="border-t border-white/60 dark:border-white/10 bg-white/90 dark:bg-[#1C1C1E]/95 backdrop-blur-xl px-4 py-2.5 shadow-lg animate-fade-in">
+            <div className="mx-auto max-w-5xl relative flex items-center">
+              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-400 dark:text-[#A1A1AA]" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={globalSearchQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setGlobalSearchQuery(val);
+                  if (val.trim() && activeTab !== 'courses') {
+                    setActiveTab('courses');
+                    setSelectedCourseId(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    if (activeTab !== 'courses') {
+                      setActiveTab('courses');
+                      setSelectedCourseId(null);
+                    }
+                    setGlobalSearchOpen(false);
+                  }
+                }}
+                placeholder="Tìm theo tên môn hoặc mã lớp..."
+                aria-label="Tìm theo tên môn hoặc mã lớp"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#2C2C2E] pl-10 pr-10 text-sm text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 dark:placeholder:text-[#A1A1AA] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setGlobalSearchQuery('');
+                  setGlobalSearchOpen(false);
+                }}
+                aria-label="Đóng thanh tìm kiếm"
+                className="absolute right-2 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-[#A1A1AA] dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main Content */}
@@ -1805,6 +1882,8 @@ export default function App() {
                 onDeleteCourse={handleDeleteCourse}
                 onOpenSettings={handleOpenSettings}
                 readOnly={isReadOnlyViewer}
+                externalSearchQuery={globalSearchQuery}
+                onExternalSearchChange={setGlobalSearchQuery}
               />
             )}
 

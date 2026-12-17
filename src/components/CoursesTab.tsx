@@ -45,6 +45,8 @@ interface CoursesTabProps {
   onDeleteCourse: (courseId: string) => void;
   onOpenSettings: () => void;
   readOnly?: boolean;
+  externalSearchQuery?: string;
+  onExternalSearchChange?: (q: string) => void;
 }
 
 export const CoursesTab: React.FC<CoursesTabProps> = ({
@@ -68,10 +70,14 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   onDeleteCourse,
   onOpenSettings,
   readOnly = false,
+  externalSearchQuery,
+  onExternalSearchChange,
 }) => {
   const [schoolFilter, setSchoolFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | ScheduleType>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [internalSearchQuery, setInternalSearchQuery] = useState<string>('');
+  const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : internalSearchQuery;
+  const setSearchQuery = onExternalSearchChange !== undefined ? onExternalSearchChange : setInternalSearchQuery;
   const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
 
@@ -395,29 +401,8 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
   return (
     <div className="space-y-4 pb-20">
-      {/* Quick Search + Filters */}
+      {/* Quick Filters */}
       <div className="space-y-2.5">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-[#A1A1AA]" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm theo tên môn hoặc mã lớp..."
-            aria-label="Tìm theo tên môn hoặc mã lớp"
-            className="w-full min-h-[42px] rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#3A3A3C]/75 backdrop-blur-md pl-9 pr-9 text-sm text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 dark:placeholder:text-[#A1A1AA] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Xóa từ khóa tìm kiếm"
-              className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-[#A1A1AA] dark:hover:bg-[#2C2C2E] dark:hover:text-[#F4F4F5] cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
 
         {/* Academic Year & Semester Filters */}
         <div className="grid grid-cols-2 gap-2.5">
