@@ -29,7 +29,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
   showStatusColumn = false,
   onSelectSession,
   onToggleSessionStatus,
-  showEmptyRowLabel = 'Trống',
+  showEmptyRowLabel = '',
 }) => {
   const todayISO = getTodayISO();
   const nowMinutes = getCurrentMinutes();
@@ -133,7 +133,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     colSpan={showStatusColumn ? 3 : 2}
                     className="py-3 px-2.5 align-middle text-xs text-slate-400 dark:text-[#A1A1AA]"
                   >
-                    {showEmptyRowLabel}
+                    {showEmptyRowLabel || null}
                   </td>
                 </tr>
               );
@@ -188,10 +188,10 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     <div className={`min-w-0 ${isOff ? 'opacity-55' : ''}`}>
                       {showCourseInfo ? (
                         <>
-                          {/* Line 1 (Week View): Bold Class Code · School (both in school color) */}
-                          <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 leading-snug">
+                          {/* Line 1 (Week View): Single-line Class Code · Truncated School (both in school color) */}
+                          <div className="flex items-center gap-1.5 min-w-0 leading-snug">
                             <span
-                              className={`text-[14px] font-semibold ${
+                              className={`shrink-0 text-[14px] font-semibold ${
                                 isOff
                                   ? 'line-through text-slate-500 dark:text-[#A1A1AA]'
                                   : 'text-slate-900 dark:text-[#F4F4F5]'
@@ -200,11 +200,14 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                             >
                               {ses.classCode || ses.courseName}
                             </span>
-                            <span className="text-slate-300 dark:text-[#3F3F42]" aria-hidden="true">
+                            <span
+                              className="shrink-0 text-slate-300 dark:text-[#3F3F42]"
+                              aria-hidden="true"
+                            >
                               ·
                             </span>
                             <span
-                              className={`text-[12px] font-medium ${
+                              className={`truncate min-w-0 flex-1 text-[12px] font-medium ${
                                 isOff
                                   ? 'text-slate-500 dark:text-[#A1A1AA]'
                                   : 'text-slate-600 dark:text-[#A1A1AA]'
