@@ -63,6 +63,39 @@ export function resolveBaseClassNameForSubjectUpdate(
   return rawCode;
 }
 
+export function doesCourseMatchSubjectForSync(
+  course: Pick<Course, 'subjectId' | 'name' | 'classCode'>,
+  params: {
+    subjectId: string;
+    oldSubjectName?: string;
+    newSubjectName: string;
+    oldSubjectCode?: string;
+  }
+): boolean {
+  if (course.subjectId === params.subjectId) return true;
+
+  const courseNameKey = normalizeSubjectKey(course.name);
+  const oldNameKey = normalizeSubjectKey(params.oldSubjectName);
+  const newNameKey = normalizeSubjectKey(params.newSubjectName);
+  if (
+    courseNameKey &&
+    ((oldNameKey && courseNameKey === oldNameKey) ||
+      (newNameKey && courseNameKey === newNameKey))
+  ) {
+    return true;
+  }
+
+  const cleanOldCode = formatSubjectCode(params.oldSubjectCode);
+  if (cleanOldCode) {
+    const upperClassCode = formatClassName(course.classCode);
+    if (upperClassCode.endsWith(`-${cleanOldCode}`)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Deterministic ID for auto-migrated subjects so repeated normalization/migration
  * on legacy un-migrated data (localStorage, JSON import, Firestore) stays idempotent.

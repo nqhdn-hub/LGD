@@ -1,10 +1,11 @@
 import React from 'react';
 import { StickyNote } from 'lucide-react';
-import type { School, TeachingSession } from '../types/schedule';
+import type { Course, School, TeachingSession } from '../types/schedule';
 import { formatPeriodLabel, SHIFT_MAP } from '../utils/periods';
 
 interface SessionCardProps {
   session: TeachingSession;
+  course?: Course;
   school?: School;
   totalSessions?: number;
   totalCoursePeriods?: number;
@@ -15,6 +16,7 @@ interface SessionCardProps {
 
 export const SessionCard: React.FC<SessionCardProps> = ({
   session,
+  course,
   school,
   totalSessions,
   totalCoursePeriods,
@@ -22,6 +24,8 @@ export const SessionCard: React.FC<SessionCardProps> = ({
   onClick,
   showDateLabel,
 }) => {
+  const displayClassCode = course?.classCode || session.classCode;
+  const displayCourseName = course?.name || session.courseName;
   const isOff = session.status === 'off';
   const shiftInfo = SHIFT_MAP[session.shift];
   const schoolColor = school?.color ?? '#2563EB';
@@ -78,13 +82,13 @@ export const SessionCard: React.FC<SessionCardProps> = ({
               isOff ? 'line-through text-slate-500 dark:text-[#A1A1AA]' : ''
             }`}
           >
-            {session.courseName}
+            {displayCourseName}
           </h3>
 
           {/* Row 3: Class Code - Room */}
           <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600 dark:text-[#A1A1AA]">
             <span className="font-semibold text-slate-800 dark:text-[#F4F4F5]">
-              {session.classCode}
+              {displayClassCode}
             </span>
             {session.room && (
               <>

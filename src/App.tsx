@@ -124,6 +124,7 @@ import { StatsTab } from './components/StatsTab';
 import { SubjectManagerSheet } from './components/SubjectManagerSheet';
 import {
   composeClassCode,
+  doesCourseMatchSubjectForSync,
   formatSubjectCode,
   formatSubjectName,
   normalizeSubjectKey,
@@ -1188,15 +1189,22 @@ export default function App() {
 
       const prevSubject = latestDataRef.current.subjects.find((s) => s.id === updated.id);
       const oldCode = formatSubjectCode(prevSubject?.code);
+      const oldName = prevSubject?.name;
       const codeChanged = oldCode !== cleanCode;
 
       let syncedClassCount = 0;
       if (codeChanged) {
         for (const c of latestDataRef.current.courses) {
-          if (c.subjectId !== updated.id) continue;
+          const matched = doesCourseMatchSubjectForSync(c, {
+            subjectId: updated.id,
+            oldSubjectName: oldName,
+            newSubjectName: cleanName,
+            oldSubjectCode: oldCode,
+          });
+          if (!matched) continue;
           const baseName = resolveBaseClassNameForSubjectUpdate(c, oldCode);
           const nextCode = composeClassCode(baseName, cleanCode);
-          if (nextCode && nextCode !== c.classCode) {
+          if (nextCode) {
             syncedClassCount += 1;
           }
         }
@@ -1219,6 +1227,7 @@ export default function App() {
       setData((prev) => {
         const prevSubjInState = prev.subjects.find((s) => s.id === cleanSubject.id);
         const effectiveOldCode = formatSubjectCode(prevSubjInState?.code ?? oldCode);
+        const effectiveOldName = prevSubjInState?.name ?? oldName;
         const isCodeUpdated = effectiveOldCode !== cleanCode;
 
         const nextSubjects = prev.subjects.map((s) =>
@@ -1227,7 +1236,14 @@ export default function App() {
 
         const updatedCourseMetaMap = new Map<string, { courseName: string; classCode: string }>();
         const nextCourses = prev.courses.map((c) => {
-          if (c.subjectId !== cleanSubject.id) return c;
+          const matched = doesCourseMatchSubjectForSync(c, {
+            subjectId: cleanSubject.id,
+            oldSubjectName: effectiveOldName,
+            newSubjectName: cleanSubject.name,
+            oldSubjectCode: effectiveOldCode,
+          });
+          if (!matched) return c;
+
           let nextClassName = c.className;
           let nextClassCode = c.classCode;
           if (isCodeUpdated) {
@@ -1241,6 +1257,7 @@ export default function App() {
             classCode: nextClassCode,
           });
           if (
+            c.subjectId === cleanSubject.id &&
             c.name === cleanSubject.name &&
             c.className === nextClassName &&
             c.classCode === nextClassCode
@@ -1249,6 +1266,7 @@ export default function App() {
           }
           return {
             ...c,
+            subjectId: cleanSubject.id,
             name: cleanSubject.name,
             ...(nextClassName ? { className: nextClassName } : {}),
             classCode: nextClassCode,
@@ -1280,8 +1298,12 @@ export default function App() {
         };
       });
 
-      if (codeChanged && syncedClassCount > 0) {
-        notify(`Đã cập nhật mã môn và đồng bộ ${syncedClassCount} lớp học.`);
+      if (codeChanged) {
+        if (syncedClassCount > 0) {
+          notify(`Đã cập nhật mã môn và đồng bộ ${syncedClassCount} lớp học.`);
+        } else {
+          notify('Đã cập nhật mã môn. Chưa tìm thấy lớp nào thuộc môn này để đồng bộ.');
+        }
       } else {
         notify(`Đã cập nhật môn học "${cleanSubject.name}".`);
       }

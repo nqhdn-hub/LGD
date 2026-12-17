@@ -133,6 +133,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       <SessionCard
         key={session.id}
         session={session}
+        course={course}
         school={schoolMap.get(session.schoolId)}
         totalSessions={totalSessions}
         totalCoursePeriods={course?.totalPeriods}
@@ -758,6 +759,11 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                             >
                               {slotSessions.map((ses) => {
                                 const isConflictingSes = hasDayConflict && conflictingIds.has(ses.id);
+                                const linkedCourse = ses.courseId
+                                  ? courseMap.get(ses.courseId)
+                                  : undefined;
+                                const displayClassCode = linkedCourse?.classCode || ses.classCode;
+                                const displayCourseName = linkedCourse?.name || ses.courseName;
                                 return (
                                   <button
                                     key={ses.id}
@@ -775,8 +781,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                                       isConflictingSes
                                         ? `Xem ${conflictingSessions.length} buổi trùng lịch ngày ${formatShortDate(cell.date)}`
                                         : readOnly
-                                        ? `Xem chi tiết buổi dạy ${ses.classCode} — ${ses.courseName}`
-                                        : `Chỉnh sửa buổi dạy ${ses.classCode} — ${ses.courseName}`
+                                        ? `Xem chi tiết buổi dạy ${displayClassCode} — ${displayCourseName}`
+                                        : `Chỉnh sửa buổi dạy ${displayClassCode} — ${displayCourseName}`
                                     }
                                     className={`h-[20px] sm:h-[22px] w-full rounded px-0.5 flex items-center justify-center text-center text-[10.5px] sm:text-[11.5px] font-semibold leading-none tracking-tight cursor-pointer transition-all hover:brightness-95 dark:hover:brightness-110 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${getShiftBadgeClass(
                                       ses.shift,
@@ -786,12 +792,12 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                                       isConflictingSes
                                         ? `Trùng lịch: Chạm để xem danh sách ngày ${formatShortDate(cell.date)}`
                                         : readOnly
-                                        ? `Chạm để xem: ${ses.classCode} — ${ses.courseName}`
-                                        : `Chạm để sửa: ${ses.classCode} — ${ses.courseName}`
+                                        ? `Chạm để xem: ${displayClassCode} — ${displayCourseName}`
+                                        : `Chạm để sửa: ${displayClassCode} — ${displayCourseName}`
                                     }
                                   >
                                     <span className="truncate w-full">
-                                      {ses.classCode || ses.courseName.slice(0, 6)}
+                                      {displayClassCode || displayCourseName.slice(0, 6)}
                                     </span>
                                   </button>
                                 );

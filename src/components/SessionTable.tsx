@@ -234,7 +234,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                               }`}
                               style={!isOff && !hasConflict && school?.color ? { color: school.color } : undefined}
                             >
-                              {ses.classCode || ses.courseName}
+                              {course?.classCode || ses.classCode || course?.name || ses.courseName}
                             </span>
                             <span
                               className="shrink-0 text-slate-400 dark:text-[#52525B]"

@@ -2,7 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, BookOpen, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import type { Course, Subject } from '../types/schedule';
-import { formatSubjectCode, formatSubjectName, normalizeSubjectKey } from '../utils/subjects';
+import {
+  doesCourseMatchSubjectForSync,
+  formatSubjectCode,
+  formatSubjectName,
+  normalizeSubjectKey,
+} from '../utils/subjects';
 import { normalizeSearchText } from '../utils/string';
 import { BottomSheet } from './BottomSheet';
 
@@ -50,14 +55,20 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
 
   const linkedCoursesBySubjectId = useMemo(() => {
     const map = new Map<string, Course[]>();
-    for (const c of courses) {
-      if (!c.subjectId) continue;
-      const list = map.get(c.subjectId) ?? [];
-      list.push(c);
-      map.set(c.subjectId, list);
+    for (const s of subjects) {
+      const matched = courses.filter((c) =>
+        doesCourseMatchSubjectForSync(c, {
+          subjectId: s.id,
+          newSubjectName: s.name,
+          oldSubjectCode: s.code,
+        })
+      );
+      if (matched.length > 0) {
+        map.set(s.id, matched);
+      }
     }
     return map;
-  }, [courses]);
+  }, [courses, subjects]);
 
   const sortedSubjects = useMemo(() => {
     const qNorm = normalizeSearchText(searchQuery);
