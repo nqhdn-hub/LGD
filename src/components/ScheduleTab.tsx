@@ -392,7 +392,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const baseTranslatePercent = mode === 'week' ? 0 : -50;
 
   return (
-    <div className="space-y-3 pb-4">
+    <div className="space-y-3">
       {/* Segmented Mode Control (Liquid Glass + Blue Accent) */}
       <div className="flex items-center justify-between gap-2">
         <div
@@ -531,7 +531,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               ref={weekPaneRef}
               aria-hidden={mode !== 'week'}
               inert={mode !== 'week'}
-              className="w-1/2 shrink-0 space-y-3 pb-1"
+              className="w-1/2 shrink-0 space-y-3"
             >
           {/* Compact Week Navigation Bar */}
           <div className="glass-panel flex items-center justify-between gap-1 rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-1">
@@ -585,7 +585,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               ref={monthPaneRef}
               aria-hidden={mode !== 'month'}
               inert={mode !== 'month'}
-              className="w-1/2 shrink-0 space-y-4 pb-1 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0"
+              className="w-1/2 shrink-0 space-y-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0"
             >
           <div className="lg:col-span-8">
             {/* Month Navigator */}

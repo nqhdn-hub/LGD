@@ -335,7 +335,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   ]);
 
   return (
-    <div className="space-y-4 pb-8">
+    <div className="space-y-4">
       {/* Top Heading + Count Mode (for School & Year perspectives) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>

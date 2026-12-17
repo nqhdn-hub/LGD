@@ -381,7 +381,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-8 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0">
+    <div className="space-y-6 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0">
       {readOnly && (
         <div className="lg:col-span-12 rounded-2xl border border-amber-300/75 dark:border-amber-500/30 bg-amber-50/85 dark:bg-amber-500/15 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
           <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />

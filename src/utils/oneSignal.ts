@@ -131,7 +131,7 @@ function runWithOneSignal<T>(
     }, timeoutMs);
 
     window.OneSignalDeferred = window.OneSignalDeferred || [];
-    window.OneSignalDeferred.push(async (OneSignal) => {
+    window.OneSignalDeferred.push(async (OneSignal: any) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);

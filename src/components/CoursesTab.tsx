@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CalendarClock,
@@ -86,6 +85,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   const setSearchQuery = onExternalSearchChange !== undefined ? onExternalSearchChange : setInternalSearchQuery;
   const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!isActive && fabOpen) {
@@ -96,6 +96,28 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   useEffect(() => {
     onFabOpenChange?.(isActive && fabOpen);
   }, [isActive, fabOpen, onFabOpenChange]);
+
+  useEffect(() => {
+    if (!fabOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (addMenuRef.current && !addMenuRef.current.contains(target)) {
+        setFabOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFabOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [fabOpen]);
 
   useHistoryLayer(
     isActive && !readOnly && Boolean(selectedCourseId) && confirmDeleteCourseId !== null,
@@ -193,7 +215,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
     const typeLabel = selectedCourse.scheduleType === 'fixed' ? 'Cố định' : 'Thỉnh giảng';
 
     return (
-      <div className="space-y-4 pb-6 animate-fade-in">
+      <div className="space-y-4 animate-fade-in">
         {/* Back header & quick action bar */}
         <div className="flex items-center justify-between gap-2">
           <button
@@ -416,7 +438,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   }
 
   return (
-    <div className="space-y-4 pb-20">
+    <div className="space-y-4">
       {/* Quick Filters */}
       <div className="space-y-2.5">
 
@@ -488,25 +510,77 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           </div>
         )}
 
-        <div className="inline-grid grid-cols-3 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
-          {[
-            { id: 'all' as const, label: 'Tất cả' },
-            { id: 'fixed' as const, label: 'Cố định' },
-            { id: 'visiting' as const, label: 'Thỉnh giảng' },
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTypeFilter(item.id)}
-              className={`min-h-[34px] rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                typeFilter === item.id
-                  ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-grid min-w-0 grid-cols-3 rounded-2xl border border-white/60 dark:border-white/10 bg-slate-200/55 dark:bg-[#2C2C2E]/70 backdrop-blur-lg p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
+            {[
+              { id: 'all' as const, label: 'Tất cả' },
+              { id: 'fixed' as const, label: 'Cố định' },
+              { id: 'visiting' as const, label: 'Thỉnh giảng' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTypeFilter(item.id)}
+                className={`min-h-[34px] rounded-xl px-2 min-[375px]:px-2.5 sm:px-3 text-[11.5px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  typeFilter === item.id
+                    ? 'bg-white/95 dark:bg-[#3A3A3C]/95 text-blue-600 dark:text-blue-400 shadow-sm'
+                    : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-[#F4F4F5]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          {!readOnly && (
+            <div ref={addMenuRef} className="relative z-30 shrink-0">
+              <button
+                type="button"
+                onClick={() => setFabOpen((v) => !v)}
+                aria-expanded={fabOpen}
+                aria-haspopup="menu"
+                aria-label="Thêm môn học hoặc buổi lẻ"
+                className="inline-flex h-[44px] items-center justify-center gap-1 rounded-2xl bg-blue-600 px-2.5 sm:px-3.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Plus
+                  className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
+                    fabOpen ? 'rotate-45' : ''
+                  }`}
+                />
+                <span>Thêm</span>
+              </button>
+
+              {fabOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full mt-1.5 flex flex-col items-end gap-1.5 animate-sheet-up"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFabOpen(false);
+                      onOpenCreateCourse();
+                    }}
+                    className="min-h-[38px] rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+                  >
+                    Thêm môn học mới
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFabOpen(false);
+                      onOpenCreateStandalone();
+                    }}
+                    className="glass-panel min-h-[38px] rounded-xl border border-white/75 dark:border-white/12 bg-white/95 dark:bg-[#2C2C2E]/95 px-3.5 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] shadow-lg hover:bg-white dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
+                  >
+                    Thêm buổi dạy lẻ
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -676,58 +750,6 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         </div>
       )}
 
-      {/* Floating Circular Blue Action Button (+) — portaled so carousel transform never offsets fixed position */}
-      {!readOnly &&
-        isActive &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <>
-            <div className="fixed right-4 bottom-24 z-30 flex flex-col items-end gap-2 sm:right-6">
-              {fabOpen && (
-                <div className="flex flex-col items-end gap-2 animate-sheet-up">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFabOpen(false);
-                      onOpenCreateStandalone();
-                    }}
-                    className="glass-panel min-h-[42px] rounded-xl border border-white/75 dark:border-white/12 bg-white/85 dark:bg-[#2C2C2E]/85 px-4 text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] hover:bg-white dark:hover:bg-[#3A3A3C] whitespace-nowrap cursor-pointer"
-                  >
-                    Thêm buổi dạy lẻ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFabOpen(false);
-                      onOpenCreateCourse();
-                    }}
-                    className="min-h-[42px] rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg hover:bg-blue-700 whitespace-nowrap cursor-pointer"
-                  >
-                    Thêm môn học mới
-                  </button>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setFabOpen((v) => !v)}
-                aria-label="Thêm môn học hoặc buổi lẻ"
-                className={`flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg shadow-blue-600/30 hover:bg-blue-700 active:scale-95 transition-all cursor-pointer ${
-                  fabOpen ? 'rotate-45' : ''
-                }`}
-              >
-                <Plus className="h-6 w-6" />
-              </button>
-            </div>
-            {fabOpen && (
-              <div
-                className="fixed inset-0 z-20"
-                onClick={() => setFabOpen(false)}
-                aria-hidden="true"
-              />
-            )}
-          </>,
-          document.body
-        )}
     </div>
   );
 };

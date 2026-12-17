@@ -2460,7 +2460,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 mx-auto w-full flex-1 max-w-5xl px-3.5 sm:px-6 pt-2.5 pb-28">
+      <main className="relative z-10 mx-auto w-full flex-1 max-w-5xl px-3.5 sm:px-6 pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]">
         {accessMode === 'checking' ? (
           <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-5 py-12 text-center">
             <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
@@ -2494,7 +2494,7 @@ export default function App() {
                 ref={scheduleTabPaneRef}
                 aria-hidden={activeTab !== 'schedule'}
                 inert={activeTab !== 'schedule'}
-                className="w-1/4 shrink-0 px-1 pb-1"
+                className="w-1/4 shrink-0 px-1"
               >
                 <ScheduleTab
                   mode={calendarMode}
@@ -2536,7 +2536,7 @@ export default function App() {
                 ref={coursesTabPaneRef}
                 aria-hidden={activeTab !== 'courses'}
                 inert={activeTab !== 'courses'}
-                className="w-1/4 shrink-0 px-1 pb-1"
+                className="w-1/4 shrink-0 px-1"
               >
                 <CoursesTab
                   schools={activeData.schools}
@@ -2593,7 +2593,7 @@ export default function App() {
                 ref={statsTabPaneRef}
                 aria-hidden={activeTab !== 'stats'}
                 inert={activeTab !== 'stats'}
-                className="w-1/4 shrink-0 px-1 pb-1"
+                className="w-1/4 shrink-0 px-1"
               >
                 <StatsTab
                   schools={activeData.schools}
@@ -2624,7 +2624,7 @@ export default function App() {
                 ref={settingsTabPaneRef}
                 aria-hidden={activeTab !== 'settings'}
                 inert={activeTab !== 'settings'}
-                className="w-1/4 shrink-0 px-1 pb-1"
+                className="w-1/4 shrink-0 px-1"
               >
                 <SettingsTab
                   data={activeData}
