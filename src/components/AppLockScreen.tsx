@@ -20,23 +20,28 @@ import {
   verifyAppLockRecoveryCode,
   verifyBiometricCredential,
 } from '../utils/appLock';
+import { hasBiometricDek, loadBiometricDek } from '../utils/biometricStorage';
 import {
   deriveEncryptionKeyFromCredential,
+  deriveWrappingKeyFromCredential,
   ENCRYPTION_SALT_BYTES,
+  generateAndWrapDek,
   isWebCryptoAvailable,
   PBKDF2_ITERATIONS,
+  unwrapDekWithKek,
 } from '../utils/cryptoStorage';
 import {
-  getStoredEncryptionSaltInfo,
+  getStoredEnvelopeInfo,
   isLocalDataEncrypted,
-  type RamEncryptionSession,
+  isLocalDataV2Encrypted,
+  type UnlockCryptoMaterial,
 } from '../utils/storage';
 
 interface AppLockScreenProps {
   config: AppLockConfig;
   isDark: boolean;
   onToggleDark: () => void;
-  onUnlock: (ramSession: RamEncryptionSession | null) => Promise<boolean> | boolean | void;
+  onUnlock: (material: UnlockCryptoMaterial | null) => Promise<boolean> | boolean | void;
   onRecoverSuccess: () => void;
 }
 
@@ -57,6 +62,8 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const [recoveryInput, setRecoveryInput] = useState('');
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [biometricFallbackHint, setBiometricFallbackHint] = useState<string | null>(null);
+  const [biometricDekReady, setBiometricDekReady] = useState<boolean>(false);
   const [failedCount, setFailedCount] = useState(0);
   const [shakeCount, setShakeCount] = useState(0);
   const [isErrorFlash, setIsErrorFlash] = useState(false);
@@ -67,8 +74,51 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const recoveryInputRef = useRef<HTMLInputElement>(null);
   const encryptedOnDisk = isLocalDataEncrypted();
-  const biometricReady = isBiometricReady(config) && !encryptedOnDisk && !isWebCryptoAvailable();
-  const showEncryptedBiometricHint = isBiometricReady(config) && (encryptedOnDisk || isWebCryptoAvailable());
+  const v2EncryptedOnDisk = isLocalDataV2Encrypted();
+  const biometricFlagReady = isBiometricReady(config);
+  const biometricReady =
+    biometricFlagReady &&
+    (!isWebCryptoAvailable() ? !encryptedOnDisk : v2EncryptedOnDisk && biometricDekReady);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!biometricFlagReady) {
+      setBiometricDekReady(false);
+      setBiometricFallbackHint(null);
+      return;
+    }
+    const credLabel = isPinMode ? 'mã PIN' : 'mật khẩu';
+    if (!isWebCryptoAvailable()) {
+      setBiometricDekReady(!encryptedOnDisk);
+      if (encryptedOnDisk) {
+        setBiometricFallbackHint(
+          `Môi trường hiện tại chưa hỗ trợ Web Crypto API. Vui lòng nhập ${credLabel} để mở khóa.`
+        );
+      }
+      return;
+    }
+    if (encryptedOnDisk && !v2EncryptedOnDisk) {
+      setBiometricDekReady(false);
+      setBiometricFallbackHint(
+        `Vui lòng nhập ${credLabel} 1 lần để nâng cấp khóa bảo vệ và kích hoạt mở khóa vân tay.`
+      );
+      return;
+    }
+    void hasBiometricDek().then((available) => {
+      if (cancelled) return;
+      setBiometricDekReady(available);
+      if (!available) {
+        setBiometricFallbackHint(
+          `Khóa vân tay chưa khả dụng trên trình duyệt này (hoặc chế độ ẩn danh). Vui lòng nhập ${credLabel} để mở khóa.`
+        );
+      } else {
+        setBiometricFallbackHint(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [biometricFlagReady, encryptedOnDisk, v2EncryptedOnDisk, isPinMode]);
 
   useHistoryLayer(
     viewMode === 'recovery',
@@ -96,21 +146,67 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
 
   const completeCredentialUnlock = useCallback(
     async (credential: string): Promise<boolean> => {
-      let ramSession: RamEncryptionSession | null = null;
-      if (isWebCryptoAvailable()) {
-        const storedSaltInfo = getStoredEncryptionSaltInfo();
-        const salt =
-          storedSaltInfo?.salt ||
-          config.encryptionSalt ||
-          generateRandomSalt(ENCRYPTION_SALT_BYTES);
-        const iterations =
-          storedSaltInfo?.iterations ||
-          config.encryptionIterations ||
-          PBKDF2_ITERATIONS;
-        const key = await deriveEncryptionKeyFromCredential(credential, salt, iterations);
-        ramSession = { key, salt, iterations };
+      if (!isWebCryptoAvailable()) {
+        const res = await onUnlock(null);
+        return res !== false;
       }
-      const res = await onUnlock(ramSession);
+
+      const storedInfo = getStoredEnvelopeInfo();
+      let material: UnlockCryptoMaterial;
+      try {
+        if (storedInfo?.version === 2) {
+          const kek = await deriveWrappingKeyFromCredential(
+            credential,
+            storedInfo.salt,
+            storedInfo.iterations
+          );
+          const dek = await unwrapDekWithKek(
+            storedInfo.wrappedDek,
+            storedInfo.wrapIv,
+            kek,
+            false
+          );
+          material = {
+            kind: 'dek',
+            session: {
+              dek,
+              salt: storedInfo.salt,
+              iterations: storedInfo.iterations,
+              wrapIv: storedInfo.wrapIv,
+              wrappedDek: storedInfo.wrappedDek,
+            },
+          };
+        } else if (storedInfo?.version === 1) {
+          const v1Key = await deriveEncryptionKeyFromCredential(
+            credential,
+            storedInfo.salt,
+            storedInfo.iterations
+          );
+          const newSalt = generateRandomSalt(ENCRYPTION_SALT_BYTES);
+          const nextSession = await generateAndWrapDek(
+            credential,
+            newSalt,
+            PBKDF2_ITERATIONS
+          );
+          material = {
+            kind: 'v1_legacy',
+            v1Key,
+            nextSession,
+          };
+        } else {
+          const salt = config.encryptionSalt || generateRandomSalt(ENCRYPTION_SALT_BYTES);
+          const iterations = config.encryptionIterations || PBKDF2_ITERATIONS;
+          const nextSession = await generateAndWrapDek(credential, salt, iterations);
+          material = {
+            kind: 'dek',
+            session: nextSession,
+          };
+        }
+      } catch {
+        return false;
+      }
+
+      const res = await onUnlock(material);
       return res !== false;
     },
     [config.encryptionSalt, config.encryptionIterations, onUnlock]
@@ -199,7 +295,42 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
       try {
         const res = await verifyBiometricCredential();
         if (res.ok) {
-          await onUnlock(null);
+          if (!isWebCryptoAvailable()) {
+            const ok = await onUnlock(null);
+            if (ok === false) {
+              setErrorMsg(
+                `Không thể mở khóa dữ liệu. Vui lòng nhập ${isPinMode ? 'mã PIN' : 'mật khẩu'} để mở khóa.`
+              );
+            }
+            return;
+          }
+
+          const dek = await loadBiometricDek();
+          const envInfo = getStoredEnvelopeInfo();
+          if (!dek || envInfo?.version !== 2) {
+            setBiometricDekReady(false);
+            const fallbackMsg = `Không thể đọc khóa vân tay từ trình duyệt. Vui lòng nhập ${isPinMode ? 'mã PIN' : 'mật khẩu'} để mở khóa.`;
+            setBiometricFallbackHint(fallbackMsg);
+            setErrorMsg(fallbackMsg);
+            return;
+          }
+
+          const unlocked = await onUnlock({
+            kind: 'dek',
+            session: {
+              dek,
+              salt: envInfo.salt,
+              iterations: envInfo.iterations,
+              wrapIv: envInfo.wrapIv,
+              wrappedDek: envInfo.wrappedDek,
+            },
+          });
+          if (unlocked === false) {
+            setBiometricDekReady(false);
+            const fallbackMsg = `Khóa vân tay không khớp dữ liệu hiện tại. Vui lòng nhập ${isPinMode ? 'mã PIN' : 'mật khẩu'} để mở khóa.`;
+            setBiometricFallbackHint(fallbackMsg);
+            setErrorMsg(fallbackMsg);
+          }
           return;
         }
         if (!silentOnCancel) {
@@ -470,9 +601,9 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 <span>{isVerifying ? 'Đang xác thực...' : 'Mở khóa bằng vân tay'}</span>
               </button>
             )}
-            {showEncryptedBiometricHint && (
-              <p className="mt-4 max-w-[280px] text-center text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
-                Dữ liệu đang được mã hóa AES-GCM theo mã PIN. Vui lòng nhập mã PIN để giải mã.
+            {biometricFallbackHint && !biometricReady && (
+              <p className="mt-4 max-w-[290px] text-center text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                {biometricFallbackHint}
               </p>
             )}
           </div>
@@ -535,6 +666,11 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 <Fingerprint className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <span>{isVerifying ? 'Đang xác thực...' : 'Mở khóa bằng vân tay'}</span>
               </button>
+            )}
+            {biometricFallbackHint && !biometricReady && (
+              <p className="text-center text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-relaxed">
+                {biometricFallbackHint}
+              </p>
             )}
 
             <div className="text-center">

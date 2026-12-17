@@ -11,12 +11,15 @@ import {
   verifyAppLockRecoveryCode,
 } from '../utils/appLock';
 import {
-  deriveEncryptionKeyFromCredential,
+  deriveWrappingKeyFromCredential,
   ENCRYPTION_SALT_BYTES,
+  generateAndWrapDek,
   isWebCryptoAvailable,
   PBKDF2_ITERATIONS,
+  rewrapDekWithNewCredential,
+  unwrapDekWithKek,
 } from '../utils/cryptoStorage';
-import type { RamEncryptionSession } from '../utils/storage';
+import { getStoredEnvelopeInfo, type RamEncryptionSession } from '../utils/storage';
 import { BottomSheet } from './BottomSheet';
 
 export type PinSetupSheetIntent =
@@ -24,9 +27,14 @@ export type PinSetupSheetIntent =
   | 'change'
   | 'recovery_only'
   | 'change_recovery'
-  | 'verify_enable';
+  | 'verify_enable'
+  | 'verify_biometric';
 
 type RecoveryCreationMode = 'auto' | 'custom';
+
+export interface SaveAppLockOptions {
+  rewrapOnly?: boolean;
+}
 
 interface PinSetupSheetProps {
   open: boolean;
@@ -37,12 +45,15 @@ interface PinSetupSheetProps {
   onClose: () => void;
   onSaveConfig: (
     config: AppLockConfig,
-    ramSession?: RamEncryptionSession | null
+    ramSession?: RamEncryptionSession | null,
+    options?: SaveAppLockOptions
   ) => Promise<void> | void;
   onVerifyEnable?: (
     ramSession: RamEncryptionSession | null,
     updatedConfig: AppLockConfig
   ) => Promise<void> | void;
+  onVerifyBiometric?: (ramSession: RamEncryptionSession | null) => Promise<void> | void;
+  onCancelBiometricVerify?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -72,9 +83,12 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
   onClose,
   onSaveConfig,
   onVerifyEnable,
+  onVerifyBiometric,
+  onCancelBiometricVerify,
   onNotify,
 }) => {
   const wasOpenRef = useRef(false);
+  const verifiedOldSecretRef = useRef('');
 
   const [step, setStep] = useState<
     'verify_current' | 'choose_new' | 'choose_recovery' | 'show_recovery'
@@ -105,15 +119,18 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
+      verifiedOldSecretRef.current = '';
       return;
     }
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
+    verifiedOldSecretRef.current = '';
 
     const needsVerification =
       ((intent === 'change' || intent === 'change_recovery') &&
         Boolean(existingConfig?.enabled && existingConfig.credentialHash)) ||
-      (intent === 'verify_enable' && Boolean(existingConfig?.credentialHash));
+      ((intent === 'verify_enable' || intent === 'verify_biometric') &&
+        Boolean(existingConfig?.credentialHash));
 
     setError(null);
     setIsSaving(false);
@@ -206,21 +223,43 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
       const matchedSecret = currentSecret;
       setCurrentSecret('');
       setRecoveryVerifyInput('');
+
+      const buildOrUnwrapSession = async (
+        secretInput: string,
+        fallbackSalt: string,
+        fallbackIterations: number
+      ): Promise<RamEncryptionSession | null> => {
+        if (!isWebCryptoAvailable()) return null;
+        const envInfo = getStoredEnvelopeInfo();
+        if (envInfo?.version === 2) {
+          const kek = await deriveWrappingKeyFromCredential(
+            secretInput,
+            envInfo.salt,
+            envInfo.iterations
+          );
+          const dek = await unwrapDekWithKek(envInfo.wrappedDek, envInfo.wrapIv, kek, false);
+          return {
+            dek,
+            salt: envInfo.salt,
+            iterations: envInfo.iterations,
+            wrapIv: envInfo.wrapIv,
+            wrappedDek: envInfo.wrappedDek,
+          };
+        }
+        return generateAndWrapDek(secretInput, fallbackSalt, fallbackIterations);
+      };
+
       if (intent === 'verify_enable') {
         if (verifyMode === 'credential') {
-          let ramSession: RamEncryptionSession | null = null;
           const salt =
             existingConfig.encryptionSalt || generateRandomSalt(ENCRYPTION_SALT_BYTES);
           const iterations = existingConfig.encryptionIterations || PBKDF2_ITERATIONS;
-          if (isWebCryptoAvailable()) {
-            const key = await deriveEncryptionKeyFromCredential(matchedSecret, salt, iterations);
-            ramSession = { key, salt, iterations };
-          }
+          const ramSession = await buildOrUnwrapSession(matchedSecret, salt, iterations);
           const updatedConfig: AppLockConfig = {
             ...existingConfig,
             enabled: true,
-            encryptionSalt: salt,
-            encryptionIterations: iterations,
+            encryptionSalt: ramSession?.salt || salt,
+            encryptionIterations: ramSession?.iterations || iterations,
             updatedAt: new Date().toISOString(),
           };
           await onVerifyEnable?.(ramSession, updatedConfig);
@@ -229,6 +268,22 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
         }
         setStep('choose_new');
         return;
+      }
+
+      if (intent === 'verify_biometric') {
+        const salt =
+          existingConfig.encryptionSalt || generateRandomSalt(ENCRYPTION_SALT_BYTES);
+        const iterations = existingConfig.encryptionIterations || PBKDF2_ITERATIONS;
+        const ramSession = await buildOrUnwrapSession(matchedSecret, salt, iterations);
+        await onVerifyBiometric?.(ramSession);
+        onClose();
+        return;
+      }
+
+      if (intent === 'change' && verifyMode === 'credential') {
+        verifiedOldSecretRef.current = matchedSecret;
+      } else {
+        verifiedOldSecretRef.current = '';
       }
       setStep(intent === 'change_recovery' ? 'choose_recovery' : 'choose_new');
     } catch {
@@ -272,14 +327,35 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
         autoLockOnLeave,
         customRecoveryCode: recoveryMode === 'custom' ? customRecovery.trim() : undefined,
       });
+
       let ramSession: RamEncryptionSession | null = null;
+      let rewrapOnly = false;
       if (isWebCryptoAvailable()) {
-        const salt = config.encryptionSalt || generateRandomSalt(ENCRYPTION_SALT_BYTES);
-        const iterations = config.encryptionIterations || PBKDF2_ITERATIONS;
-        const key = await deriveEncryptionKeyFromCredential(secret, salt, iterations);
-        ramSession = { key, salt, iterations };
+        const newSalt = config.encryptionSalt || generateRandomSalt(ENCRYPTION_SALT_BYTES);
+        const newIterations = config.encryptionIterations || PBKDF2_ITERATIONS;
+        const envInfo = getStoredEnvelopeInfo();
+        const oldSecret = verifiedOldSecretRef.current;
+
+        if (intent === 'change' && oldSecret && envInfo?.version === 2) {
+          // Wrap the SAME DEK with the new PIN's KEK (no full data re-encryption needed)
+          ramSession = await rewrapDekWithNewCredential({
+            wrappedDek: envInfo.wrappedDek,
+            wrapIv: envInfo.wrapIv,
+            oldCredential: oldSecret,
+            oldSalt: envInfo.salt,
+            oldIterations: envInfo.iterations,
+            newCredential: secret,
+            newSalt,
+            newIterations,
+          });
+          rewrapOnly = true;
+        } else {
+          ramSession = await generateAndWrapDek(secret, newSalt, newIterations);
+        }
       }
-      await onSaveConfig(config, ramSession);
+
+      await onSaveConfig(config, ramSession, { rewrapOnly });
+      verifiedOldSecretRef.current = '';
       setSecret('');
       setConfirmSecret('');
       setCustomRecovery('');
@@ -287,7 +363,11 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
       setGeneratedRecoveryCode(recoveryCode);
       setSavedRecoveryMode(recoveryMode);
       setStep('show_recovery');
-      onNotify(`Đã lưu mã khóa (${getAppLockModeLabel(mode)}) & mã hóa dữ liệu cục bộ.`);
+      onNotify(
+        rewrapOnly
+          ? `Đã đổi mã khóa (${getAppLockModeLabel(mode)}) & bọc lại khóa DEK an toàn.`
+          : `Đã lưu mã khóa (${getAppLockModeLabel(mode)}) & mã hóa dữ liệu cục bộ.`
+      );
     } catch {
       const msg = 'Không thể lưu mã khóa lúc này. Vui lòng thử lại.';
       setError(msg);
@@ -467,12 +547,22 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
   const isPinMode = mode === 'pin4' || mode === 'pin6';
   const pinLen = mode === 'pin6' ? 6 : 4;
 
+  const handleSheetClose = () => {
+    if (intent === 'verify_biometric') {
+      onCancelBiometricVerify?.();
+    }
+    verifiedOldSecretRef.current = '';
+    onClose();
+  };
+
   const title =
     step === 'show_recovery'
       ? 'Mã khôi phục dự phòng'
       : step === 'verify_current'
       ? intent === 'verify_enable'
         ? 'Xác nhận PIN để bật khóa & mã hóa'
+        : intent === 'verify_biometric'
+        ? 'Xác nhận PIN để lưu khóa vân tay'
         : 'Xác nhận mã khóa hiện tại'
       : step === 'choose_recovery'
       ? 'Tạo lại / Đổi mã khôi phục'
@@ -485,7 +575,9 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
       ? 'Lưu lại mã này để mở khóa khi lỡ quên mã PIN'
       : step === 'verify_current'
       ? intent === 'verify_enable'
-        ? 'Nhập PIN hiện tại để tạo khóa mã hóa AES-GCM cho dữ liệu cục bộ'
+        ? 'Nhập PIN hiện tại để bọc khóa dữ liệu AES-GCM cho bộ nhớ cục bộ'
+        : intent === 'verify_biometric'
+        ? 'Xác thực PIN để nạp khóa DEK không trích xuất vào IndexedDB cho mở khóa vân tay'
         : 'Xác thực trước khi thay đổi khóa bảo vệ'
       : step === 'choose_recovery'
       ? 'Chọn tạo mã ngẫu nhiên mới hoặc tự nhập mã khôi phục dễ nhớ'
@@ -494,7 +586,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
   return (
     <BottomSheet
       open={open}
-      onClose={onClose}
+      onClose={handleSheetClose}
       preventDismiss={step === 'show_recovery'}
       title={title}
       subtitle={subtitle}
@@ -502,7 +594,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
         step === 'show_recovery' ? (
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleSheetClose}
             className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
           >
             Tôi đã lưu mã
@@ -567,25 +659,27 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             </p>
           )}
 
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setVerifyMode((m) => (m === 'credential' ? 'recovery' : 'credential'));
-                setError(null);
-              }}
-              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-            >
-              {verifyMode === 'credential'
-                ? 'Quên mã hiện tại? Dùng mã khôi phục'
-                : 'Quay lại nhập mã khóa hiện tại'}
-            </button>
-          </div>
+          {intent !== 'verify_biometric' && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifyMode((m) => (m === 'credential' ? 'recovery' : 'credential'));
+                  setError(null);
+                }}
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              >
+                {verifyMode === 'credential'
+                  ? 'Quên mã hiện tại? Dùng mã khôi phục'
+                  : 'Quay lại nhập mã khóa hiện tại'}
+              </button>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleSheetClose}
               className="min-h-[42px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] cursor-pointer"
             >
               Hủy
@@ -595,7 +689,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
               disabled={isSaving}
               className="min-h-[42px] rounded-xl bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
             >
-              Tiếp tục
+              {intent === 'verify_biometric' ? 'Xác nhận & Lưu vân tay' : 'Tiếp tục'}
             </button>
           </div>
         </form>
@@ -748,7 +842,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             <button
               type="button"
               disabled={isSaving}
-              onClick={onClose}
+              onClick={handleSheetClose}
               className="min-h-[44px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] disabled:opacity-50 cursor-pointer"
             >
               Hủy
@@ -783,7 +877,7 @@ export const PinSetupSheet: React.FC<PinSetupSheetProps> = ({
             <button
               type="button"
               disabled={isSaving}
-              onClick={onClose}
+              onClick={handleSheetClose}
               className="min-h-[44px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#3A3A3C] disabled:opacity-50 cursor-pointer"
             >
               Hủy

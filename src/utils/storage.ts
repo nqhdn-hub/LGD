@@ -16,12 +16,13 @@ import {
 } from './appLock';
 import {
   decryptJsonWithKey,
-  ENCRYPTION_SALT_BYTES,
-  encryptJsonWithKey,
+  encryptJsonWithDek,
   isEncryptedEnvelope,
+  isEncryptedEnvelopeV1,
+  isEncryptedEnvelopeV2,
   isWebCryptoAvailable,
-  PBKDF2_ITERATIONS,
-  type EncryptedStorageEnvelope,
+  type EncryptedStorageEnvelopeV2,
+  type WrappedDekSession,
 } from './cryptoStorage';
 import { getTodayISO } from './date';
 import {
@@ -165,16 +166,52 @@ export function isLocalDataEncrypted(): boolean {
   }
 }
 
-export function getStoredEncryptionSaltInfo(): { salt: string; iterations: number } | null {
+export function isLocalDataV2Encrypted(): boolean {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    return isEncryptedEnvelopeV2(JSON.parse(raw));
+  } catch {
+    return false;
+  }
+}
+
+export type StoredEnvelopeInfo =
+  | {
+      version: 2;
+      salt: string;
+      iterations: number;
+      wrapIv: string;
+      wrappedDek: string;
+    }
+  | {
+      version: 1;
+      salt: string;
+      iterations: number;
+    };
+
+export function getStoredEnvelopeInfo(): StoredEnvelopeInfo | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
-    if (!isEncryptedEnvelope(parsed)) return null;
-    return {
-      salt: parsed.salt,
-      iterations: parsed.iterations,
-    };
+    if (isEncryptedEnvelopeV2(parsed)) {
+      return {
+        version: 2,
+        salt: parsed.salt,
+        iterations: parsed.iterations,
+        wrapIv: parsed.wrapIv,
+        wrappedDek: parsed.wrappedDek,
+      };
+    }
+    if (isEncryptedEnvelopeV1(parsed)) {
+      return {
+        version: 1,
+        salt: parsed.salt,
+        iterations: parsed.iterations,
+      };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -254,11 +291,7 @@ export function normalizeAppData(raw: unknown): AppData | null {
   };
 }
 
-export interface RamEncryptionSession {
-  key: CryptoKey;
-  salt: string;
-  iterations: number;
-}
+export type RamEncryptionSession = WrappedDekSession;
 
 let storageWriteChain: Promise<void> = Promise.resolve();
 
@@ -282,7 +315,8 @@ function buildFallbackAppData(): AppData {
 function applyStandaloneFallbacks(normalized: AppData): AppData {
   const standaloneLock = loadStandaloneAppLock();
   const standaloneReminder = loadStandaloneReminder();
-  if (!normalized.appLock && standaloneLock) {
+  // standaloneLock is authoritative so DEK re-wrapping on PIN change stays synced without re-encrypting ciphertext
+  if (standaloneLock) {
     normalized.appLock = standaloneLock;
   }
   if (!normalized.reminder) {
@@ -323,44 +357,89 @@ export function loadAppData(): AppData {
   }
 }
 
+export type UnlockCryptoMaterial =
+  | {
+      kind: 'dek';
+      session: RamEncryptionSession;
+    }
+  | {
+      kind: 'v1_legacy';
+      v1Key: CryptoKey;
+      nextSession: RamEncryptionSession;
+    };
+
 export type DecryptLocalDataResult =
-  | { status: 'decrypted'; data: AppData }
-  | { status: 'migrated_plain'; data: AppData }
-  | { status: 'empty'; data: AppData }
+  | { status: 'decrypted'; data: AppData; session: RamEncryptionSession }
+  | { status: 'migrated_v1'; data: AppData; session: RamEncryptionSession }
+  | { status: 'migrated_plain'; data: AppData; session: RamEncryptionSession }
+  | { status: 'empty'; data: AppData; session: RamEncryptionSession }
   | { status: 'decrypt_failed' };
 
 export async function loadAndDecryptLocalAppData(
-  key: CryptoKey
+  material: UnlockCryptoMaterial
 ): Promise<DecryptLocalDataResult> {
+  const nextSession = material.kind === 'dek' ? material.session : material.nextSession;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { status: 'empty', data: buildFallbackAppData() };
+      return { status: 'empty', data: buildFallbackAppData(), session: nextSession };
     }
 
     const parsed = JSON.parse(raw) as unknown;
-    if (isEncryptedEnvelope(parsed)) {
+    if (isEncryptedEnvelopeV2(parsed)) {
+      if (material.kind !== 'dek') {
+        return { status: 'decrypt_failed' };
+      }
       try {
-        const json = await decryptJsonWithKey(parsed as EncryptedStorageEnvelope, key);
+        const json = await decryptJsonWithKey(parsed, material.session.dek);
         const decryptedObj = JSON.parse(json) as unknown;
         const normalized = normalizeAppData(decryptedObj);
         if (!normalized) {
           return { status: 'decrypt_failed' };
         }
-        return { status: 'decrypted', data: applyStandaloneFallbacks(normalized) };
+        return {
+          status: 'decrypted',
+          data: applyStandaloneFallbacks(normalized),
+          session: material.session,
+        };
       } catch {
         return { status: 'decrypt_failed' };
       }
     }
 
-    // Legacy unencrypted JSON detected: return as migrated_plain so caller encrypts it immediately
+    if (isEncryptedEnvelopeV1(parsed)) {
+      if (material.kind !== 'v1_legacy') {
+        return { status: 'decrypt_failed' };
+      }
+      try {
+        const json = await decryptJsonWithKey(parsed, material.v1Key);
+        const decryptedObj = JSON.parse(json) as unknown;
+        const normalized = normalizeAppData(decryptedObj);
+        if (!normalized) {
+          return { status: 'decrypt_failed' };
+        }
+        return {
+          status: 'migrated_v1',
+          data: applyStandaloneFallbacks(normalized),
+          session: material.nextSession,
+        };
+      } catch {
+        return { status: 'decrypt_failed' };
+      }
+    }
+
+    // Legacy unencrypted JSON detected: return as migrated_plain so caller encrypts with DEK immediately
     const normalizedPlain = normalizeAppData(parsed);
     if (!normalizedPlain) {
-      return { status: 'empty', data: buildFallbackAppData() };
+      return { status: 'empty', data: buildFallbackAppData(), session: nextSession };
     }
-    return { status: 'migrated_plain', data: applyStandaloneFallbacks(normalizedPlain) };
+    return {
+      status: 'migrated_plain',
+      data: applyStandaloneFallbacks(normalizedPlain),
+      session: nextSession,
+    };
   } catch {
-    return { status: 'empty', data: buildFallbackAppData() };
+    return { status: 'empty', data: buildFallbackAppData(), session: nextSession };
   }
 }
 
@@ -389,26 +468,13 @@ async function persistAppDataInternal(
     const lockEnabled = Boolean(data.appLock?.enabled && data.appLock?.credentialHash);
     if (lockEnabled && isWebCryptoAvailable()) {
       if (!ramSession) {
-        // Security guard: never overwrite encrypted localStorage with plaintext when RAM key is absent
+        // Security guard: never overwrite encrypted localStorage with plaintext when RAM DEK is absent
         if (strict) {
-          throw new Error('Missing RAM encryption key while app lock is enabled.');
+          throw new Error('Missing RAM DEK while app lock is enabled.');
         }
         return;
       }
-      const saltHex =
-        ramSession.salt ||
-        data.appLock?.encryptionSalt ||
-        generateRandomSalt(ENCRYPTION_SALT_BYTES);
-      const iterations =
-        ramSession.iterations ||
-        data.appLock?.encryptionIterations ||
-        PBKDF2_ITERATIONS;
-      const envelope = await encryptJsonWithKey(
-        JSON.stringify(data),
-        ramSession.key,
-        saltHex,
-        iterations
-      );
+      const envelope = await encryptJsonWithDek(JSON.stringify(data), ramSession);
       // Atomic ordering: commit encrypted blob to STORAGE_KEY FIRST before updating standalone lock metadata
       localStorage.setItem(STORAGE_KEY, JSON.stringify(envelope));
     } else {
@@ -449,6 +515,37 @@ export function saveAppDataStrict(
   ramSession: RamEncryptionSession | null
 ): Promise<void> {
   return persistAppDataInternal(data, ramSession, true);
+}
+
+/**
+ * Updates only the wrapped DEK header (KEK salt/iterations/wrapIv/wrappedDek) on disk
+ * without re-encrypting the existing schedule ciphertext. Returns true if updated in place,
+ * false if the stored payload is not yet a v2 envelope (caller should perform a full write).
+ */
+export async function rewrapStoredEnvelopeStrict(
+  nextLock: NonNullable<AppData['appLock']>,
+  nextSession: RamEncryptionSession
+): Promise<boolean> {
+  let updatedInPlace = false;
+  await enqueueStorageWrite(() => {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isEncryptedEnvelopeV2(parsed)) return;
+
+    const updatedEnvelope: EncryptedStorageEnvelopeV2 = {
+      ...parsed,
+      iterations: nextSession.iterations,
+      salt: nextSession.salt,
+      wrapIv: nextSession.wrapIv,
+      wrappedDek: nextSession.wrappedDek,
+    };
+    // Commit updated wrapped DEK header FIRST, then standalone lock metadata
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedEnvelope));
+    saveStandaloneAppLock(nextLock);
+    updatedInPlace = true;
+  });
+  return updatedInPlace;
 }
 
 export function validateBackupData(raw: unknown): { valid: true; data: AppData } | { valid: false; error: string } {

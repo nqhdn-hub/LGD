@@ -49,12 +49,19 @@ import {
   loadAppData,
   loadPersistedUIState,
   mergeBackupData,
+  rewrapStoredEnvelopeStrict,
   saveAppDataAuto,
   saveAppDataStrict,
   savePersistedUIState,
   THEME_KEY,
   type RamEncryptionSession,
+  type UnlockCryptoMaterial,
 } from './utils/storage';
+import {
+  clearBiometricDek,
+  isIndexedDbAvailable,
+  saveBiometricDek,
+} from './utils/biometricStorage';
 import { isWebCryptoAvailable } from './utils/cryptoStorage';
 import { mergeValidExcelRows } from './utils/excelImport';
 import { isFirebaseConfigured } from './firebase';
@@ -112,7 +119,11 @@ import { CoursesTab } from './components/CoursesTab';
 import { DayConflictsSheet } from './components/DayConflictsSheet';
 import { EditSessionSheet } from './components/EditSessionSheet';
 import { OffMakeupSheet } from './components/OffMakeupSheet';
-import { PinSetupSheet, type PinSetupSheetIntent } from './components/PinSetupSheet';
+import {
+  PinSetupSheet,
+  type PinSetupSheetIntent,
+  type SaveAppLockOptions,
+} from './components/PinSetupSheet';
 import { RescheduleSheet } from './components/RescheduleSheet';
 import { ScheduleTab } from './components/ScheduleTab';
 import { SettingsTab } from './components/SettingsTab';
@@ -151,6 +162,7 @@ export default function App() {
   const ramSessionRef = React.useRef<RamEncryptionSession | null>(null);
   const hasUnlockedLocalDataRef = React.useRef<boolean>(initialSetupRef.current.unlockedLocal);
   const recoveryForceDisableLockRef = React.useRef<boolean>(false);
+  const skipNextLocalAutosaveRef = React.useRef<boolean>(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(() => isFirebaseConfigured);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
@@ -581,7 +593,11 @@ export default function App() {
     if (!hasUnlockedLocalDataRef.current || isLockedRef.current) {
       return;
     }
-    void saveAppDataAuto(data, ramSessionRef.current);
+    if (skipNextLocalAutosaveRef.current) {
+      skipNextLocalAutosaveRef.current = false;
+    } else {
+      void saveAppDataAuto(data, ramSessionRef.current);
+    }
 
     const uid = authUser?.uid;
     if (
@@ -645,6 +661,19 @@ export default function App() {
     setAuthBusy(true);
     try {
       await signOutGoogle();
+      await clearBiometricDek();
+      saveBiometricCredentialId(null);
+      if (latestDataRef.current.appLock?.biometricEnabled) {
+        const updatedLock: AppLockConfig = {
+          ...latestDataRef.current.appLock,
+          biometricEnabled: false,
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAppLock(updatedLock);
+        setData((prev) =>
+          prev.appLock ? { ...prev, appLock: updatedLock } : prev
+        );
+      }
       lastCloudHashRef.current = null;
       setAccessMode('local');
       setViewerOwnerUid(null);
@@ -1523,24 +1552,49 @@ export default function App() {
 
   // App Lock handlers
   const handleSaveAppLock = useCallback(
-    async (nextLock: AppLockConfig, ramSession?: RamEncryptionSession | null) => {
+    async (
+      nextLock: AppLockConfig,
+      ramSession?: RamEncryptionSession | null,
+      options?: SaveAppLockOptions
+    ) => {
       const targetRamSession =
         ramSession !== undefined ? ramSession : ramSessionRef.current;
       const prev = latestDataRef.current;
-      const mergedLock: AppLockConfig = {
+      let mergedLock: AppLockConfig = {
         ...nextLock,
         ...(prev.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
       };
-      const nextData: AppData = {
+      let nextData: AppData = {
         ...prev,
         appLock: mergedLock,
       };
-      // Atomic commit: encrypt & write STORAGE_KEY strictly first; if it fails, old key/data remain intact
-      await saveAppDataStrict(nextData, targetRamSession);
+
+      let usedRewrapOnly = false;
+      if (options?.rewrapOnly && targetRamSession) {
+        usedRewrapOnly = await rewrapStoredEnvelopeStrict(mergedLock, targetRamSession);
+      }
+      if (!usedRewrapOnly) {
+        await saveAppDataStrict(nextData, targetRamSession);
+        // If a brand-new DEK was generated while biometrics was enabled, update IDB DEK cleanly
+        if (ramSession !== undefined && mergedLock.biometricEnabled && targetRamSession) {
+          const savedIdb = await saveBiometricDek(targetRamSession.dek);
+          if (!savedIdb) {
+            saveBiometricCredentialId(null);
+            await clearBiometricDek();
+            mergedLock = { ...mergedLock, biometricEnabled: false };
+            nextData = { ...nextData, appLock: mergedLock };
+            await saveAppDataStrict(nextData, targetRamSession);
+          }
+        }
+      }
+
       ramSessionRef.current = targetRamSession;
       recoveryForceDisableLockRef.current = false;
       hasUnlockedLocalDataRef.current = true;
       latestDataRef.current = nextData;
+      if (usedRewrapOnly) {
+        skipNextLocalAutosaveRef.current = true;
+      }
       setData(nextData);
       markAppUnlockedForSession();
 
@@ -1569,16 +1623,26 @@ export default function App() {
   const handleVerifyEnableAppLock = useCallback(
     async (ramSession: RamEncryptionSession | null, updatedConfig: AppLockConfig) => {
       const prev = latestDataRef.current;
-      const mergedLock: AppLockConfig = {
+      let mergedLock: AppLockConfig = {
         ...updatedConfig,
         enabled: true,
         ...(prev.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
       };
-      const nextData: AppData = {
+      let nextData: AppData = {
         ...prev,
         appLock: mergedLock,
       };
       await saveAppDataStrict(nextData, ramSession);
+      if (mergedLock.biometricEnabled && ramSession) {
+        const savedIdb = await saveBiometricDek(ramSession.dek);
+        if (!savedIdb) {
+          saveBiometricCredentialId(null);
+          await clearBiometricDek();
+          mergedLock = { ...mergedLock, biometricEnabled: false };
+          nextData = { ...nextData, appLock: mergedLock };
+          saveStandaloneAppLock(mergedLock);
+        }
+      }
       ramSessionRef.current = ramSession;
       recoveryForceDisableLockRef.current = false;
       hasUnlockedLocalDataRef.current = true;
@@ -1655,6 +1719,7 @@ export default function App() {
       }
 
       if (!enabled) {
+        await clearBiometricDek();
         saveBiometricCredentialId(null);
         const updated: AppLockConfig = {
           ...current,
@@ -1663,13 +1728,21 @@ export default function App() {
         };
         saveStandaloneAppLock(updated);
         setData((prev) => ({ ...prev, appLock: updated }));
-        notify('Đã tắt mở khóa bằng vân tay.');
+        notify('Đã tắt mở khóa bằng vân tay và xóa khóa DEK khỏi IndexedDB.');
+        return;
+      }
+
+      if (isWebCryptoAvailable() && !isIndexedDbAvailable()) {
+        notify(
+          'Trình duyệt hoặc chế độ ẩn danh không hỗ trợ lưu khóa IndexedDB. Vui lòng tiếp tục dùng mã PIN.'
+        );
         return;
       }
 
       const result = await registerBiometricCredential();
       if (!result.ok) {
         saveBiometricCredentialId(null);
+        await clearBiometricDek();
         const updated: AppLockConfig = {
           ...current,
           biometricEnabled: false,
@@ -1681,17 +1754,77 @@ export default function App() {
         return;
       }
 
-      const updated: AppLockConfig = {
-        ...current,
-        biometricEnabled: true,
-        updatedAt: new Date().toISOString(),
-      };
-      saveStandaloneAppLock(updated);
-      setData((prev) => ({ ...prev, appLock: updated }));
-      notify('Đã bật mở khóa bằng vân tay / sinh trắc học.');
+      if (!isWebCryptoAvailable()) {
+        const updated: AppLockConfig = {
+          ...current,
+          biometricEnabled: true,
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAppLock(updated);
+        setData((prev) => ({ ...prev, appLock: updated }));
+        notify('Đã bật mở khóa bằng vân tay / sinh trắc học.');
+        return;
+      }
+
+      // Require PIN confirmation before persisting the non-extractable DEK into IndexedDB
+      setPinSetupState({ open: true, intent: 'verify_biometric' });
     },
     [data.appLock, notify]
   );
+
+  const handleVerifyBiometric = useCallback(
+    async (ramSession: RamEncryptionSession | null) => {
+      const current = latestDataRef.current.appLock;
+      if (!current?.enabled || !ramSession) {
+        saveBiometricCredentialId(null);
+        await clearBiometricDek();
+        notify('Không thể lưu khóa vân tay lúc này. Vui lòng tiếp tục dùng mã PIN.');
+        return;
+      }
+
+      // Ensure local storage is encrypted as v2 envelope before linking biometric IDB key
+      const nextLock: AppLockConfig = {
+        ...current,
+        encryptionSalt: ramSession.salt,
+        encryptionIterations: ramSession.iterations,
+        biometricEnabled: true,
+        updatedAt: new Date().toISOString(),
+      };
+      const savedIdb = await saveBiometricDek(ramSession.dek);
+      if (!savedIdb) {
+        saveBiometricCredentialId(null);
+        await clearBiometricDek();
+        const fallbackLock: AppLockConfig = {
+          ...current,
+          biometricEnabled: false,
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAppLock(fallbackLock);
+        setData((prev) => ({ ...prev, appLock: fallbackLock }));
+        notify(
+          'Không thể lưu khóa DEK vào IndexedDB (có thể do chế độ ẩn danh). Dữ liệu vẫn an toàn với mã PIN.'
+        );
+        return;
+      }
+
+      const nextData: AppData = {
+        ...latestDataRef.current,
+        appLock: nextLock,
+      };
+      await saveAppDataStrict(nextData, ramSession);
+      ramSessionRef.current = ramSession;
+      latestDataRef.current = nextData;
+      setData(nextData);
+      notify('Đã xác thực PIN và bật mở khóa bằng vân tay an toàn.');
+    },
+    [notify]
+  );
+
+  const handleCancelBiometricVerify = useCallback(() => {
+    if (!latestDataRef.current.appLock?.biometricEnabled) {
+      saveBiometricCredentialId(null);
+    }
+  }, []);
 
   const handleOpenChangeRecovery = useCallback(() => {
     if (isReadOnlyViewer || !data.appLock) return;
@@ -1729,49 +1862,54 @@ export default function App() {
   }, [data.appLock, isReadOnlyViewer, lockAppAndWipeMemory, notify]);
 
   const handleUnlockApp = useCallback(
-    async (ramSession: RamEncryptionSession | null): Promise<boolean> => {
+    async (material: UnlockCryptoMaterial | null): Promise<boolean> => {
       if (isWebCryptoAvailable()) {
-        if (!ramSession) {
+        if (!material) {
           return false;
         }
-        const res = await loadAndDecryptLocalAppData(ramSession.key);
+        const res = await loadAndDecryptLocalAppData(material);
         if (res.status === 'decrypt_failed') {
           wipeRamEncryptionKey();
           return false;
         }
 
         const loadedData = res.data;
-        const needsSaltPatch = Boolean(
-          loadedData.appLock &&
-            (!loadedData.appLock.encryptionSalt || !loadedData.appLock.encryptionIterations)
-        );
-        const patchedLock = loadedData.appLock
+        const activeSession = res.session;
+        let patchedLock = loadedData.appLock
           ? {
               ...loadedData.appLock,
-              encryptionSalt: loadedData.appLock.encryptionSalt || ramSession.salt,
-              encryptionIterations:
-                loadedData.appLock.encryptionIterations || ramSession.iterations,
+              encryptionSalt: activeSession.salt,
+              encryptionIterations: activeSession.iterations,
             }
           : loadedData.appLock;
-        const nextData: AppData = patchedLock
+        let nextData: AppData = patchedLock
           ? { ...loadedData, appLock: patchedLock }
           : loadedData;
 
-        ramSessionRef.current = ramSession;
+        const needsUpgradeSave =
+          res.status === 'migrated_v1' ||
+          res.status === 'migrated_plain' ||
+          (res.status === 'empty' && !isLocalDataEncrypted());
+
+        if (needsUpgradeSave && patchedLock) {
+          if (patchedLock.biometricEnabled) {
+            const savedIdb = await saveBiometricDek(activeSession.dek);
+            if (!savedIdb) {
+              saveBiometricCredentialId(null);
+              await clearBiometricDek();
+              patchedLock = { ...patchedLock, biometricEnabled: false };
+              nextData = { ...nextData, appLock: patchedLock };
+            }
+          }
+          saveStandaloneAppLock(patchedLock);
+          await saveAppDataStrict(nextData, activeSession);
+          skipNextLocalAutosaveRef.current = true;
+        }
+
+        ramSessionRef.current = activeSession;
         hasUnlockedLocalDataRef.current = true;
         isLockedRef.current = false;
         latestDataRef.current = nextData;
-
-        if (
-          res.status === 'migrated_plain' ||
-          needsSaltPatch ||
-          (res.status === 'empty' && !isLocalDataEncrypted())
-        ) {
-          if (nextData.appLock) {
-            saveStandaloneAppLock(nextData.appLock);
-          }
-          await saveAppDataAuto(nextData, ramSession);
-        }
 
         setData(nextData);
         markAppUnlockedForSession();
@@ -1799,6 +1937,8 @@ export default function App() {
 
   const handleRecoverUnlock = useCallback(() => {
     wipeRamEncryptionKey();
+    void clearBiometricDek();
+    saveBiometricCredentialId(null);
     recoveryForceDisableLockRef.current = true;
     const wasEncrypted = isLocalDataEncrypted();
     const baseData = wasEncrypted ? createEmptyAppData() : loadAppData();
@@ -1811,6 +1951,7 @@ export default function App() {
       ? {
           ...prev.appLock,
           enabled: false,
+          biometricEnabled: false,
           updatedAt: new Date().toISOString(),
         }
       : undefined;
@@ -2293,13 +2434,26 @@ export default function App() {
                 }}
                 onClearAllData={async () => {
                   if (isReadOnlyViewer) return;
+                  await clearBiometricDek();
+                  saveBiometricCredentialId(null);
                   const prev = latestDataRef.current;
+                  const nextLock = prev.appLock?.biometricEnabled
+                    ? {
+                        ...prev.appLock,
+                        biometricEnabled: false,
+                        updatedAt: new Date().toISOString(),
+                      }
+                    : prev.appLock;
+                  if (nextLock) {
+                    saveStandaloneAppLock(nextLock);
+                  }
                   const nextData: AppData = {
                     ...prev,
                     schools: [],
                     courses: [],
                     sessions: [],
                     academicYears: [],
+                    ...(nextLock ? { appLock: nextLock } : {}),
                   };
                   void saveAppDataAuto(nextData, ramSessionRef.current);
                   setData(nextData);
@@ -2543,6 +2697,8 @@ export default function App() {
             onClose={() => setPinSetupState((s) => ({ ...s, open: false }))}
             onSaveConfig={handleSaveAppLock}
             onVerifyEnable={handleVerifyEnableAppLock}
+            onVerifyBiometric={handleVerifyBiometric}
+            onCancelBiometricVerify={handleCancelBiometricVerify}
             onNotify={notify}
           />
         </>
