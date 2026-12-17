@@ -19,6 +19,7 @@ interface SessionTableProps {
   onSelectSession: (session: TeachingSession) => void;
   onToggleSessionStatus?: (session: TeachingSession) => void;
   showEmptyRowLabel?: string; // e.g., "Trống" for empty days in Week View
+  readOnly?: boolean;
 }
 
 export const SessionTable: React.FC<SessionTableProps> = ({
@@ -30,6 +31,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
   onSelectSession,
   onToggleSessionStatus,
   showEmptyRowLabel = '',
+  readOnly = false,
 }) => {
   const todayISO = getTodayISO();
   const nowMinutes = getCurrentMinutes();
@@ -340,15 +342,30 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                   {/* Col 4: Tình trạng (Course Detail 4-column mode) */}
                   {showStatusColumn && (
                     <td
-                      onClick={isOff ? () => onSelectSession(ses) : undefined}
+                      onClick={isOff || readOnly ? () => onSelectSession(ses) : undefined}
                       className={`py-1.5 pl-1 pr-2.5 align-middle text-right ${rowBorderClass} ${
-                        isOff ? 'cursor-pointer' : ''
+                        isOff || readOnly ? 'cursor-pointer' : ''
                       }`}
                     >
                       {isOff ? (
                         <span className="inline-block py-2 text-[11px] font-medium text-slate-400 dark:text-[#A1A1AA]/70 line-through opacity-75 whitespace-nowrap">
                           Đã nghỉ
                         </span>
+                      ) : readOnly ? (
+                        <div className="inline-flex min-h-[38px] w-full items-center justify-end">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] leading-none whitespace-nowrap border ${
+                              isTaught
+                                ? 'font-semibold bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                                : 'font-medium bg-slate-100 text-slate-600 border-slate-200/80 dark:bg-[#3A3A3C] dark:text-[#A1A1AA] dark:border-[#3F3F42]'
+                            }`}
+                          >
+                            {isTaught && (
+                              <Check className="h-3 w-3 shrink-0 stroke-[2.5]" aria-hidden="true" />
+                            )}
+                            <span>{isTaught ? 'Đã dạy' : 'Chưa dạy'}</span>
+                          </span>
+                        </div>
                       ) : (
                         <button
                           type="button"

@@ -38,6 +38,7 @@ interface ScheduleTabProps {
   onOpenQuickAdd: (prefillDate?: string) => void;
   onOpenCreateCourse: () => void;
   onOpenSettings: () => void;
+  readOnly?: boolean;
 }
 
 const WEEKDAY_HEADERS = [1, 2, 3, 4, 5, 6, 0];
@@ -59,6 +60,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   onOpenQuickAdd,
   onOpenCreateCourse,
   onOpenSettings,
+  readOnly = false,
 }) => {
   const todayISO = getTodayISO();
   const currentMins = getCurrentMinutes();
@@ -166,18 +168,30 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onOpenQuickAdd(mode === 'month' ? selectedDate : todayISO)}
-          className="glass-panel inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors whitespace-nowrap cursor-pointer"
-        >
-          <Plus className="h-4 w-4" />
-          Thêm buổi
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => onOpenQuickAdd(mode === 'month' ? selectedDate : todayISO)}
+            className="glass-panel inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-white/95 dark:hover:bg-[#3A3A3C]/85 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            Thêm buổi
+          </button>
+        )}
       </div>
 
       {courses.length === 0 && sessions.length === 0 ? (
-        schools.length === 0 || availableAcademicYears.length === 0 ? (
+        readOnly ? (
+          <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-2">
+            <CalendarDays className="mx-auto h-8 w-8 text-slate-300 dark:text-[#A1A1AA]/70" />
+            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+              Chưa có lịch giảng dạy nào
+            </p>
+            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+              Lịch chia sẻ từ chủ sở hữu hiện đang trống hoặc chưa có buổi dạy nào được tạo.
+            </p>
+          </div>
+        ) : schools.length === 0 || availableAcademicYears.length === 0 ? (
           <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
             <CalendarDays className="mx-auto h-8 w-8 text-slate-300 dark:text-[#A1A1AA]/70" />
             <div className="space-y-1">
@@ -419,12 +433,20 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                                     e.stopPropagation();
                                     onSelectSession(ses);
                                   }}
-                                  aria-label={`Chỉnh sửa buổi dạy ${ses.classCode} — ${ses.courseName}`}
+                                  aria-label={
+                                    readOnly
+                                      ? `Xem chi tiết buổi dạy ${ses.classCode} — ${ses.courseName}`
+                                      : `Chỉnh sửa buổi dạy ${ses.classCode} — ${ses.courseName}`
+                                  }
                                   className={`h-[20px] sm:h-[22px] w-full rounded px-0.5 flex items-center justify-center text-center text-[10.5px] sm:text-[11.5px] font-semibold leading-none tracking-tight cursor-pointer transition-all hover:brightness-95 dark:hover:brightness-110 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${getShiftBadgeClass(
                                     ses.shift,
                                     ses.status === 'off'
                                   )} ${!cell.inCurrentMonth ? 'opacity-50' : ''}`}
-                                  title={`Chạm để sửa: ${ses.classCode} — ${ses.courseName}`}
+                                  title={
+                                    readOnly
+                                      ? `Chạm để xem: ${ses.classCode} — ${ses.courseName}`
+                                      : `Chạm để sửa: ${ses.classCode} — ${ses.courseName}`
+                                  }
                                 >
                                   <span className="truncate w-full">
                                     {ses.classCode || ses.courseName.slice(0, 6)}
@@ -476,14 +498,16 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 <p className="mt-2 text-xs font-medium text-slate-600 dark:text-[#A1A1AA]">
                   Không có buổi dạy nào trong ngày này
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onOpenQuickAdd(selectedDate)}
-                  className="mt-3 inline-flex min-h-[38px] items-center gap-1 rounded-lg px-3 text-xs font-semibold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Thêm buổi lẻ vào {formatShortDate(selectedDate)}
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenQuickAdd(selectedDate)}
+                    className="mt-3 inline-flex min-h-[38px] items-center gap-1 rounded-lg px-3 text-xs font-semibold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-[#3A3A3C] transition-colors cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Thêm buổi lẻ vào {formatShortDate(selectedDate)}
+                  </button>
+                )}
               </div>
             )}
           </section>

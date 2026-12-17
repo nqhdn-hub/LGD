@@ -31,6 +31,7 @@ interface StatsTabProps {
   onOpenCourseDetail?: (courseId: string) => void;
   onOpenCreateCourse?: () => void;
   onOpenSettings?: () => void;
+  readOnly?: boolean;
 }
 
 export const StatsTab: React.FC<StatsTabProps> = ({
@@ -45,6 +46,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   onOpenCourseDetail,
   onOpenCreateCourse,
   onOpenSettings,
+  readOnly = false,
 }) => {
   const todayISO = getTodayISO();
   const nowMinutes = getCurrentMinutes();
@@ -467,7 +469,16 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           )}
 
           {/* Clean Empty Notice */}
-          {schools.length === 0 || availableAcademicYears.length === 0 ? (
+          {readOnly ? (
+            <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-10 text-center space-y-1">
+              <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+                Chưa có dữ liệu thống kê
+              </p>
+              <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+                Chủ sở hữu lịch hiện chưa có dữ liệu môn học hoặc buổi dạy để thống kê.
+              </p>
+            </div>
+          ) : schools.length === 0 || availableAcademicYears.length === 0 ? (
             <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-10 text-center space-y-3">
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">

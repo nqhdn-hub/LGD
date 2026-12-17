@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   CalendarDays,
+  Eye,
   Lock,
   Moon,
   Settings,
@@ -37,6 +38,7 @@ import {
 } from './utils/scheduleEngine';
 import { type User } from 'firebase/auth';
 import {
+  createEmptyAppData,
   hasStoredLocalData,
   loadAppData,
   saveAppData,
@@ -44,9 +46,23 @@ import {
 } from './utils/storage';
 import { isFirebaseConfigured } from './firebase';
 import {
+  getNormalizedOwnerEmail,
+  getStaticViewerEmails,
+  isOwnerUser,
+  isStaticViewerEmail,
+  normalizeEmail,
+  OWNER_EMAIL,
+} from './config/sharing';
+import {
+  addSharedViewer,
   computeAppDataHash,
+  fetchOwnerScheduleReadOnly,
   formatFirestoreErrorMessage,
+  listSharedViewers,
+  publishSharedOwnerRecord,
   pushUserScheduleDoc,
+  removeSharedViewer,
+  resolveViewerAccess,
   signInWithGooglePopup,
   signOutGoogle,
   subscribeAuthState,
@@ -98,12 +114,33 @@ export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(() => isFirebaseConfigured);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [accessMode, setAccessMode] = useState<
+    'local' | 'checking' | 'owner' | 'viewer' | 'personal'
+  >('local');
+  const [viewerOwnerUid, setViewerOwnerUid] = useState<string | null>(null);
+  const [viewerData, setViewerData] = useState<AppData | null>(null);
+  const [sharedViewerEmails, setSharedViewerEmails] = useState<string[]>(() =>
+    getStaticViewerEmails()
+  );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('schedule');
   const [calendarMode, setCalendarMode] = useState<CalendarMode>('week');
   const suppressAutoLockRef = React.useRef(false);
+
+  const isReadOnlyViewer = accessMode === 'viewer';
+  const isOwnerSession = accessMode === 'owner';
+
+  const activeData = useMemo<AppData>(() => {
+    if (accessMode === 'viewer') {
+      return viewerData ?? createEmptyAppData();
+    }
+    if (accessMode === 'checking') {
+      return createEmptyAppData();
+    }
+    return data;
+  }, [accessMode, viewerData, data]);
 
   const clientIdRef = React.useRef<string>(createId('client'));
   const latestDataRef = React.useRef<AppData>(data);
@@ -176,20 +213,128 @@ export default function App() {
     const unsubscribe = subscribeAuthState((user) => {
       setAuthUser(user);
       setAuthLoading(false);
+      lastCloudHashRef.current = null;
+      setSyncError(null);
+      setLastSyncedAt(null);
       if (!user) {
-        lastCloudHashRef.current = null;
-        setSyncError(null);
-        setLastSyncedAt(null);
+        setAccessMode('local');
+        setViewerOwnerUid(null);
+        setViewerData(null);
+        setSharedViewerEmails(getStaticViewerEmails());
         setIsSyncing(false);
+      } else if (isOwnerUser(user)) {
+        setAccessMode('owner');
+        setViewerOwnerUid(null);
+        setViewerData(null);
+      } else {
+        setAccessMode('checking');
+        setViewerOwnerUid(null);
+        setViewerData(null);
       }
     });
     return unsubscribe;
   }, []);
 
-  // Subscribe to real-time Firestore updates for signed-in user (users/{uid}/data/lgd_state)
+  // Resolve owner / viewer / personal access whenever signed-in user changes
+  useEffect(() => {
+    if (!isFirebaseConfigured || !authUser) return;
+    let cancelled = false;
+
+    if (isOwnerUser(authUser)) {
+      const ownerEmail = normalizeEmail(authUser.email) || getNormalizedOwnerEmail();
+      publishSharedOwnerRecord(authUser.uid, ownerEmail).catch(() => {});
+      listSharedViewers(getNormalizedOwnerEmail())
+        .then((dynamicList) => {
+          if (cancelled) return;
+          const merged = Array.from(
+            new Set([...getStaticViewerEmails(), ...dynamicList])
+          ).sort((a, b) => a.localeCompare(b));
+          setSharedViewerEmails(merged);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setIsSyncing(true);
+    resolveViewerAccess(authUser)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.isViewer) {
+          setAccessMode('viewer');
+          setViewerOwnerUid(res.ownerUid);
+          if (!res.ownerUid) {
+            setIsSyncing(false);
+            setSyncError(
+              `Không tìm thấy dữ liệu lịch của ${OWNER_EMAIL}. Chủ sở hữu cần đăng nhập đồng bộ ít nhất 1 lần hoặc cấu hình OWNER_UID.`
+            );
+          }
+        } else {
+          setAccessMode('personal');
+          setViewerOwnerUid(null);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setAccessMode('personal');
+        setViewerOwnerUid(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
+
+  // Subscribe to real-time Firestore updates:
+  // - Owner / Personal: bidirectional sync on users/{authUser.uid}/data/lgd_state
+  // - Authorized Viewer: read-only subscription to users/{viewerOwnerUid}/data/lgd_state
   useEffect(() => {
     const uid = authUser?.uid;
     if (!isFirebaseConfigured || !uid) return;
+    if (accessMode === 'checking' || accessMode === 'local') return;
+
+    if (accessMode === 'viewer') {
+      if (!viewerOwnerUid) return;
+
+      lastCloudHashRef.current = null;
+      setSyncError(null);
+      setIsSyncing(true);
+
+      const unsubscribe = subscribeUserScheduleDoc(
+        viewerOwnerUid,
+        {
+          onRemoteData: (remoteData, remoteHash, syncedAt) => {
+            setSyncError(null);
+            setIsSyncing(false);
+            setLastSyncedAt(syncedAt);
+            lastCloudHashRef.current = remoteHash;
+            setViewerData(remoteData);
+          },
+          onSyncedAt: (syncedAt) => {
+            setSyncError(null);
+            setIsSyncing(false);
+            setLastSyncedAt(syncedAt);
+          },
+          onServerDocMissing: () => {
+            setIsSyncing(false);
+            setViewerData(createEmptyAppData());
+            setSyncError(`Chủ sở hữu (${OWNER_EMAIL}) chưa đồng bộ lịch lên Google Cloud.`);
+          },
+          onError: (message, code) => {
+            setIsSyncing(false);
+            if (code !== 'unavailable') {
+              setSyncError(message);
+            }
+          },
+        },
+        { readOnly: true }
+      );
+
+      return () => {
+        unsubscribe();
+      };
+    }
 
     lastCloudHashRef.current = null;
     setSyncError(null);
@@ -263,14 +408,22 @@ export default function App() {
     return () => {
       unsubscribe();
     };
-  }, [authUser?.uid, notify]);
+  }, [authUser?.uid, accessMode, viewerOwnerUid, notify]);
 
-  // Persist app data locally on every change (offline-first) and debounce-sync when signed in
+  // Persist app data locally on every change (offline-first) and debounce-sync when signed in as owner/personal
   useEffect(() => {
     saveAppData(data);
 
     const uid = authUser?.uid;
-    if (!isFirebaseConfigured || !uid) return;
+    if (
+      !isFirebaseConfigured ||
+      !uid ||
+      accessMode === 'viewer' ||
+      accessMode === 'checking' ||
+      accessMode === 'local'
+    ) {
+      return;
+    }
     const currentHash = computeAppDataHash(data);
     if (lastCloudHashRef.current === null || lastCloudHashRef.current === currentHash) {
       return;
@@ -295,7 +448,7 @@ export default function App() {
     }, 350);
 
     return () => window.clearTimeout(timer);
-  }, [data, authUser?.uid]);
+  }, [data, authUser?.uid, accessMode]);
 
   const handleGoogleSignIn = useCallback(async () => {
     if (authBusy) return;
@@ -324,6 +477,9 @@ export default function App() {
     try {
       await signOutGoogle();
       lastCloudHashRef.current = null;
+      setAccessMode('local');
+      setViewerOwnerUid(null);
+      setViewerData(null);
       setLastSyncedAt(null);
       setSyncError(null);
       notify('Đã đăng xuất Google. Dữ liệu cục bộ vẫn được giữ an toàn trên máy.');
@@ -336,7 +492,35 @@ export default function App() {
 
   const handleSyncNow = useCallback(async () => {
     const uid = authUser?.uid;
-    if (!uid || isSyncing) return;
+    if (!uid || isSyncing || accessMode === 'checking') return;
+
+    if (accessMode === 'viewer') {
+      if (!viewerOwnerUid) {
+        notify('Chưa xác định được tài khoản chủ sở hữu lịch.');
+        return;
+      }
+      setIsSyncing(true);
+      setSyncError(null);
+      try {
+        const res = await fetchOwnerScheduleReadOnly(viewerOwnerUid);
+        setLastSyncedAt(res.syncedAt);
+        lastCloudHashRef.current = res.hash;
+        setViewerData(res.data ?? createEmptyAppData());
+        notify('Đã làm mới lịch mới nhất từ chủ sở hữu.');
+      } catch (err) {
+        const { code, message } = formatFirestoreErrorMessage(err);
+        if (code === 'unavailable') {
+          notify('Đang ngoại tuyến — chưa thể tải lịch mới nhất.');
+        } else {
+          setSyncError(message);
+          notify(message);
+        }
+      } finally {
+        setIsSyncing(false);
+      }
+      return;
+    }
+
     setIsSyncing(true);
     setSyncError(null);
     try {
@@ -374,7 +558,63 @@ export default function App() {
     } finally {
       setIsSyncing(false);
     }
-  }, [authUser?.uid, isSyncing, notify]);
+  }, [authUser?.uid, accessMode, viewerOwnerUid, isSyncing, notify]);
+
+  const handleAddViewerEmail = useCallback(
+    async (rawEmail: string): Promise<boolean> => {
+      if (!isOwnerSession || !authUser?.uid) {
+        notify('Chỉ chủ sở hữu mới có quyền thêm người xem.');
+        return false;
+      }
+      const clean = normalizeEmail(rawEmail);
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(clean)) {
+        notify('Email Google không hợp lệ.');
+        return false;
+      }
+      if (clean === getNormalizedOwnerEmail()) {
+        notify('Đây là tài khoản chủ sở hữu chính.');
+        return false;
+      }
+      if (sharedViewerEmails.includes(clean)) {
+        notify('Email này đã nằm trong danh sách được chia sẻ.');
+        return false;
+      }
+      try {
+        await addSharedViewer(getNormalizedOwnerEmail(), authUser.uid, clean);
+        setSharedViewerEmails((prev) =>
+          Array.from(new Set([...prev, clean])).sort((a, b) => a.localeCompare(b))
+        );
+        notify(`Đã cấp quyền chỉ xem cho ${clean}.`);
+        return true;
+      } catch (err) {
+        const { message } = formatFirestoreErrorMessage(err);
+        notify(message);
+        return false;
+      }
+    },
+    [isOwnerSession, authUser?.uid, sharedViewerEmails, notify]
+  );
+
+  const handleRemoveViewerEmail = useCallback(
+    async (email: string) => {
+      if (!isOwnerSession || !authUser?.uid) return;
+      const clean = normalizeEmail(email);
+      if (isStaticViewerEmail(clean)) {
+        notify('Email cấu hình cố định trong VIEWER_EMAILS cần xóa trực tiếp trong mã nguồn.');
+        return;
+      }
+      try {
+        await removeSharedViewer(getNormalizedOwnerEmail(), clean);
+        setSharedViewerEmails((prev) => prev.filter((item) => item !== clean));
+        notify(`Đã thu hồi quyền xem của ${clean}.`);
+      } catch (err) {
+        const { message } = formatFirestoreErrorMessage(err);
+        notify(message);
+      }
+    },
+    [isOwnerSession, authUser?.uid, notify]
+  );
 
   // Auto-lock when leaving app / switching tabs or reloading (if enabled)
   useEffect(() => {
@@ -405,8 +645,9 @@ export default function App() {
     };
   }, [data.appLock]);
 
-  // Morning schedule reminder: sync state to Service Worker + run foreground/wakeup checks
+  // Morning schedule reminder: sync state to Service Worker + run foreground/wakeup checks (only for device owner, never viewer)
   useEffect(() => {
+    if (isReadOnlyViewer) return;
     const reminder = data.reminder ?? DEFAULT_REMINDER_SETTINGS;
     void syncReminderStateToServiceWorker(reminder, data.schools, data.sessions);
 
@@ -442,7 +683,7 @@ export default function App() {
       window.removeEventListener('focus', onFocus);
       sw?.removeEventListener('message', onSwMessage);
     };
-  }, [data.reminder, data.schools, data.sessions]);
+  }, [isReadOnlyViewer, data.reminder, data.schools, data.sessions]);
 
   // Sheets / Modals state
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
@@ -464,41 +705,62 @@ export default function App() {
     afterRecoveryUnlock?: boolean;
   }>({ open: false, intent: 'setup' });
 
+  // Close any open edit sheets when switching into read-only viewer mode
+  useEffect(() => {
+    if (!isReadOnlyViewer) return;
+    setOffMakeupSessionId(null);
+    setCourseFormOpen(false);
+    setEditingCourse(null);
+    setDuplicateCourse(null);
+    setRescheduleCourse(null);
+    setStandaloneOpen(false);
+    setPendingConflict(null);
+    setPinSetupState((s) => ({ ...s, open: false }));
+  }, [isReadOnlyViewer]);
+
   const editingSession = useMemo(
-    () => (editingSessionId ? data.sessions.find((s) => s.id === editingSessionId) ?? null : null),
-    [editingSessionId, data.sessions]
+    () =>
+      editingSessionId
+        ? activeData.sessions.find((s) => s.id === editingSessionId) ?? null
+        : null,
+    [editingSessionId, activeData.sessions]
   );
 
   const editingSessionCourse = useMemo(
     () =>
       editingSession?.courseId
-        ? data.courses.find((c) => c.id === editingSession.courseId)
+        ? activeData.courses.find((c) => c.id === editingSession.courseId)
         : undefined,
-    [editingSession, data.courses]
+    [editingSession, activeData.courses]
   );
 
   const editingSessionSchool = useMemo(
-    () => (editingSession ? data.schools.find((s) => s.id === editingSession.schoolId) : undefined),
-    [editingSession, data.schools]
+    () =>
+      editingSession
+        ? activeData.schools.find((s) => s.id === editingSession.schoolId)
+        : undefined,
+    [editingSession, activeData.schools]
   );
 
   const offMakeupSession = useMemo(
     () =>
-      offMakeupSessionId ? data.sessions.find((s) => s.id === offMakeupSessionId) ?? null : null,
-    [offMakeupSessionId, data.sessions]
+      offMakeupSessionId
+        ? activeData.sessions.find((s) => s.id === offMakeupSessionId) ?? null
+        : null,
+    [offMakeupSessionId, activeData.sessions]
   );
 
   const offMakeupCourse = useMemo(
     () =>
       offMakeupSession?.courseId
-        ? data.courses.find((c) => c.id === offMakeupSession.courseId)
+        ? activeData.courses.find((c) => c.id === offMakeupSession.courseId)
         : undefined,
-    [offMakeupSession, data.courses]
+    [offMakeupSession, activeData.courses]
   );
 
   const availableAcademicYears = useMemo(
-    () => mergeAcademicYears(data.academicYears, data.courses, data.sessions),
-    [data.academicYears, data.courses, data.sessions]
+    () => mergeAcademicYears(activeData.academicYears, activeData.courses, activeData.sessions),
+    [activeData.academicYears, activeData.courses, activeData.sessions]
   );
 
   useEffect(() => {
@@ -531,6 +793,7 @@ export default function App() {
 
   const handleAddAcademicYear = useCallback(
     (rawYear: string) => {
+      if (isReadOnlyViewer) return;
       const formatted = parseAcademicYearInput(rawYear);
       if (!formatted) return;
       setData((prev) => {
@@ -544,11 +807,12 @@ export default function App() {
         };
       });
     },
-    []
+    [isReadOnlyViewer]
   );
 
   const handleDeleteAcademicYear = useCallback(
     (year: string) => {
+      if (isReadOnlyViewer) return;
       let fallbackYear = 'all';
       setData((prev) => {
         const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
@@ -564,7 +828,7 @@ export default function App() {
       setCourseYearFilter((prev) => (prev === year ? fallbackYear : prev));
       setStatYear((prev) => (prev === year ? fallbackYear : prev));
     },
-    [currentSystemTerm.academicYear]
+    [isReadOnlyViewer, currentSystemTerm.academicYear]
   );
 
   // Course CRUD handlers
@@ -588,6 +852,7 @@ export default function App() {
 
   const handleCreateCourse = useCallback(
     (course: Course): boolean => {
+      if (isReadOnlyViewer) return false;
       const generated = generateSessions(
         course,
         course.startDate,
@@ -610,11 +875,12 @@ export default function App() {
       commitCreateCourse(course, generated);
       return true;
     },
-    [data.sessions, commitCreateCourse]
+    [isReadOnlyViewer, data.sessions, commitCreateCourse]
   );
 
   const handleEditCourseMeta = useCallback(
     (updatedCourse: Course) => {
+      if (isReadOnlyViewer) return;
       setData((prev) => {
         const nextCourses = prev.courses.map((c) =>
           c.id === updatedCourse.id ? updatedCourse : c
@@ -642,11 +908,12 @@ export default function App() {
       });
       notify('Đã cập nhật thông tin môn học.');
     },
-    [notify]
+    [isReadOnlyViewer, notify]
   );
 
   const handleDeleteCourse = useCallback(
     (courseId: string) => {
+      if (isReadOnlyViewer) return;
       setData((prev) => ({
         ...prev,
         courses: prev.courses.filter((c) => c.id !== courseId),
@@ -654,7 +921,7 @@ export default function App() {
       }));
       notify('Đã xóa môn học.');
     },
-    [notify]
+    [isReadOnlyViewer, notify]
   );
 
   const commitRescheduleCourse = useCallback(
@@ -681,6 +948,7 @@ export default function App() {
 
   const handleRescheduleCourse = useCallback(
     (courseId: string, effectiveDate: string, newSlots: WeeklySlot[]): boolean => {
+      if (isReadOnlyViewer) return false;
       const course = data.courses.find((c) => c.id === courseId);
       if (!course) return true;
       const oldIds = new Set(data.sessions.map((s) => s.id));
@@ -710,7 +978,7 @@ export default function App() {
       commitRescheduleCourse(courseId, effectiveDate, newSlots);
       return true;
     },
-    [data.courses, data.sessions, commitRescheduleCourse]
+    [isReadOnlyViewer, data.courses, data.sessions, commitRescheduleCourse]
   );
 
   // Session CRUD handlers
@@ -739,6 +1007,7 @@ export default function App() {
 
   const handleSaveSession = useCallback(
     (updated: TeachingSession, rebalanceCourse: boolean): boolean => {
+      if (isReadOnlyViewer) return false;
       if (updated.status !== 'off') {
         const conflicts = detectConflicts([updated], data.sessions, new Set([updated.id]));
         if (conflicts.length > 0) {
@@ -755,7 +1024,7 @@ export default function App() {
       commitSaveSession(updated, rebalanceCourse);
       return true;
     },
-    [data.sessions, commitSaveSession]
+    [isReadOnlyViewer, data.sessions, commitSaveSession]
   );
 
   const commitCreateStandalone = useCallback(
@@ -775,6 +1044,7 @@ export default function App() {
 
   const handleCreateStandalone = useCallback(
     (session: TeachingSession): boolean => {
+      if (isReadOnlyViewer) return false;
       const conflicts = detectConflicts([session], data.sessions);
       if (conflicts.length > 0) {
         setPendingConflict({
@@ -789,7 +1059,7 @@ export default function App() {
       commitCreateStandalone(session);
       return true;
     },
-    [data.sessions, commitCreateStandalone]
+    [isReadOnlyViewer, data.sessions, commitCreateStandalone]
   );
 
   const commitMarkOffWithMakeup = useCallback(
@@ -820,6 +1090,7 @@ export default function App() {
 
   const handleMarkOffWithMakeup = useCallback(
     (sessionId: string, customMakeup?: CustomMakeupOption): boolean => {
+      if (isReadOnlyViewer) return false;
       const target = data.sessions.find((s) => s.id === sessionId);
       if (!target) return true;
       const course = target.courseId
@@ -847,11 +1118,12 @@ export default function App() {
       commitMarkOffWithMakeup(sessionId, customMakeup);
       return true;
     },
-    [data.sessions, data.courses, commitMarkOffWithMakeup]
+    [isReadOnlyViewer, data.sessions, data.courses, commitMarkOffWithMakeup]
   );
 
   const handleRestoreOff = useCallback(
     (sessionId: string) => {
+      if (isReadOnlyViewer) return;
       setData((prev) => {
         const target = prev.sessions.find((s) => s.id === sessionId);
         const course = target?.courseId
@@ -864,11 +1136,12 @@ export default function App() {
       });
       notify('Đã khôi phục buổi dạy.');
     },
-    [notify]
+    [isReadOnlyViewer, notify]
   );
 
   const handleToggleSessionStatus = useCallback(
     (session: TeachingSession) => {
+      if (isReadOnlyViewer) return;
       if (session.status === 'off') return;
       const toggled = toggleSessionTaughtStatus(session);
       setData((prev) => ({
@@ -883,11 +1156,12 @@ export default function App() {
           : 'Đã chuyển về chưa dạy.'
       );
     },
-    [notify]
+    [isReadOnlyViewer, notify]
   );
 
   const handleDeleteSession = useCallback(
     (sessionId: string) => {
+      if (isReadOnlyViewer) return;
       setData((prev) => {
         const target = prev.sessions.find((s) => s.id === sessionId);
         const remaining = prev.sessions.filter((s) => s.id !== sessionId);
@@ -903,30 +1177,42 @@ export default function App() {
       });
       notify('Đã xóa buổi dạy.');
     },
-    [notify]
+    [isReadOnlyViewer, notify]
   );
 
   // School CRUD handlers
-  const handleAddSchool = useCallback((name: string, color: string) => {
-    setData((prev) => ({
-      ...prev,
-      schools: [...prev.schools, { id: createId('school'), name, color }],
-    }));
-  }, []);
+  const handleAddSchool = useCallback(
+    (name: string, color: string) => {
+      if (isReadOnlyViewer) return;
+      setData((prev) => ({
+        ...prev,
+        schools: [...prev.schools, { id: createId('school'), name, color }],
+      }));
+    },
+    [isReadOnlyViewer]
+  );
 
-  const handleUpdateSchool = useCallback((id: string, name: string, color: string) => {
-    setData((prev) => ({
-      ...prev,
-      schools: prev.schools.map((s) => (s.id === id ? { ...s, name, color } : s)),
-    }));
-  }, []);
+  const handleUpdateSchool = useCallback(
+    (id: string, name: string, color: string) => {
+      if (isReadOnlyViewer) return;
+      setData((prev) => ({
+        ...prev,
+        schools: prev.schools.map((s) => (s.id === id ? { ...s, name, color } : s)),
+      }));
+    },
+    [isReadOnlyViewer]
+  );
 
-  const handleDeleteSchool = useCallback((id: string) => {
-    setData((prev) => ({
-      ...prev,
-      schools: prev.schools.filter((s) => s.id !== id),
-    }));
-  }, []);
+  const handleDeleteSchool = useCallback(
+    (id: string) => {
+      if (isReadOnlyViewer) return;
+      setData((prev) => ({
+        ...prev,
+        schools: prev.schools.filter((s) => s.id !== id),
+      }));
+    },
+    [isReadOnlyViewer]
+  );
 
   // App Lock handlers
   const handleSaveAppLock = useCallback((nextLock: AppLockConfig) => {
@@ -1054,6 +1340,10 @@ export default function App() {
       setIsLocked(true);
       return;
     }
+    if (isReadOnlyViewer) {
+      notify('Đang ở chế độ chỉ xem (lịch được chia sẻ).');
+      return;
+    }
     setActiveTab('settings');
     notify(
       data.appLock
@@ -1065,7 +1355,7 @@ export default function App() {
         .getElementById('security-app-lock')
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
-  }, [data.appLock, notify]);
+  }, [data.appLock, isReadOnlyViewer, notify]);
 
   const handleUnlockApp = useCallback(() => {
     markAppUnlockedForSession();
@@ -1195,10 +1485,18 @@ export default function App() {
 
       {/* Compact Sticky Frosted Glass Top Header */}
       <header className="sticky top-0 z-30 h-14 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
-        <div className="mx-auto flex h-full max-w-5xl items-center justify-between px-4 sm:px-6">
-          <h1 className="flex items-center min-w-0 text-[17px] font-bold leading-none tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap">
-            Lịch giảng dạy
-          </h1>
+        <div className="mx-auto flex h-full max-w-5xl items-center justify-between gap-2 px-4 sm:px-6">
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="flex items-center min-w-0 text-[17px] font-bold leading-none tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap truncate">
+              Lịch giảng dạy
+            </h1>
+            {isReadOnlyViewer && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/15 px-2 py-1 text-[11px] font-semibold leading-none text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
+                Chế độ chỉ xem
+              </span>
+            )}
+          </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -1224,189 +1522,242 @@ export default function App() {
 
       {/* Main Content */}
       <main className="relative z-10 mx-auto max-w-5xl px-4 sm:px-6 pt-4 pb-28">
-        {activeTab === 'schedule' && (
-          <ScheduleTab
-            mode={calendarMode}
-            onModeChange={setCalendarMode}
-            weekStart={weekStart}
-            onWeekStartChange={setWeekStart}
-            monthKey={monthKey}
-            onMonthKeyChange={setMonthKey}
-            selectedDate={selectedDate}
-            onSelectedDateChange={setSelectedDate}
-            schools={data.schools}
-            courses={data.courses}
-            sessions={data.sessions}
-            availableAcademicYears={availableAcademicYears}
-            onSelectSession={(ses) => setEditingSessionId(ses.id)}
-            onOpenQuickAdd={(prefillDate) => {
-              setStandalonePrefillDate(prefillDate);
-              setStandaloneOpen(true);
-            }}
-            onOpenCreateCourse={() => {
-              setEditingCourse(null);
-              setDuplicateCourse(null);
-              setCourseFormOpen(true);
-            }}
-            onOpenSettings={handleOpenSettings}
-          />
-        )}
+        {accessMode === 'checking' ? (
+          <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-5 py-12 text-center">
+            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+              Đang kiểm tra quyền truy cập lịch...
+            </p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-[#A1A1AA]">
+              Vui lòng chờ trong giây lát.
+            </p>
+          </div>
+        ) : (
+          <>
+            {activeTab === 'schedule' && (
+              <ScheduleTab
+                mode={calendarMode}
+                onModeChange={setCalendarMode}
+                weekStart={weekStart}
+                onWeekStartChange={setWeekStart}
+                monthKey={monthKey}
+                onMonthKeyChange={setMonthKey}
+                selectedDate={selectedDate}
+                onSelectedDateChange={setSelectedDate}
+                schools={activeData.schools}
+                courses={activeData.courses}
+                sessions={activeData.sessions}
+                availableAcademicYears={availableAcademicYears}
+                onSelectSession={(ses) => setEditingSessionId(ses.id)}
+                onOpenQuickAdd={(prefillDate) => {
+                  if (isReadOnlyViewer) return;
+                  setStandalonePrefillDate(prefillDate);
+                  setStandaloneOpen(true);
+                }}
+                onOpenCreateCourse={() => {
+                  if (isReadOnlyViewer) return;
+                  setEditingCourse(null);
+                  setDuplicateCourse(null);
+                  setCourseFormOpen(true);
+                }}
+                onOpenSettings={handleOpenSettings}
+                readOnly={isReadOnlyViewer}
+              />
+            )}
 
-        {activeTab === 'courses' && (
-          <CoursesTab
-            schools={data.schools}
-            courses={data.courses}
-            sessions={data.sessions}
-            availableAcademicYears={availableAcademicYears}
-            yearFilter={courseYearFilter}
-            onYearFilterChange={setCourseYearFilter}
-            semesterFilter={courseSemesterFilter}
-            onSemesterFilterChange={setCourseSemesterFilter}
-            selectedCourseId={selectedCourseId}
-            onSelectCourseId={setSelectedCourseId}
-            onSelectSession={(ses) => setEditingSessionId(ses.id)}
-            onToggleSessionStatus={handleToggleSessionStatus}
-            onOpenCreateCourse={() => {
-              setEditingCourse(null);
-              setDuplicateCourse(null);
-              setCourseFormOpen(true);
-            }}
-            onOpenCreateStandalone={() => {
-              setStandalonePrefillDate(todayISO);
-              setStandaloneOpen(true);
-            }}
-            onOpenEditCourse={(course) => {
-              setDuplicateCourse(null);
-              setEditingCourse(course);
-              setCourseFormOpen(true);
-            }}
-            onOpenDuplicateCourse={(course) => {
-              setEditingCourse(null);
-              setDuplicateCourse(course);
-              setCourseFormOpen(true);
-            }}
-            onOpenRescheduleCourse={(course) => setRescheduleCourse(course)}
-            onDeleteCourse={handleDeleteCourse}
-            onOpenSettings={handleOpenSettings}
-          />
-        )}
+            {activeTab === 'courses' && (
+              <CoursesTab
+                schools={activeData.schools}
+                courses={activeData.courses}
+                sessions={activeData.sessions}
+                availableAcademicYears={availableAcademicYears}
+                yearFilter={courseYearFilter}
+                onYearFilterChange={setCourseYearFilter}
+                semesterFilter={courseSemesterFilter}
+                onSemesterFilterChange={setCourseSemesterFilter}
+                selectedCourseId={selectedCourseId}
+                onSelectCourseId={setSelectedCourseId}
+                onSelectSession={(ses) => setEditingSessionId(ses.id)}
+                onToggleSessionStatus={handleToggleSessionStatus}
+                onOpenCreateCourse={() => {
+                  if (isReadOnlyViewer) return;
+                  setEditingCourse(null);
+                  setDuplicateCourse(null);
+                  setCourseFormOpen(true);
+                }}
+                onOpenCreateStandalone={() => {
+                  if (isReadOnlyViewer) return;
+                  setStandalonePrefillDate(todayISO);
+                  setStandaloneOpen(true);
+                }}
+                onOpenEditCourse={(course) => {
+                  if (isReadOnlyViewer) return;
+                  setDuplicateCourse(null);
+                  setEditingCourse(course);
+                  setCourseFormOpen(true);
+                }}
+                onOpenDuplicateCourse={(course) => {
+                  if (isReadOnlyViewer) return;
+                  setEditingCourse(null);
+                  setDuplicateCourse(course);
+                  setCourseFormOpen(true);
+                }}
+                onOpenRescheduleCourse={(course) => {
+                  if (isReadOnlyViewer) return;
+                  setRescheduleCourse(course);
+                }}
+                onDeleteCourse={handleDeleteCourse}
+                onOpenSettings={handleOpenSettings}
+                readOnly={isReadOnlyViewer}
+              />
+            )}
 
-        {activeTab === 'stats' && (
-          <StatsTab
-            schools={data.schools}
-            courses={data.courses}
-            sessions={data.sessions}
-            availableAcademicYears={availableAcademicYears}
-            statYear={statYear}
-            onStatYearChange={setStatYear}
-            statSemester={statSemester}
-            onStatSemesterChange={setStatSemester}
-            onOpenCourseDetail={(courseId) => {
-              setSelectedCourseId(courseId);
-              setActiveTab('courses');
-            }}
-            onOpenCreateCourse={() => {
-              setEditingCourse(null);
-              setDuplicateCourse(null);
-              setCourseFormOpen(true);
-            }}
-            onOpenSettings={handleOpenSettings}
-          />
-        )}
+            {activeTab === 'stats' && (
+              <StatsTab
+                schools={activeData.schools}
+                courses={activeData.courses}
+                sessions={activeData.sessions}
+                availableAcademicYears={availableAcademicYears}
+                statYear={statYear}
+                onStatYearChange={setStatYear}
+                statSemester={statSemester}
+                onStatSemesterChange={setStatSemester}
+                onOpenCourseDetail={(courseId) => {
+                  setSelectedCourseId(courseId);
+                  setActiveTab('courses');
+                }}
+                onOpenCreateCourse={() => {
+                  if (isReadOnlyViewer) return;
+                  setEditingCourse(null);
+                  setDuplicateCourse(null);
+                  setCourseFormOpen(true);
+                }}
+                onOpenSettings={handleOpenSettings}
+                readOnly={isReadOnlyViewer}
+              />
+            )}
 
-        {activeTab === 'settings' && (
-          <SettingsTab
-            data={data}
-            schools={data.schools}
-            courses={data.courses}
-            sessions={data.sessions}
-            availableAcademicYears={availableAcademicYears}
-            onAddAcademicYear={handleAddAcademicYear}
-            onDeleteAcademicYear={handleDeleteAcademicYear}
-            onAddSchool={handleAddSchool}
-            onUpdateSchool={handleUpdateSchool}
-            onDeleteSchool={handleDeleteSchool}
-            onImportData={(nextData) => {
-              suppressAutoLockRef.current = false;
-              setData((prev) => ({
-                ...nextData,
-                appLock: nextData.appLock ?? prev.appLock,
-                reminder: nextData.reminder ?? prev.reminder,
-              }));
-              setSelectedCourseId(null);
-            }}
-            onClearAllData={async () => {
-              const prev = latestDataRef.current;
-              const nextData: AppData = {
-                ...prev,
-                schools: [],
-                courses: [],
-                sessions: [],
-                academicYears: [],
-              };
-              saveAppData(nextData);
-              setData(nextData);
-              setSelectedCourseId(null);
-              setCourseYearFilter('all');
-              setStatYear('all');
-
-              const uid = authUser?.uid;
-              if (isFirebaseConfigured && uid) {
-                setIsSyncing(true);
-                try {
-                  lastCloudHashRef.current = computeAppDataHash(nextData);
-                  await pushUserScheduleDoc(uid, nextData, clientIdRef.current);
-                  setSyncError(null);
-                  setLastSyncedAt(Date.now());
-                  notify('Đã xóa toàn bộ dữ liệu và đồng bộ trạng thái trống lên Google Cloud.');
-                } catch (err) {
-                  const { code, message } = formatFirestoreErrorMessage(err);
-                  if (code === 'unavailable') {
-                    notify('Đã xóa trên máy. Trạng thái trống sẽ tự đồng bộ khi có mạng.');
-                  } else {
-                    setSyncError(message);
-                    notify('Đã xóa dữ liệu trên máy (Cloud sẽ cập nhật khi kết nối ổn định).');
-                  }
-                } finally {
-                  setIsSyncing(false);
-                }
-              } else {
-                notify('Đã xóa toàn bộ trường dạy, năm học, môn học và lịch dạy.');
-              }
-            }}
-            authUser={authUser}
-            authLoading={authLoading}
-            authBusy={authBusy}
-            isSyncing={isSyncing}
-            lastSyncedAt={lastSyncedAt}
-            firebaseConfigured={isFirebaseConfigured}
-            syncError={syncError}
-            onGoogleSignIn={handleGoogleSignIn}
-            onGoogleSignOut={handleGoogleSignOut}
-            onSyncNow={handleSyncNow}
-            appLock={data.appLock}
-            onToggleAppLockEnabled={handleToggleAppLockEnabled}
-            onToggleAutoLockOnLeave={handleToggleAutoLockOnLeave}
-            onToggleBiometric={handleToggleBiometric}
-            onOpenPinSetup={(intent) => setPinSetupState({ open: true, intent })}
-            onRegenerateRecoveryCode={() => {
-              void handleRegenerateRecoveryCode();
-            }}
-            onLockNow={handleLockNow}
-            reminder={data.reminder}
-            onToggleReminderEnabled={handleToggleReminderEnabled}
-            onChangeReminderTime={handleChangeReminderTime}
-            onTestReminder={handleTestMorningReminder}
-            onFilePickerActiveChange={(active) => {
-              suppressAutoLockRef.current = active;
-              if (active) {
-                window.setTimeout(() => {
+            {activeTab === 'settings' && (
+              <SettingsTab
+                data={activeData}
+                schools={activeData.schools}
+                courses={activeData.courses}
+                sessions={activeData.sessions}
+                availableAcademicYears={availableAcademicYears}
+                onAddAcademicYear={handleAddAcademicYear}
+                onDeleteAcademicYear={handleDeleteAcademicYear}
+                onAddSchool={handleAddSchool}
+                onUpdateSchool={handleUpdateSchool}
+                onDeleteSchool={handleDeleteSchool}
+                onImportData={(nextData) => {
+                  if (isReadOnlyViewer) return;
                   suppressAutoLockRef.current = false;
-                }, 8000);
-              }
-            }}
-            onNotify={notify}
-          />
+                  setData((prev) => ({
+                    ...nextData,
+                    appLock: nextData.appLock ?? prev.appLock,
+                    reminder: nextData.reminder ?? prev.reminder,
+                  }));
+                  setSelectedCourseId(null);
+                }}
+                onClearAllData={async () => {
+                  if (isReadOnlyViewer) return;
+                  const prev = latestDataRef.current;
+                  const nextData: AppData = {
+                    ...prev,
+                    schools: [],
+                    courses: [],
+                    sessions: [],
+                    academicYears: [],
+                  };
+                  saveAppData(nextData);
+                  setData(nextData);
+                  setSelectedCourseId(null);
+                  setCourseYearFilter('all');
+                  setStatYear('all');
+
+                  const uid = authUser?.uid;
+                  if (isFirebaseConfigured && uid) {
+                    setIsSyncing(true);
+                    try {
+                      lastCloudHashRef.current = computeAppDataHash(nextData);
+                      await pushUserScheduleDoc(uid, nextData, clientIdRef.current);
+                      setSyncError(null);
+                      setLastSyncedAt(Date.now());
+                      notify('Đã xóa toàn bộ dữ liệu và đồng bộ trạng thái trống lên Google Cloud.');
+                    } catch (err) {
+                      const { code, message } = formatFirestoreErrorMessage(err);
+                      if (code === 'unavailable') {
+                        notify('Đã xóa trên máy. Trạng thái trống sẽ tự đồng bộ khi có mạng.');
+                      } else {
+                        setSyncError(message);
+                        notify('Đã xóa dữ liệu trên máy (Cloud sẽ cập nhật khi kết nối ổn định).');
+                      }
+                    } finally {
+                      setIsSyncing(false);
+                    }
+                  } else {
+                    notify('Đã xóa toàn bộ trường dạy, năm học, môn học và lịch dạy.');
+                  }
+                }}
+                authUser={authUser}
+                authLoading={authLoading}
+                authBusy={authBusy}
+                isSyncing={isSyncing}
+                lastSyncedAt={lastSyncedAt}
+                firebaseConfigured={isFirebaseConfigured}
+                syncError={syncError}
+                onGoogleSignIn={handleGoogleSignIn}
+                onGoogleSignOut={handleGoogleSignOut}
+                onSyncNow={handleSyncNow}
+                readOnly={isReadOnlyViewer}
+                ownerEmail={OWNER_EMAIL}
+                isOwnerAccount={isOwnerSession}
+                viewerEmails={sharedViewerEmails}
+                onAddViewerEmail={handleAddViewerEmail}
+                onRemoveViewerEmail={handleRemoveViewerEmail}
+                appLock={data.appLock}
+                onToggleAppLockEnabled={(enabled) => {
+                  if (isReadOnlyViewer) return;
+                  handleToggleAppLockEnabled(enabled);
+                }}
+                onToggleAutoLockOnLeave={(autoLock) => {
+                  if (isReadOnlyViewer) return;
+                  handleToggleAutoLockOnLeave(autoLock);
+                }}
+                onToggleBiometric={async (enabled) => {
+                  if (isReadOnlyViewer) return;
+                  await handleToggleBiometric(enabled);
+                }}
+                onOpenPinSetup={(intent) => {
+                  if (isReadOnlyViewer) return;
+                  setPinSetupState({ open: true, intent });
+                }}
+                onRegenerateRecoveryCode={() => {
+                  if (isReadOnlyViewer) return;
+                  void handleRegenerateRecoveryCode();
+                }}
+                onLockNow={handleLockNow}
+                reminder={data.reminder}
+                onToggleReminderEnabled={async (enabled) => {
+                  if (isReadOnlyViewer) return;
+                  await handleToggleReminderEnabled(enabled);
+                }}
+                onChangeReminderTime={(time) => {
+                  if (isReadOnlyViewer) return;
+                  handleChangeReminderTime(time);
+                }}
+                onTestReminder={handleTestMorningReminder}
+                onFilePickerActiveChange={(active) => {
+                  suppressAutoLockRef.current = active;
+                  if (active) {
+                    window.setTimeout(() => {
+                      suppressAutoLockRef.current = false;
+                    }, 8000);
+                  }
+                }}
+                onNotify={notify}
+              />
+            )}
+          </>
         )}
       </main>
 
@@ -1468,75 +1819,80 @@ export default function App() {
         onOpenOffMakeup={(sessionId) => setOffMakeupSessionId(sessionId)}
         onRestoreOff={handleRestoreOff}
         onDeleteSession={handleDeleteSession}
+        readOnly={isReadOnlyViewer}
       />
 
-      <OffMakeupSheet
-        open={!!offMakeupSession}
-        onClose={() => setOffMakeupSessionId(null)}
-        session={offMakeupSession}
-        course={offMakeupCourse}
-        allSessions={data.sessions}
-        onConfirm={handleMarkOffWithMakeup}
-      />
+      {!isReadOnlyViewer && (
+        <>
+          <OffMakeupSheet
+            open={!!offMakeupSession}
+            onClose={() => setOffMakeupSessionId(null)}
+            session={offMakeupSession}
+            course={offMakeupCourse}
+            allSessions={data.sessions}
+            onConfirm={handleMarkOffWithMakeup}
+          />
 
-      <CourseFormSheet
-        open={courseFormOpen}
-        onClose={() => {
-          setCourseFormOpen(false);
-          setEditingCourse(null);
-          setDuplicateCourse(null);
-        }}
-        schools={data.schools}
-        availableAcademicYears={availableAcademicYears}
-        onAddAcademicYear={handleAddAcademicYear}
-        onOpenSettings={handleOpenSettings}
-        editingCourse={editingCourse}
-        duplicateCourse={duplicateCourse}
-        onSaveCreate={handleCreateCourse}
-        onSaveEditMeta={handleEditCourseMeta}
-      />
+          <CourseFormSheet
+            open={courseFormOpen}
+            onClose={() => {
+              setCourseFormOpen(false);
+              setEditingCourse(null);
+              setDuplicateCourse(null);
+            }}
+            schools={data.schools}
+            availableAcademicYears={availableAcademicYears}
+            onAddAcademicYear={handleAddAcademicYear}
+            onOpenSettings={handleOpenSettings}
+            editingCourse={editingCourse}
+            duplicateCourse={duplicateCourse}
+            onSaveCreate={handleCreateCourse}
+            onSaveEditMeta={handleEditCourseMeta}
+          />
 
-      <RescheduleSheet
-        open={!!rescheduleCourse}
-        onClose={() => setRescheduleCourse(null)}
-        course={rescheduleCourse}
-        sessions={data.sessions}
-        onConfirmReschedule={handleRescheduleCourse}
-      />
+          <RescheduleSheet
+            open={!!rescheduleCourse}
+            onClose={() => setRescheduleCourse(null)}
+            course={rescheduleCourse}
+            sessions={data.sessions}
+            onConfirmReschedule={handleRescheduleCourse}
+          />
 
-      <StandaloneSessionSheet
-        open={standaloneOpen}
-        onClose={() => setStandaloneOpen(false)}
-        schools={data.schools}
-        availableAcademicYears={availableAcademicYears}
-        onAddAcademicYear={handleAddAcademicYear}
-        onOpenSettings={handleOpenSettings}
-        initialDate={standalonePrefillDate}
-        onCreateSession={handleCreateStandalone}
-      />
+          <StandaloneSessionSheet
+            open={standaloneOpen}
+            onClose={() => setStandaloneOpen(false)}
+            schools={data.schools}
+            availableAcademicYears={availableAcademicYears}
+            onAddAcademicYear={handleAddAcademicYear}
+            onOpenSettings={handleOpenSettings}
+            initialDate={standalonePrefillDate}
+            onCreateSession={handleCreateStandalone}
+          />
 
-      <ConflictWarningSheet
-        open={!!pendingConflict}
-        conflicts={pendingConflict?.conflicts ?? []}
-        schools={data.schools}
-        onBackToEdit={() => setPendingConflict(null)}
-        onForceSave={() => {
-          const action = pendingConflict?.onForceSave;
-          setPendingConflict(null);
-          action?.();
-        }}
-      />
+          <ConflictWarningSheet
+            open={!!pendingConflict}
+            conflicts={pendingConflict?.conflicts ?? []}
+            schools={data.schools}
+            onBackToEdit={() => setPendingConflict(null)}
+            onForceSave={() => {
+              const action = pendingConflict?.onForceSave;
+              setPendingConflict(null);
+              action?.();
+            }}
+          />
 
-      <PinSetupSheet
-        open={pinSetupState.open}
-        intent={pinSetupState.intent}
-        existingConfig={data.appLock}
-        initialRecoveryCode={pinSetupState.recoveryCode}
-        afterRecoveryUnlock={pinSetupState.afterRecoveryUnlock}
-        onClose={() => setPinSetupState((s) => ({ ...s, open: false }))}
-        onSaveConfig={handleSaveAppLock}
-        onNotify={notify}
-      />
+          <PinSetupSheet
+            open={pinSetupState.open}
+            intent={pinSetupState.intent}
+            existingConfig={data.appLock}
+            initialRecoveryCode={pinSetupState.recoveryCode}
+            afterRecoveryUnlock={pinSetupState.afterRecoveryUnlock}
+            onClose={() => setPinSetupState((s) => ({ ...s, open: false }))}
+            onSaveConfig={handleSaveAppLock}
+            onNotify={notify}
+          />
+        </>
+      )}
     </div>
   );
 }

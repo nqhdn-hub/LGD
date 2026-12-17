@@ -5,23 +5,52 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  collection,
+  deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
+  getDocs,
   onSnapshot,
   setDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, isFirebaseConfigured, persistencePromise } from '../firebase';
+import {
+  getNormalizedOwnerEmail,
+  isOwnerUser,
+  isStaticViewerEmail,
+  normalizeEmail,
+  OWNER_UID,
+} from '../config/sharing';
 import type { AppData } from '../types/schedule';
 import { normalizeAppData } from './storage';
 
 export const USERS_COLLECTION = 'users';
 export const USER_DATA_SUBCOLLECTION = 'data';
 export const USER_STATE_DOC_ID = 'lgd_state';
+export const SHARED_OWNERS_COLLECTION = 'shared_owners';
+export const SHARED_VIEWERS_SUBCOLLECTION = 'viewers';
 
 function getUserStateDocRef(uid: string) {
   if (!db) throw new Error('Firestore not initialized');
   return doc(db, USERS_COLLECTION, uid, USER_DATA_SUBCOLLECTION, USER_STATE_DOC_ID);
+}
+
+function getSharedOwnerDocRef(ownerEmail: string) {
+  if (!db) throw new Error('Firestore not initialized');
+  return doc(db, SHARED_OWNERS_COLLECTION, normalizeEmail(ownerEmail));
+}
+
+function getSharedViewerDocRef(ownerEmail: string, viewerEmail: string) {
+  if (!db) throw new Error('Firestore not initialized');
+  return doc(
+    db,
+    SHARED_OWNERS_COLLECTION,
+    normalizeEmail(ownerEmail),
+    SHARED_VIEWERS_SUBCOLLECTION,
+    normalizeEmail(viewerEmail)
+  );
 }
 
 export function stripUndefinedDeep<T>(value: T): T {
@@ -66,7 +95,7 @@ export function formatFirestoreErrorMessage(err: unknown): {
     return {
       code,
       message:
-        'Firestore chưa cấp quyền đọc/ghi cho đường dẫn users/{uid}/data/lgd_state. Vui lòng cập nhật Firestore Security Rules theo uid.',
+        'Firestore chưa cấp quyền đọc/ghi cho đường dẫn dữ liệu hoặc chia sẻ lịch. Vui lòng cập nhật Firestore Security Rules.',
     };
   }
   if (code === 'unavailable') {
@@ -85,12 +114,12 @@ export function formatFirestoreErrorMessage(err: unknown): {
   if (code === 'invalid-argument' || code === 'not-found') {
     return {
       code,
-      message: 'Cấu hình Firebase không hợp lệ. Vui lòng kiểm tra lại.',
+      message: 'Cấu hình Firebase không hợp lệ hoặc không tìm thấy dữ liệu.',
     };
   }
   return {
     code,
-    message: 'Không thể đồng bộ Cloud lúc này. Dữ liệu vẫn được lưu an toàn trên máy.',
+    message: 'Không thể đồng bộ Cloud lúc này. Dữ liệu vẫn được giữ an toàn.',
   };
 }
 
@@ -167,6 +196,146 @@ export async function signOutGoogle(): Promise<void> {
   await signOut(auth);
 }
 
+export async function publishSharedOwnerRecord(uid: string, email: string): Promise<void> {
+  if (!isFirebaseConfigured || !db || !uid) return;
+  const cleanEmail = normalizeEmail(email);
+  if (!cleanEmail) return;
+  await persistencePromise;
+
+  const ownerDocRef = getSharedOwnerDocRef(cleanEmail);
+  await setDoc(ownerDocRef, {
+    ownerUid: uid,
+    ownerEmail: cleanEmail,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function listSharedViewers(ownerEmail: string): Promise<string[]> {
+  if (!isFirebaseConfigured || !db) return [];
+  const cleanOwner = normalizeEmail(ownerEmail);
+  if (!cleanOwner) return [];
+  await persistencePromise;
+
+  const colRef = collection(db, SHARED_OWNERS_COLLECTION, cleanOwner, SHARED_VIEWERS_SUBCOLLECTION);
+  const snap = await getDocs(colRef);
+  const emails: string[] = [];
+  snap.forEach((docSnap) => {
+    const rawEmail =
+      typeof docSnap.data()?.email === 'string' ? docSnap.data().email : docSnap.id;
+    const clean = normalizeEmail(rawEmail);
+    if (clean && clean !== cleanOwner) {
+      emails.push(clean);
+    }
+  });
+  return Array.from(new Set(emails)).sort((a, b) => a.localeCompare(b));
+}
+
+export async function addSharedViewer(
+  ownerEmail: string,
+  ownerUid: string,
+  viewerEmail: string
+): Promise<void> {
+  if (!isFirebaseConfigured || !db || !ownerUid) {
+    throw new Error('Firebase chưa sẵn sàng.');
+  }
+  const cleanOwner = normalizeEmail(ownerEmail);
+  const cleanViewer = normalizeEmail(viewerEmail);
+  if (!cleanOwner || !cleanViewer || cleanViewer === cleanOwner) {
+    throw new Error('Email người xem không hợp lệ.');
+  }
+  await persistencePromise;
+
+  await setDoc(getSharedViewerDocRef(cleanOwner, cleanViewer), {
+    email: cleanViewer,
+    ownerUid,
+    addedAt: Date.now(),
+  });
+}
+
+export async function removeSharedViewer(
+  ownerEmail: string,
+  viewerEmail: string
+): Promise<void> {
+  if (!isFirebaseConfigured || !db) return;
+  const cleanOwner = normalizeEmail(ownerEmail);
+  const cleanViewer = normalizeEmail(viewerEmail);
+  if (!cleanOwner || !cleanViewer) return;
+  await persistencePromise;
+
+  await deleteDoc(getSharedViewerDocRef(cleanOwner, cleanViewer));
+}
+
+export interface ViewerAccessResult {
+  isViewer: boolean;
+  ownerUid: string | null;
+}
+
+async function lookupOwnerUidFromRegistry(ownerEmail: string): Promise<string | null> {
+  if (!db || !ownerEmail) return null;
+  const ref = getSharedOwnerDocRef(ownerEmail);
+  try {
+    const snap = await getDocFromServer(ref);
+    if (snap.exists() && typeof snap.data()?.ownerUid === 'string') {
+      return snap.data().ownerUid.trim() || null;
+    }
+  } catch {
+    try {
+      const cached = await getDoc(ref);
+      if (cached.exists() && typeof cached.data()?.ownerUid === 'string') {
+        return cached.data().ownerUid.trim() || null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function resolveViewerAccess(user: User): Promise<ViewerAccessResult> {
+  if (!isFirebaseConfigured || !db) {
+    return { isViewer: false, ownerUid: null };
+  }
+  const cleanEmail = normalizeEmail(user.email);
+  const cleanOwnerEmail = getNormalizedOwnerEmail();
+  if (!cleanEmail || !cleanOwnerEmail || isOwnerUser(user)) {
+    return { isViewer: false, ownerUid: null };
+  }
+
+  await persistencePromise;
+
+  if (isStaticViewerEmail(cleanEmail)) {
+    const ownerUid = OWNER_UID || (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
+    return { isViewer: true, ownerUid };
+  }
+
+  const inviteRef = getSharedViewerDocRef(cleanOwnerEmail, cleanEmail);
+  try {
+    const snap = await getDocFromServer(inviteRef);
+    if (snap.exists()) {
+      const inviteOwnerUid =
+        typeof snap.data()?.ownerUid === 'string' ? snap.data().ownerUid.trim() : '';
+      const resolvedOwnerUid =
+        OWNER_UID || inviteOwnerUid || (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
+      return { isViewer: true, ownerUid: resolvedOwnerUid || null };
+    }
+  } catch {
+    try {
+      const cached = await getDoc(inviteRef);
+      if (cached.exists()) {
+        const inviteOwnerUid =
+          typeof cached.data()?.ownerUid === 'string' ? cached.data().ownerUid.trim() : '';
+        const resolvedOwnerUid =
+          OWNER_UID || inviteOwnerUid || (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
+        return { isViewer: true, ownerUid: resolvedOwnerUid || null };
+      }
+    } catch {
+      return { isViewer: false, ownerUid: null };
+    }
+  }
+
+  return { isViewer: false, ownerUid: null };
+}
+
 export async function pushUserScheduleDoc(
   uid: string,
   data: AppData,
@@ -199,12 +368,14 @@ export interface SubscribeScheduleHandlers {
 
 export function subscribeUserScheduleDoc(
   uid: string,
-  handlers: SubscribeScheduleHandlers
+  handlers: SubscribeScheduleHandlers,
+  options?: { readOnly?: boolean }
 ): () => void {
   if (!isFirebaseConfigured || !db || !uid) {
     return () => {};
   }
 
+  const readOnly = Boolean(options?.readOnly);
   let cancelled = false;
   let unsubscribe: Unsubscribe | null = null;
 
@@ -221,7 +392,7 @@ export function subscribeUserScheduleDoc(
           if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
             handlers.onSyncedAt?.(now);
           }
-          if (snap.metadata.hasPendingWrites) return;
+          if (!readOnly && snap.metadata.hasPendingWrites) return;
           const raw = snap.data();
           const normalized = normalizeAppData(raw);
           if (normalized) {
@@ -245,6 +416,35 @@ export function subscribeUserScheduleDoc(
       unsubscribe();
       unsubscribe = null;
     }
+  };
+}
+
+export async function fetchOwnerScheduleReadOnly(ownerUid: string): Promise<{
+  data: AppData | null;
+  hash: string | null;
+  syncedAt: number;
+}> {
+  if (!isFirebaseConfigured || !db || !ownerUid) {
+    throw new Error('Không xác định được tài khoản chủ sở hữu lịch.');
+  }
+  await persistencePromise;
+
+  const docRef = getUserStateDocRef(ownerUid);
+  const snap = await getDocFromServer(docRef);
+  const syncedAt = Date.now();
+  if (!snap.exists()) {
+    return { data: null, hash: null, syncedAt };
+  }
+
+  const normalized = normalizeAppData(snap.data());
+  if (!normalized) {
+    return { data: null, hash: null, syncedAt };
+  }
+
+  return {
+    data: normalized,
+    hash: computeAppDataHash(normalized),
+    syncedAt,
   };
 }
 

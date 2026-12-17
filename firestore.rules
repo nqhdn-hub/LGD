@@ -9,8 +9,55 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isVerifiedEmail() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email_verified == true;
+    }
+
+    function requesterEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    // Đồng bộ với OWNER_EMAIL, OWNER_UID và VIEWER_EMAILS trong src/config/sharing.ts
+    function ownerEmailConst() {
+      return 'ngoquanghungqn@gmail.com';
+    }
+
+    function ownerUidConst() {
+      return '';
+    }
+
+    function staticViewerEmails() {
+      return [];
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isPrimaryOwner() {
+      return (ownerUidConst() != '' && isSignedIn() && request.auth.uid == ownerUidConst()) ||
+        (isVerifiedEmail() && requesterEmailLower() == ownerEmailConst());
+    }
+
+    function isStaticViewer() {
+      return isVerifiedEmail() && (requesterEmailLower() in staticViewerEmails());
+    }
+
+    function isInvitedViewer() {
+      return isVerifiedEmail() &&
+        exists(/databases/$(database)/documents/shared_owners/$(ownerEmailConst())/viewers/$(requesterEmailLower()));
+    }
+
+    function canReadSharedOwnerSchedule(userId) {
+      return (isStaticViewer() || isInvitedViewer()) && (
+        (ownerUidConst() != '' && userId == ownerUidConst()) ||
+        (
+          exists(/databases/$(database)/documents/shared_owners/$(ownerEmailConst())) &&
+          get(/databases/$(database)/documents/shared_owners/$(ownerEmailConst())).data.ownerUid == userId
+        )
+      );
     }
 
     function isValidUserState(data) {
@@ -39,9 +86,46 @@ service cloud.firestore {
     }
 
     match /users/{userId}/data/{docId} {
-      allow get: if isOwner(userId) && docId == 'lgd_state';
+      allow get: if docId == 'lgd_state' && (
+        isOwner(userId) ||
+        canReadSharedOwnerSchedule(userId)
+      );
       allow create, update: if isOwner(userId) && docId == 'lgd_state' && isValidUserState(request.resource.data);
       allow delete: if isOwner(userId) && docId == 'lgd_state';
+    }
+
+    match /shared_owners/{ownerEmail} {
+      allow get: if ownerEmail == ownerEmailConst() && (
+        isPrimaryOwner() || isStaticViewer() || isInvitedViewer()
+      );
+      allow create, update: if isPrimaryOwner() &&
+        ownerEmail == ownerEmailConst() &&
+        request.resource.data.keys().hasAll(['ownerUid', 'ownerEmail', 'updatedAt']) &&
+        request.resource.data.keys().hasOnly(['ownerUid', 'ownerEmail', 'updatedAt']) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerEmail == ownerEmailConst() &&
+        request.resource.data.updatedAt is int;
+      allow delete: if isPrimaryOwner() && ownerEmail == ownerEmailConst();
+
+      match /viewers/{viewerEmail} {
+        allow get: if ownerEmail == ownerEmailConst() && (
+          isPrimaryOwner() ||
+          (isVerifiedEmail() && requesterEmailLower() == viewerEmail)
+        );
+        allow list: if isPrimaryOwner() && ownerEmail == ownerEmailConst();
+        allow create, update: if isPrimaryOwner() &&
+          ownerEmail == ownerEmailConst() &&
+          viewerEmail != ownerEmailConst() &&
+          request.resource.data.keys().hasAll(['email', 'ownerUid', 'addedAt']) &&
+          request.resource.data.keys().hasOnly(['email', 'ownerUid', 'addedAt']) &&
+          request.resource.data.email == viewerEmail &&
+          request.resource.data.email is string &&
+          request.resource.data.email.size() >= 3 &&
+          request.resource.data.email.size() <= 254 &&
+          request.resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.addedAt is int;
+        allow delete: if isPrimaryOwner() && ownerEmail == ownerEmailConst();
+      }
     }
   }
 }
