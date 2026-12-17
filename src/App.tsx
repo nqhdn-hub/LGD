@@ -122,7 +122,13 @@ import { SettingsTab } from './components/SettingsTab';
 import { StandaloneSessionSheet } from './components/StandaloneSessionSheet';
 import { StatsTab } from './components/StatsTab';
 import { SubjectManagerSheet } from './components/SubjectManagerSheet';
-import { formatSubjectCode, formatSubjectName, normalizeSubjectKey } from './utils/subjects';
+import {
+  composeClassCode,
+  formatSubjectCode,
+  formatSubjectName,
+  normalizeSubjectKey,
+  resolveBaseClassNameForSubjectUpdate,
+} from './utils/subjects';
 
 export default function App() {
   const initialHadLocalRef = React.useRef<boolean>(hasStoredLocalData());
@@ -1180,6 +1186,22 @@ export default function App() {
         return false;
       }
 
+      const prevSubject = latestDataRef.current.subjects.find((s) => s.id === updated.id);
+      const oldCode = formatSubjectCode(prevSubject?.code);
+      const codeChanged = oldCode !== cleanCode;
+
+      let syncedClassCount = 0;
+      if (codeChanged) {
+        for (const c of latestDataRef.current.courses) {
+          if (c.subjectId !== updated.id) continue;
+          const baseName = resolveBaseClassNameForSubjectUpdate(c, oldCode);
+          const nextCode = composeClassCode(baseName, cleanCode);
+          if (nextCode && nextCode !== c.classCode) {
+            syncedClassCount += 1;
+          }
+        }
+      }
+
       const cleanPeriods =
         typeof updated.defaultPeriods === 'number' &&
         Number.isFinite(updated.defaultPeriods) &&
@@ -1195,23 +1217,61 @@ export default function App() {
       };
 
       setData((prev) => {
+        const prevSubjInState = prev.subjects.find((s) => s.id === cleanSubject.id);
+        const effectiveOldCode = formatSubjectCode(prevSubjInState?.code ?? oldCode);
+        const isCodeUpdated = effectiveOldCode !== cleanCode;
+
         const nextSubjects = prev.subjects.map((s) =>
           s.id === cleanSubject.id ? cleanSubject : s
         );
-        const affectedCourseIds = new Set<string>();
+
+        const updatedCourseMetaMap = new Map<string, { courseName: string; classCode: string }>();
         const nextCourses = prev.courses.map((c) => {
           if (c.subjectId !== cleanSubject.id) return c;
-          affectedCourseIds.add(c.id);
-          return c.name === cleanSubject.name ? c : { ...c, name: cleanSubject.name };
+          let nextClassName = c.className;
+          let nextClassCode = c.classCode;
+          if (isCodeUpdated) {
+            const baseName = resolveBaseClassNameForSubjectUpdate(c, effectiveOldCode);
+            const composed = composeClassCode(baseName, cleanCode);
+            if (baseName) nextClassName = baseName;
+            if (composed) nextClassCode = composed;
+          }
+          updatedCourseMetaMap.set(c.id, {
+            courseName: cleanSubject.name,
+            classCode: nextClassCode,
+          });
+          if (
+            c.name === cleanSubject.name &&
+            c.className === nextClassName &&
+            c.classCode === nextClassCode
+          ) {
+            return c;
+          }
+          return {
+            ...c,
+            name: cleanSubject.name,
+            ...(nextClassName ? { className: nextClassName } : {}),
+            classCode: nextClassCode,
+          };
         });
+
         const nextSessions =
-          affectedCourseIds.size > 0
-            ? prev.sessions.map((s) =>
-                s.courseId && affectedCourseIds.has(s.courseId) && s.courseName !== cleanSubject.name
-                  ? { ...s, courseName: cleanSubject.name }
-                  : s
-              )
+          updatedCourseMetaMap.size > 0
+            ? prev.sessions.map((s) => {
+                if (!s.courseId) return s;
+                const meta = updatedCourseMetaMap.get(s.courseId);
+                if (!meta) return s;
+                if (s.courseName === meta.courseName && s.classCode === meta.classCode) {
+                  return s;
+                }
+                return {
+                  ...s,
+                  courseName: meta.courseName,
+                  classCode: meta.classCode,
+                };
+              })
             : prev.sessions;
+
         return {
           ...prev,
           subjects: nextSubjects,
@@ -1219,7 +1279,12 @@ export default function App() {
           sessions: nextSessions,
         };
       });
-      notify(`Đã cập nhật môn học "${cleanSubject.name}".`);
+
+      if (codeChanged && syncedClassCount > 0) {
+        notify(`Đã cập nhật mã môn và đồng bộ ${syncedClassCount} lớp học.`);
+      } else {
+        notify(`Đã cập nhật môn học "${cleanSubject.name}".`);
+      }
       return true;
     },
     [isReadOnlyViewer, notify]

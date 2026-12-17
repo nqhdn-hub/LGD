@@ -44,6 +44,25 @@ export function extractClassNameFromCourse(
   return rawCode;
 }
 
+export function resolveBaseClassNameForSubjectUpdate(
+  course: Pick<Course, 'className' | 'classCode'>,
+  oldSubjectCode?: string
+): string {
+  const explicit = formatClassName(course.className);
+  if (explicit) return explicit;
+  const rawCode = formatClassName(course.classCode);
+  if (!rawCode) return '';
+  const cleanOldCode = formatSubjectCode(oldSubjectCode);
+  if (cleanOldCode && rawCode.endsWith(`-${cleanOldCode}`) && rawCode.length > cleanOldCode.length + 1) {
+    return rawCode.slice(0, -(cleanOldCode.length + 1)).trim();
+  }
+  const lastDashIdx = rawCode.lastIndexOf('-');
+  if (lastDashIdx > 0 && lastDashIdx < rawCode.length - 1) {
+    return rawCode.slice(0, lastDashIdx).trim();
+  }
+  return rawCode;
+}
+
 /**
  * Deterministic ID for auto-migrated subjects so repeated normalization/migration
  * on legacy un-migrated data (localStorage, JSON import, Firestore) stays idempotent.
