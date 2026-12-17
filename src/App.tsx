@@ -835,6 +835,25 @@ export default function App() {
     setIsLocked(true);
   }, [data.appLock]);
 
+  const handleHeaderLockClick = useCallback(() => {
+    if (data.appLock?.enabled) {
+      clearAppUnlockedForSession();
+      setIsLocked(true);
+      return;
+    }
+    setActiveTab('settings');
+    notify(
+      data.appLock
+        ? 'Khóa bảo mật đang tắt. Bật tại mục Bảo mật để sử dụng.'
+        : 'Chưa thiết lập khóa bảo mật'
+    );
+    window.setTimeout(() => {
+      document
+        .getElementById('security-app-lock')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }, [data.appLock, notify]);
+
   const handleUnlockApp = useCallback(() => {
     markAppUnlockedForSession();
     setIsLocked(false);
@@ -964,27 +983,20 @@ export default function App() {
       {/* Compact Sticky Frosted Glass Top Header */}
       <header className="sticky top-0 z-30 h-14 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
         <div className="mx-auto flex h-full max-w-5xl items-center justify-between px-4 sm:px-6">
-          <div className="min-w-0 leading-tight">
-            <h1 className="text-[17px] font-bold tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap">
-              Lịch giảng dạy
-            </h1>
-            <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] -mt-0.5 whitespace-nowrap">
-              HÙNG
-            </p>
-          </div>
+          <h1 className="flex items-center min-w-0 text-[17px] font-bold leading-none tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap">
+            Lịch giảng dạy
+          </h1>
 
           <div className="flex items-center gap-2 shrink-0">
-            {data.appLock?.enabled && (
-              <button
-                type="button"
-                onClick={handleLockNow}
-                aria-label="Khóa ứng dụng ngay"
-                title="Khóa ứng dụng ngay"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-[#F4F4F5] shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
-              >
-                <Lock className="h-[18px] w-[18px]" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleHeaderLockClick}
+              aria-label={data.appLock?.enabled ? 'Khóa ứng dụng ngay' : 'Thiết lập khóa bảo mật'}
+              title={data.appLock?.enabled ? 'Khóa ứng dụng ngay' : 'Thiết lập khóa bảo mật'}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/70 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-md text-slate-700 dark:text-[#F4F4F5] shadow-xs hover:bg-white/95 dark:hover:bg-[#3A3A3C]/90 transition-colors cursor-pointer"
+            >
+              <Lock className="h-[18px] w-[18px]" />
+            </button>
             <button
               type="button"
               onClick={() => setIsDark((v) => !v)}

@@ -71,6 +71,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   const [fabOpen, setFabOpen] = useState(false);
 
   const schoolMap = useMemo(() => new Map(schools.map((s) => [s.id, s])), [schools]);
+  const schoolOrderMap = useMemo(
+    () => new Map(schools.map((s, idx) => [s.id, idx])),
+    [schools]
+  );
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
   const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
@@ -84,20 +88,60 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
   const filteredCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return courses.filter((c) => {
-      const term = getCourseAcademicTerm(c);
-      if (yearFilter !== 'all' && term.academicYear !== yearFilter) return false;
-      if (semesterFilter !== 'all' && term.semester !== semesterFilter) return false;
-      if (schoolFilter !== 'all' && c.schoolId !== schoolFilter) return false;
-      if (typeFilter !== 'all' && c.scheduleType !== typeFilter) return false;
-      if (q) {
-        const matchName = c.name.toLowerCase().includes(q);
-        const matchCode = c.classCode.toLowerCase().includes(q);
-        if (!matchName && !matchCode) return false;
-      }
-      return true;
-    });
-  }, [courses, yearFilter, semesterFilter, schoolFilter, typeFilter, searchQuery]);
+    const isDaNangCollege = (schoolName?: string) => {
+      const normalized = (schoolName ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase()
+        .replace(/^trường\s+/i, '');
+      return normalized === 'cao đẳng đà nẵng' || normalized.includes('cao đẳng đà nẵng');
+    };
+
+    return courses
+      .filter((c) => {
+        const term = getCourseAcademicTerm(c);
+        if (yearFilter !== 'all' && term.academicYear !== yearFilter) return false;
+        if (semesterFilter !== 'all' && term.semester !== semesterFilter) return false;
+        if (schoolFilter !== 'all' && c.schoolId !== schoolFilter) return false;
+        if (typeFilter !== 'all' && c.scheduleType !== typeFilter) return false;
+        if (q) {
+          const matchName = c.name.toLowerCase().includes(q);
+          const matchCode = c.classCode.toLowerCase().includes(q);
+          if (!matchName && !matchCode) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.schoolId !== b.schoolId) {
+          const schoolA = schoolMap.get(a.schoolId);
+          const schoolB = schoolMap.get(b.schoolId);
+          const aIsDN = isDaNangCollege(schoolA?.name);
+          const bIsDN = isDaNangCollege(schoolB?.name);
+          if (aIsDN !== bIsDN) return aIsDN ? -1 : 1;
+
+          const orderA = schoolOrderMap.get(a.schoolId) ?? Number.MAX_SAFE_INTEGER;
+          const orderB = schoolOrderMap.get(b.schoolId) ?? Number.MAX_SAFE_INTEGER;
+          if (orderA !== orderB) return orderA - orderB;
+
+          const nameCmp = (schoolA?.name ?? '').localeCompare(schoolB?.name ?? '', 'vi');
+          if (nameCmp !== 0) return nameCmp;
+        }
+
+        const dateCmp = (a.startDate || '').localeCompare(b.startDate || '');
+        if (dateCmp !== 0) return dateCmp;
+
+        return a.classCode.localeCompare(b.classCode, 'vi');
+      });
+  }, [
+    courses,
+    yearFilter,
+    semesterFilter,
+    schoolFilter,
+    typeFilter,
+    searchQuery,
+    schoolMap,
+    schoolOrderMap,
+  ]);
 
   const selectedCourse = selectedCourseId
     ? courses.find((c) => c.id === selectedCourseId) ?? null
