@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import type { Course, ScheduleType, School, SemesterType, TeachingSession } from '../types/schedule';
 import {
   formatTermShort,
@@ -29,6 +29,7 @@ interface StatsTabProps {
   statSemester: 'all' | SemesterType;
   onStatSemesterChange: (semester: 'all' | SemesterType) => void;
   onOpenCourseDetail?: (courseId: string) => void;
+  onOpenCreateCourse?: () => void;
 }
 
 export const StatsTab: React.FC<StatsTabProps> = ({
@@ -41,6 +42,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   statSemester,
   onStatSemesterChange,
   onOpenCourseDetail,
+  onOpenCreateCourse,
 }) => {
   const todayISO = getTodayISO();
   const nowMinutes = getCurrentMinutes();
@@ -397,10 +399,33 @@ export const StatsTab: React.FC<StatsTabProps> = ({
         })}
       </div>
 
-      {/* ================================================================= */}
-      {/* PERSPECTIVE 1: THEO TRƯỜNG                                        */}
-      {/* ================================================================= */}
-      {perspective === 'school' && (
+      {courses.length === 0 && sessions.length === 0 ? (
+        <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+              Chưa có môn học nào
+            </p>
+            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+              Thêm môn học để thống kê số tiết theo Trường dạy, Năm học và Tiến độ từng môn.
+            </p>
+          </div>
+          {onOpenCreateCourse && (
+            <button
+              type="button"
+              onClick={onOpenCreateCourse}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Thêm môn học mới
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* ================================================================= */}
+          {/* PERSPECTIVE 1: THEO TRƯỜNG                                        */}
+          {/* ================================================================= */}
+          {perspective === 'school' && (
         <div className="space-y-3.5 animate-fade-in">
           {/* Month vs Term Switcher + Period Navigator */}
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -1075,6 +1100,8 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );

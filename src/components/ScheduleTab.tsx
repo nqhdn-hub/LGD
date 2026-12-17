@@ -35,6 +35,7 @@ interface ScheduleTabProps {
   sessions: TeachingSession[];
   onSelectSession: (session: TeachingSession) => void;
   onOpenQuickAdd: (prefillDate?: string) => void;
+  onOpenCreateCourse: () => void;
 }
 
 const WEEKDAY_HEADERS = [1, 2, 3, 4, 5, 6, 0];
@@ -53,6 +54,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   sessions,
   onSelectSession,
   onOpenQuickAdd,
+  onOpenCreateCourse,
 }) => {
   const todayISO = getTodayISO();
   const currentMins = getCurrentMinutes();
@@ -170,7 +172,29 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         </button>
       </div>
 
-      {mode === 'week' ? (
+      {courses.length === 0 && sessions.length === 0 ? (
+        <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
+          <CalendarDays className="mx-auto h-8 w-8 text-slate-300 dark:text-[#A1A1AA]/70" />
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+              Chưa có môn học nào
+            </p>
+            <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+              Hãy thêm môn học đầu tiên để tự động tạo lịch giảng dạy theo tuần và tháng.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onOpenCreateCourse}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Thêm môn học mới
+            </button>
+          </div>
+        </div>
+      ) : mode === 'week' ? (
         <div className="space-y-3">
           {/* Compact Week Navigation Bar */}
           <div className="glass-panel flex items-center justify-between gap-1.5 rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-1.5">

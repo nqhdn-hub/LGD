@@ -38,7 +38,6 @@ import {
 import { type User } from 'firebase/auth';
 import {
   DEFAULT_SCHOOLS,
-  createSampleData,
   hasStoredLocalData,
   loadAppData,
   saveAppData,
@@ -1205,6 +1204,11 @@ export default function App() {
               setStandalonePrefillDate(prefillDate);
               setStandaloneOpen(true);
             }}
+            onOpenCreateCourse={() => {
+              setEditingCourse(null);
+              setDuplicateCourse(null);
+              setCourseFormOpen(true);
+            }}
           />
         )}
 
@@ -1260,6 +1264,11 @@ export default function App() {
               setSelectedCourseId(courseId);
               setActiveTab('courses');
             }}
+            onOpenCreateCourse={() => {
+              setEditingCourse(null);
+              setDuplicateCourse(null);
+              setCourseFormOpen(true);
+            }}
           />
         )}
 
@@ -1284,23 +1293,42 @@ export default function App() {
               }));
               setSelectedCourseId(null);
             }}
-            onLoadSampleData={() => {
-              setData((prev) => ({
-                ...createSampleData(),
-                ...(prev.appLock ? { appLock: prev.appLock } : {}),
-                ...(prev.reminder ? { reminder: prev.reminder } : {}),
-              }));
-              setSelectedCourseId(null);
-            }}
-            onClearAllData={() => {
-              setData((prev) => ({
+            onClearAllData={async () => {
+              const prev = latestDataRef.current;
+              const nextData: AppData = {
                 ...prev,
                 schools: prev.schools.length > 0 ? prev.schools : DEFAULT_SCHOOLS,
                 courses: [],
                 sessions: [],
                 academicYears: mergeAcademicYears(prev.academicYears, [], []),
-              }));
+              };
+              saveAppData(nextData);
+              setData(nextData);
               setSelectedCourseId(null);
+
+              const uid = authUser?.uid;
+              if (isFirebaseConfigured && uid) {
+                setIsSyncing(true);
+                try {
+                  lastCloudHashRef.current = computeAppDataHash(nextData);
+                  await pushUserScheduleDoc(uid, nextData, clientIdRef.current);
+                  setSyncError(null);
+                  setLastSyncedAt(Date.now());
+                  notify('Đã xóa toàn bộ môn học, lịch dạy và đồng bộ lên Google Cloud.');
+                } catch (err) {
+                  const { code, message } = formatFirestoreErrorMessage(err);
+                  if (code === 'unavailable') {
+                    notify('Đã xóa trên máy. Trạng thái trống sẽ tự đồng bộ khi có mạng.');
+                  } else {
+                    setSyncError(message);
+                    notify('Đã xóa dữ liệu trên máy (Cloud sẽ cập nhật khi kết nối ổn định).');
+                  }
+                } finally {
+                  setIsSyncing(false);
+                }
+              } else {
+                notify('Đã xóa toàn bộ môn học và lịch dạy.');
+              }
             }}
             authUser={authUser}
             authLoading={authLoading}

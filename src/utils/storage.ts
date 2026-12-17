@@ -1,13 +1,13 @@
-import type { AppData, Course, School, TeachingSession, WeeklySlot } from '../types/schedule';
+import type { AppData, Course, School, TeachingSession } from '../types/schedule';
 import { inferAcademicTerm, mergeAcademicYears } from './academic';
 import { loadStandaloneAppLock, normalizeAppLockConfig, saveStandaloneAppLock } from './appLock';
-import { addDays, getTodayISO, getWeekStartMonday } from './date';
+import { getTodayISO } from './date';
 import {
   loadStandaloneReminder,
   normalizeReminderSettings,
   saveStandaloneReminder,
 } from './morningReminder';
-import { createId, generateSessions, recalculateCourseSessions, sortSessions } from './scheduleEngine';
+import { sortSessions } from './scheduleEngine';
 
 export const STORAGE_KEY = 'lgd_hung_data_v1';
 export const THEME_KEY = 'lgd_hung_theme';
@@ -57,151 +57,13 @@ export const DEFAULT_SCHOOLS: School[] = [
   { id: 'school_tc_yviet', name: 'Trường Trung cấp Ý Việt', color: '#D97706' },
 ];
 
-export function createSampleData(): AppData {
-  const today = getTodayISO();
-  const thisMonday = getWeekStartMonday(today);
-  const twoWeeksAgoMonday = addDays(thisMonday, -14);
-  const oneWeekAgoMonday = addDays(thisMonday, -7);
-
-  const slots1: WeeklySlot[] = [
-    {
-      id: createId('slot'),
-      dayOfWeek: 1, // Thứ 2
-      room: 'A204',
-      shift: 'morning',
-      startPeriod: 1,
-      endPeriod: 5,
-      startTime: '07:30',
-      endTime: '11:00',
-      periodCount: 5,
-    },
-    {
-      id: createId('slot'),
-      dayOfWeek: 3, // Thứ 4
-      room: 'A204',
-      shift: 'morning',
-      startPeriod: 1,
-      endPeriod: 5,
-      startTime: '07:30',
-      endTime: '11:00',
-      periodCount: 5,
-    },
-  ];
-
-  const slots2: WeeklySlot[] = [
-    {
-      id: createId('slot'),
-      dayOfWeek: 2, // Thứ 3
-      room: 'B301',
-      shift: 'afternoon',
-      startPeriod: 6,
-      endPeriod: 10,
-      startTime: '13:30',
-      endTime: '17:00',
-      periodCount: 5,
-    },
-    {
-      id: createId('slot'),
-      dayOfWeek: 5, // Thứ 6
-      room: 'Lab 2',
-      shift: 'afternoon',
-      startPeriod: 6,
-      endPeriod: 10,
-      startTime: '13:30',
-      endTime: '17:00',
-      periodCount: 5,
-    },
-  ];
-
-  const slots3: WeeklySlot[] = [
-    {
-      id: createId('slot'),
-      dayOfWeek: 2, // Thứ 3
-      room: 'P105',
-      shift: 'evening',
-      startPeriod: 11,
-      endPeriod: 14,
-      startTime: '18:00',
-      endTime: '21:00',
-      periodCount: 4,
-    },
-    {
-      id: createId('slot'),
-      dayOfWeek: 4, // Thứ 5
-      room: 'P105',
-      shift: 'evening',
-      startPeriod: 11,
-      endPeriod: 14,
-      startTime: '18:00',
-      endTime: '21:00',
-      periodCount: 4,
-    },
-  ];
-
-  const term1 = inferAcademicTerm(twoWeeksAgoMonday);
-  const term2 = inferAcademicTerm(oneWeekAgoMonday);
-
-  const course1: Course = {
-    id: 'course_sample_1',
-    schoolId: 'school_cd_danang',
-    scheduleType: 'fixed',
-    name: 'Lập trình Web cơ bản',
-    classCode: 'CNTT24A',
-    academicYear: term1.academicYear,
-    semester: term1.semester,
-    startDate: twoWeeksAgoMonday,
-    totalPeriods: 45,
-    weeklySlots: slots1,
-    createdAt: new Date().toISOString(),
-  };
-
-  const course2: Course = {
-    id: 'course_sample_2',
-    schoolId: 'school_cd_daiviet',
-    scheduleType: 'visiting',
-    name: 'Cơ sở dữ liệu SQL',
-    classCode: 'QT23B',
-    academicYear: term2.academicYear,
-    semester: term2.semester,
-    startDate: oneWeekAgoMonday,
-    totalPeriods: 35,
-    weeklySlots: slots2,
-    createdAt: new Date().toISOString(),
-  };
-
-  const course3: Course = {
-    id: 'course_sample_3',
-    schoolId: 'school_tc_yviet',
-    scheduleType: 'visiting',
-    name: 'Tin học văn phòng nâng cao',
-    classCode: 'KTDN25',
-    academicYear: term2.academicYear,
-    semester: term2.semester,
-    startDate: oneWeekAgoMonday,
-    totalPeriods: 30,
-    weeklySlots: slots3,
-    createdAt: new Date().toISOString(),
-  };
-
-  let sessions = [
-    ...generateSessions(course1, course1.startDate, course1.totalPeriods, course1.weeklySlots),
-    ...generateSessions(course2, course2.startDate, course2.totalPeriods, course2.weeklySlots),
-    ...generateSessions(course3, course3.startDate, course3.totalPeriods, course3.weeklySlots),
-  ];
-
-  sessions = recalculateCourseSessions(course1, sessions, false);
-  sessions = recalculateCourseSessions(course2, sessions, false);
-  sessions = recalculateCourseSessions(course3, sessions, false);
-
-  const courses = [course1, course2, course3];
-  const sortedSessions = sortSessions(sessions);
-
+export function createEmptyAppData(): AppData {
   return {
     version: 1,
     schools: DEFAULT_SCHOOLS.map((s) => ({ ...s })),
-    courses,
-    sessions: sortedSessions,
-    academicYears: mergeAcademicYears(undefined, courses, sortedSessions),
+    courses: [],
+    sessions: [],
+    academicYears: mergeAcademicYears(undefined, [], []),
   };
 }
 
@@ -268,23 +130,23 @@ export function loadAppData(): AppData {
     const standaloneReminder = loadStandaloneReminder();
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const sample = createSampleData();
+      const empty = createEmptyAppData();
       if (standaloneLock) {
-        sample.appLock = standaloneLock;
+        empty.appLock = standaloneLock;
       }
-      sample.reminder = standaloneReminder;
-      saveAppData(sample);
-      return sample;
+      empty.reminder = standaloneReminder;
+      saveAppData(empty);
+      return empty;
     }
     const parsed = JSON.parse(raw) as unknown;
     const normalized = normalizeAppData(parsed);
     if (!normalized) {
-      const sample = createSampleData();
+      const empty = createEmptyAppData();
       if (standaloneLock) {
-        sample.appLock = standaloneLock;
+        empty.appLock = standaloneLock;
       }
-      sample.reminder = standaloneReminder;
-      return sample;
+      empty.reminder = standaloneReminder;
+      return empty;
     }
     if (!normalized.appLock && standaloneLock) {
       normalized.appLock = standaloneLock;
@@ -294,7 +156,14 @@ export function loadAppData(): AppData {
     }
     return normalized;
   } catch {
-    return createSampleData();
+    const empty = createEmptyAppData();
+    const standaloneLock = loadStandaloneAppLock();
+    const standaloneReminder = loadStandaloneReminder();
+    if (standaloneLock) {
+      empty.appLock = standaloneLock;
+    }
+    empty.reminder = standaloneReminder;
+    return empty;
   }
 }
 

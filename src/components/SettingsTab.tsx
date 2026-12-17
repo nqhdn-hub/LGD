@@ -13,7 +13,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  RotateCcw,
   ShieldCheck,
   Trash2,
   Upload,
@@ -59,8 +58,7 @@ interface SettingsTabProps {
   onUpdateSchool: (id: string, name: string, color: string) => void;
   onDeleteSchool: (id: string) => void;
   onImportData: (nextData: AppData) => void;
-  onLoadSampleData: () => void;
-  onClearAllData: () => void;
+  onClearAllData: () => Promise<void> | void;
   authUser: User | null;
   authLoading: boolean;
   authBusy: boolean;
@@ -98,7 +96,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onUpdateSchool,
   onDeleteSchool,
   onImportData,
-  onLoadSampleData,
   onClearAllData,
   authUser,
   authLoading,
@@ -156,11 +153,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [editSchoolColor, setEditSchoolColor] = useState('');
   const [schoolError, setSchoolError] = useState<string | null>(null);
 
-  // Backup import state
+  // Backup import & clear state
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<AppData | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
-  const [confirmAction, setConfirmAction] = useState<'sample' | 'clear' | null>(null);
+  const [clearStep, setClearStep] = useState<0 | 1 | 2>(0);
+  const [clearingData, setClearingData] = useState(false);
 
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
@@ -1004,54 +1002,71 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </div>
             )}
 
-            <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3 flex items-center justify-between gap-2 text-xs">
+            <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-3">
               <button
                 type="button"
-                onClick={() => setConfirmAction('sample')}
-                className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] cursor-pointer"
+                disabled={clearingData}
+                onClick={() => setClearStep(1)}
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100/80 dark:hover:bg-rose-950/50 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Nạp dữ liệu mẫu
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmAction('clear')}
-                className="text-rose-600 hover:text-rose-700 dark:text-rose-400 cursor-pointer"
-              >
-                Xóa trắng lịch
+                <Trash2 className="h-4 w-4 shrink-0" />
+                Xóa toàn bộ lịch &amp; môn học
               </button>
             </div>
 
-            {confirmAction && (
-              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-amber-900 dark:text-amber-200">
-                  {confirmAction === 'sample'
-                    ? 'Thay thế dữ liệu hiện tại bằng 3 môn học mẫu?'
-                    : 'Xóa toàn bộ môn học và buổi dạy (giữ lại danh sách trường)?'}
+            {clearStep === 1 && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/75 dark:bg-amber-950/30 p-3.5 space-y-2.5">
+                <p className="text-xs font-medium text-amber-900 dark:text-amber-200 leading-relaxed">
+                  <strong>Bước 1/2:</strong> Xóa toàn bộ môn học và buổi dạy hiện có? (Danh sách trường dạy, cài đặt giao diện, khóa PIN/Vân tay và tài khoản Google vẫn được giữ nguyên).
                 </p>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setConfirmAction(null)}
-                    className="min-h-[34px] rounded-lg px-2.5 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] cursor-pointer"
+                    onClick={() => setClearStep(0)}
+                    className="min-h-[36px] rounded-lg px-3 text-xs font-medium text-slate-600 hover:bg-white/60 dark:text-[#A1A1AA] dark:hover:bg-white/10 cursor-pointer"
                   >
                     Hủy
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (confirmAction === 'sample') {
-                        onLoadSampleData();
-                        onNotify('Đã nạp dữ liệu mẫu.');
-                      } else {
-                        onClearAllData();
-                        onNotify('Đã xóa trắng môn học và lịch dạy.');
-                      }
-                      setConfirmAction(null);
-                    }}
-                    className="min-h-[34px] rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                    onClick={() => setClearStep(2)}
+                    className="min-h-[36px] rounded-lg bg-amber-600 px-3.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
                   >
-                    Xác nhận
+                    Tiếp tục
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {clearStep === 2 && (
+              <div className="rounded-xl border border-rose-300 dark:border-rose-800/80 bg-rose-50/85 dark:bg-rose-950/40 p-3.5 space-y-2.5">
+                <p className="text-xs font-medium text-rose-900 dark:text-rose-200 leading-relaxed">
+                  <strong>Bước 2/2 — Xác nhận lần cuối:</strong> Toàn bộ môn học và buổi dạy sẽ bị xóa sạch khỏi thiết bị và đồng bộ trạng thái trống lên Google Cloud nếu đang đăng nhập. Không thể hoàn tác.
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={clearingData}
+                    onClick={() => setClearStep(1)}
+                    className="min-h-[36px] rounded-lg px-3 text-xs font-medium text-slate-600 hover:bg-white/60 dark:text-[#A1A1AA] dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    Quay lại
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingData}
+                    onClick={async () => {
+                      setClearingData(true);
+                      try {
+                        await onClearAllData();
+                        setClearStep(0);
+                      } finally {
+                        setClearingData(false);
+                      }
+                    }}
+                    className="min-h-[36px] rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    {clearingData ? 'Đang xóa...' : 'Xác nhận xóa hết'}
                   </button>
                 </div>
               </div>

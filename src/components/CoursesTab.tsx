@@ -575,6 +575,23 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
             </tbody>
           </table>
         </div>
+      ) : courses.length === 0 ? (
+        <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-[#2C2C2E]/70 px-5 py-12 text-center space-y-3">
+          <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+            Chưa có môn học nào
+          </p>
+          <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+            Thêm môn học để quản lý lớp, theo dõi tiến độ tiết dạy và ngày kết thúc dự kiến.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenCreateCourse}
+            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            Thêm môn học mới
+          </button>
+        </div>
       ) : (
         <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2">
           <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
@@ -583,9 +600,9 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           <p className="text-xs text-slate-400 dark:text-[#A1A1AA]">
             {searchQuery
               ? 'Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc.'
-              : 'Thử chọn học kỳ khác hoặc bấm nút "+" bên dưới để thêm môn học mới.'}
+              : 'Thử chọn năm học hoặc học kỳ khác để xem danh sách môn học.'}
           </p>
-          {(yearFilter !== 'all' || semesterFilter !== 'all') && courses.length > 0 && (
+          {(yearFilter !== 'all' || semesterFilter !== 'all') && (
             <button
               type="button"
               onClick={() => {
