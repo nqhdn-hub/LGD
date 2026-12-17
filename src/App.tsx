@@ -115,7 +115,7 @@ import {
   type SaveAppLockOptions,
 } from './components/PinSetupSheet';
 import { RescheduleSheet } from './components/RescheduleSheet';
-import { ScheduleTab } from './components/ScheduleTab';
+import { ScheduleTab, type ScheduleExternalSwipeBridge } from './components/ScheduleTab';
 import { SettingsTab } from './components/SettingsTab';
 import { StandaloneSessionSheet } from './components/StandaloneSessionSheet';
 import { StatsTab } from './components/StatsTab';
@@ -1946,12 +1946,18 @@ export default function App() {
   }, []);
 
   // Outer 4-tab Sliding Carousel state & nested swipe coordination
+  const appShellRef = useRef<HTMLDivElement>(null);
+  const bottomNavRef = useRef<HTMLElement>(null);
   const tabViewportRef = useRef<HTMLDivElement>(null);
   const scheduleTabPaneRef = useRef<HTMLDivElement>(null);
   const coursesTabPaneRef = useRef<HTMLDivElement>(null);
   const statsTabPaneRef = useRef<HTMLDivElement>(null);
   const settingsTabPaneRef = useRef<HTMLDivElement>(null);
   const innerSwipeClaimedRef = useRef<boolean>(false);
+  const scheduleSwipeBridgeRef = useRef<ScheduleExternalSwipeBridge | null>(null);
+  const outerScheduleActiveRef = useRef<boolean>(false);
+  const suppressSwipeClickRef = useRef<boolean>(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
 
   const [tabPaneHeights, setTabPaneHeights] = useState<Record<AppTab, number>>({
     schedule: 0,
@@ -1970,6 +1976,7 @@ export default function App() {
     lastY: number;
     axis: 'pending' | 'horizontal' | 'vertical' | 'ignored';
     paneWidth: number;
+    startedOnNav: boolean;
   } | null>(null);
 
   const activeTabIndex = Math.max(0, TABS_ORDER.indexOf(activeTab));
@@ -2040,6 +2047,10 @@ export default function App() {
   useEffect(() => {
     if (!isTabSwipeBlocked) return;
     tabGestureRef.current = null;
+    if (outerScheduleActiveRef.current) {
+      outerScheduleActiveRef.current = false;
+      scheduleSwipeBridgeRef.current?.onOuterTouchCancel();
+    }
     setIsTabDragging(false);
     setTabDragOffsetPx(0);
   }, [isTabSwipeBlocked]);
@@ -2063,7 +2074,7 @@ export default function App() {
     boundary: HTMLElement | null
   ) => {
     let el = target instanceof HTMLElement ? target : null;
-    while (el && el !== boundary) {
+    while (el && el !== boundary && el !== document.body && el !== document.documentElement) {
       const style = window.getComputedStyle(el);
       if (
         (style.overflowX === 'auto' || style.overflowX === 'scroll') &&
@@ -2077,13 +2088,26 @@ export default function App() {
   };
 
   const handleTabTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (isTabSwipeBlocked || e.touches.length !== 1) {
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+    suppressSwipeClickRef.current = false;
+    outerScheduleActiveRef.current = false;
+
+    const targetEl = e.target instanceof HTMLElement ? e.target : null;
+    if (
+      isTabSwipeBlocked ||
+      e.touches.length !== 1 ||
+      Boolean(document.querySelector('[aria-modal="true"]')) ||
+      Boolean(targetEl && targetEl.closest('[role="dialog"], [aria-modal="true"]'))
+    ) {
       tabGestureRef.current = null;
       return;
     }
     if (
       isEditableElementActiveOrTarget(e.target) ||
-      isInsideHorizontalScrollable(e.target, tabViewportRef.current)
+      isInsideHorizontalScrollable(e.target, appShellRef.current)
     ) {
       tabGestureRef.current = null;
       return;
@@ -2096,6 +2120,8 @@ export default function App() {
       tabGestureRef.current = null;
       return;
     }
+
+    const startedOnNav = Boolean(targetEl && bottomNavRef.current?.contains(targetEl));
     tabGestureRef.current = {
       startX: clientX,
       startY: clientY,
@@ -2103,18 +2129,31 @@ export default function App() {
       lastY: clientY,
       axis: 'pending',
       paneWidth: tabViewportRef.current?.clientWidth || window.innerWidth,
+      startedOnNav,
     };
+
+    if (!startedOnNav && activeTab === 'schedule' && hasScheduleData) {
+      outerScheduleActiveRef.current = true;
+      scheduleSwipeBridgeRef.current?.onOuterTouchStart(e);
+    }
   };
 
   const handleTabTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (isTabSwipeBlocked || e.touches.length !== 1) return;
+
+    if (outerScheduleActiveRef.current) {
+      scheduleSwipeBridgeRef.current?.onOuterTouchMove(e);
+    }
+
     if (innerSwipeClaimedRef.current) {
       tabGestureRef.current = null;
       if (isTabDragging) setIsTabDragging(false);
       if (tabDragOffsetPx !== 0) setTabDragOffsetPx(0);
       return;
     }
+
     const gesture = tabGestureRef.current;
-    if (!gesture || isTabSwipeBlocked || e.touches.length !== 1) return;
+    if (!gesture) return;
     if (gesture.axis === 'vertical' || gesture.axis === 'ignored') return;
 
     const touch = e.touches[0];
@@ -2127,21 +2166,26 @@ export default function App() {
     const absY = Math.abs(deltaY);
 
     if (gesture.axis === 'pending') {
-      if (absX < 10 && absY < 10) return;
-      if (absX > absY * 1.5) {
-        // Priority rule on Tab 1:
-        // - Week view: keep swipes inside ScheduleTab (Week <-> Month)
-        // - Month view: rightward swipe switches Month -> Week; only leftward swipe goes to Tab 2
-        if (activeTab === 'schedule' && hasScheduleData) {
+      // Bottom nav requires |deltaX| >= 20px before activating swipe so tab clicks/taps stay intact
+      const minHorizontalTrigger = gesture.startedOnNav ? 20 : 10;
+      if (absX < minHorizontalTrigger && absY < 14) return;
+      if (absX >= minHorizontalTrigger && absX > absY * 1.5) {
+        // Priority rule on Tab 1 (outside bottom nav bar):
+        // - Week view: keep swipes in ScheduleTab (Week <-> Month)
+        // - Month view: rightward swipe switches Month -> Week; leftward swipe goes to Tab 2
+        if (!gesture.startedOnNav && activeTab === 'schedule' && hasScheduleData) {
           if (calendarMode === 'week' || deltaX > 0) {
             gesture.axis = 'ignored';
             return;
           }
         }
         gesture.axis = 'horizontal';
+        suppressSwipeClickRef.current = true;
         setIsTabDragging(true);
-      } else {
+      } else if (absY >= 14 && absY >= absX) {
         gesture.axis = 'vertical';
+        return;
+      } else {
         return;
       }
     }
@@ -2152,7 +2196,7 @@ export default function App() {
     let offset = deltaX;
 
     if (activeTabIndex === 0) {
-      if (hasScheduleData && calendarMode === 'month') {
+      if (!gesture.startedOnNav && hasScheduleData && calendarMode === 'month') {
         offset = Math.max(-maxSwipe, Math.min(0, deltaX));
       } else {
         offset = deltaX > 0 ? Math.min(44, deltaX * 0.22) : Math.max(-maxSwipe, deltaX);
@@ -2166,11 +2210,23 @@ export default function App() {
     setTabDragOffsetPx(offset);
   };
 
-  const finishTabTouchGesture = (cancelled: boolean, touch?: React.Touch) => {
+  const finishTabTouchGesture = (cancelled: boolean, e?: React.TouchEvent<HTMLDivElement>) => {
+    const wasOuterScheduleActive = outerScheduleActiveRef.current;
+    outerScheduleActiveRef.current = false;
+
+    if (wasOuterScheduleActive) {
+      if (cancelled || !e) {
+        scheduleSwipeBridgeRef.current?.onOuterTouchCancel();
+      } else {
+        scheduleSwipeBridgeRef.current?.onOuterTouchEnd(e);
+      }
+    }
+
     const gesture = tabGestureRef.current;
     tabGestureRef.current = null;
     if (!gesture) return;
 
+    const touch = e?.changedTouches[0];
     const endX = touch ? touch.clientX : gesture.lastX;
     const endY = touch ? touch.clientY : gesture.lastY;
     const deltaX = endX - gesture.startX;
@@ -2182,6 +2238,14 @@ export default function App() {
     setIsTabDragging(false);
     setTabDragOffsetPx(0);
 
+    if (wasHorizontal) {
+      suppressSwipeClickRef.current = true;
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressSwipeClickRef.current = false;
+        suppressClickTimerRef.current = null;
+      }, 220);
+    }
+
     if (cancelled || innerSwipeClaimedRef.current || isTabSwipeBlocked || !wasHorizontal) {
       return;
     }
@@ -2190,7 +2254,7 @@ export default function App() {
     if (!meetsThreshold) return;
 
     if (deltaX < 0 && activeTabIndex < TABS_ORDER.length - 1) {
-      if (activeTab === 'schedule' && hasScheduleData && calendarMode === 'week') {
+      if (!gesture.startedOnNav && activeTab === 'schedule' && hasScheduleData && calendarMode === 'week') {
         return;
       }
       const nextTab = TABS_ORDER[activeTabIndex + 1];
@@ -2208,11 +2272,22 @@ export default function App() {
       finishTabTouchGesture(true);
       return;
     }
-    finishTabTouchGesture(false, e.changedTouches[0]);
+    finishTabTouchGesture(false, e);
   };
 
   const handleTabTouchCancel = () => {
     finishTabTouchGesture(true);
+  };
+
+  const handleShellClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!suppressSwipeClickRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    suppressSwipeClickRef.current = false;
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
   };
 
   const currentTabHeight = tabPaneHeights[activeTab];
@@ -2250,7 +2325,15 @@ export default function App() {
           onRecoverSuccess={handleRecoverUnlock}
         />
       ) : (
-        <div className="relative min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 dark:bg-none dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200">
+        <div
+          ref={appShellRef}
+          className="relative min-h-[100dvh] flex flex-col touch-pan-y bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 dark:bg-none dark:bg-[#1C1C1E] text-slate-900 dark:text-[#F4F4F5] transition-colors duration-200"
+          onTouchStart={handleTabTouchStart}
+          onTouchMove={handleTabTouchMove}
+          onTouchEnd={handleTabTouchEnd}
+          onTouchCancel={handleTabTouchCancel}
+          onClickCapture={handleShellClickCapture}
+        >
       {/* Subtle Ambient Light Layer for Glass Refraction */}
       <div
         aria-hidden="true"
@@ -2262,7 +2345,7 @@ export default function App() {
       </div>
 
       {/* Compact Sticky Frosted Glass Top Header */}
-      <header className="sticky top-0 z-30 h-14 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
+      <header className="sticky top-0 z-30 shrink-0 h-14 border-b border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#1C1C1E]/75 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,23,42,0.04)] pt-safe">
         <div className="mx-auto grid h-full max-w-5xl grid-cols-[auto_1fr_auto] items-center gap-2 px-4 sm:px-6">
           {/* Left: App Lock button & Viewer badge */}
           <div className="flex items-center gap-2 justify-start min-w-0">
@@ -2377,7 +2460,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 mx-auto max-w-5xl px-4 sm:px-6 pt-4 pb-28">
+      <main className="relative z-10 mx-auto w-full flex-1 max-w-5xl px-4 sm:px-6 pt-4 pb-28">
         {accessMode === 'checking' ? (
           <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-5 py-12 text-center">
             <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
@@ -2391,17 +2474,12 @@ export default function App() {
           /* 4-Tab Horizontal Sliding Carousel */
           <div
             ref={tabViewportRef}
-            className={`-mx-1 overflow-x-hidden overflow-y-hidden ${
+            className={`-mx-1 overflow-x-hidden overflow-y-hidden touch-pan-y ${
               isTabAnimating && !isTabDragging ? 'transition-[height] duration-300 ease-out' : ''
             }`}
             style={{
-              touchAction: 'pan-y',
               ...(tabCarouselHeight > 0 ? { height: `${tabCarouselHeight}px` } : {}),
             }}
-            onTouchStart={handleTabTouchStart}
-            onTouchMove={handleTabTouchMove}
-            onTouchEnd={handleTabTouchEnd}
-            onTouchCancel={handleTabTouchCancel}
           >
             <div
               className={`flex w-[400%] items-start will-change-transform ${
@@ -2449,6 +2527,7 @@ export default function App() {
                   modalOpen={isAnyModalOpen || globalSearchOpen || isSearchFocused}
                   isActive={activeTab === 'schedule'}
                   innerSwipeClaimedRef={innerSwipeClaimedRef}
+                  externalSwipeBridgeRef={scheduleSwipeBridgeRef}
                 />
               </div>
 
@@ -2758,10 +2837,11 @@ export default function App() {
       {/* Floating Glass Pill 4-Tab Bottom Navigation Bar */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 sm:px-6 pb-[max(env(safe-area-inset-bottom,0px),10px)]">
         <nav
+          ref={bottomNavRef}
           aria-label="Điều hướng chính"
-          className="glass-floating-pill pointer-events-auto mx-auto max-w-lg rounded-[26px] border border-white/60 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-xl shadow-lg shadow-slate-900/5 p-1.5"
+          className="glass-floating-pill pointer-events-auto touch-pan-y mx-auto max-w-lg rounded-[26px] border border-white/60 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 backdrop-blur-xl shadow-lg shadow-slate-900/5 p-1.5"
         >
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-4 gap-1 touch-pan-y">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -2773,7 +2853,7 @@ export default function App() {
                     setActiveTab(item.id);
                     if (item.id !== 'courses') setSelectedCourseId(null);
                   }}
-                  className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-[20px] px-1 transition-all cursor-pointer ${
+                  className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-[20px] px-1 touch-pan-y transition-all cursor-pointer ${
                     active
                       ? 'bg-[#2563EB]/12 dark:bg-blue-500/20 text-[#2563EB] dark:text-blue-400 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.65)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
                       : 'text-slate-500 hover:text-slate-800 hover:bg-white/40 dark:text-[#A1A1AA] dark:hover:text-[#F4F4F5] dark:hover:bg-white/5'

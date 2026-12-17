@@ -22,6 +22,13 @@ import { getDayConflictingSessions } from '../utils/conflicts';
 import { SessionCard } from './SessionCard';
 import { SessionTable } from './SessionTable';
 
+export interface ScheduleExternalSwipeBridge {
+  onOuterTouchStart: (e: React.TouchEvent<HTMLElement>) => void;
+  onOuterTouchMove: (e: React.TouchEvent<HTMLElement>) => void;
+  onOuterTouchEnd: (e: React.TouchEvent<HTMLElement>) => void;
+  onOuterTouchCancel: () => void;
+}
+
 interface ScheduleTabProps {
   mode: CalendarMode;
   onModeChange: (mode: CalendarMode) => void;
@@ -44,6 +51,7 @@ interface ScheduleTabProps {
   modalOpen?: boolean;
   isActive?: boolean;
   innerSwipeClaimedRef?: React.MutableRefObject<boolean>;
+  externalSwipeBridgeRef?: React.MutableRefObject<ScheduleExternalSwipeBridge | null>;
 }
 
 const WEEKDAY_HEADERS = [1, 2, 3, 4, 5, 6, 0];
@@ -70,6 +78,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   modalOpen = false,
   isActive = true,
   innerSwipeClaimedRef,
+  externalSwipeBridgeRef,
 }) => {
   const todayISO = getTodayISO();
   const currentMins = getCurrentMinutes();
@@ -195,7 +204,23 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (innerSwipeClaimedRef) innerSwipeClaimedRef.current = false;
-    if (!isActive || modalOpen || !hasScheduleData || e.touches.length !== 1) {
+    if (
+      !isActive ||
+      modalOpen ||
+      !hasScheduleData ||
+      e.touches.length !== 1 ||
+      Boolean(document.querySelector('[aria-modal="true"]'))
+    ) {
+      gestureRef.current = null;
+      return;
+    }
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      active instanceof HTMLSelectElement ||
+      (active instanceof HTMLElement && active.isContentEditable)
+    ) {
       gestureRef.current = null;
       return;
     }
@@ -314,6 +339,50 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const handleTouchCancel = () => {
     finishTouchGesture(true);
   };
+
+  const outerHandlersRef = useRef<ScheduleExternalSwipeBridge>({
+    onOuterTouchStart: () => {},
+    onOuterTouchMove: () => {},
+    onOuterTouchEnd: () => {},
+    onOuterTouchCancel: () => {},
+  });
+
+  outerHandlersRef.current = {
+    onOuterTouchStart: (e) => {
+      if (viewportRef.current && e.target instanceof Node && viewportRef.current.contains(e.target)) {
+        return;
+      }
+      handleTouchStart(e as React.TouchEvent<HTMLDivElement>);
+    },
+    onOuterTouchMove: (e) => {
+      if (viewportRef.current && e.target instanceof Node && viewportRef.current.contains(e.target)) {
+        return;
+      }
+      handleTouchMove(e as React.TouchEvent<HTMLDivElement>);
+    },
+    onOuterTouchEnd: (e) => {
+      if (viewportRef.current && e.target instanceof Node && viewportRef.current.contains(e.target)) {
+        return;
+      }
+      handleTouchEnd(e as React.TouchEvent<HTMLDivElement>);
+    },
+    onOuterTouchCancel: () => {
+      finishTouchGesture(true);
+    },
+  };
+
+  useEffect(() => {
+    if (!externalSwipeBridgeRef) return;
+    externalSwipeBridgeRef.current = {
+      onOuterTouchStart: (e) => outerHandlersRef.current.onOuterTouchStart(e),
+      onOuterTouchMove: (e) => outerHandlersRef.current.onOuterTouchMove(e),
+      onOuterTouchEnd: (e) => outerHandlersRef.current.onOuterTouchEnd(e),
+      onOuterTouchCancel: () => outerHandlersRef.current.onOuterTouchCancel(),
+    };
+    return () => {
+      externalSwipeBridgeRef.current = null;
+    };
+  }, [externalSwipeBridgeRef]);
 
   const activePaneHeight = mode === 'week' ? paneHeights.week : paneHeights.month;
   const maxPaneHeight = Math.max(paneHeights.week, paneHeights.month);
