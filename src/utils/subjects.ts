@@ -179,6 +179,7 @@ export function migrateAndNormalizeSubjects(
         ...(cleanCode ? { code: cleanCode } : {}),
         defaultPeriods,
         ...(typeof obj.createdAt === 'string' && obj.createdAt ? { createdAt: obj.createdAt } : {}),
+        ...(typeof obj.updatedAt === 'string' && obj.updatedAt ? { updatedAt: obj.updatedAt } : {}),
       };
       subjects.push(subj);
       subjectById.set(subj.id, subj);
@@ -243,4 +244,145 @@ export function migrateAndNormalizeSubjects(
   });
 
   return { subjects, courses };
+}
+
+function getSubjectTimestampMs(subj: Pick<Subject, 'createdAt' | 'updatedAt'>): number {
+  const updatedMs = subj.updatedAt ? Date.parse(subj.updatedAt) : NaN;
+  if (Number.isFinite(updatedMs)) return updatedMs;
+  const createdMs = subj.createdAt ? Date.parse(subj.createdAt) : NaN;
+  return Number.isFinite(createdMs) ? createdMs : 0;
+}
+
+function areSubjectsEquivalent(a: Subject, b: Subject): boolean {
+  return (
+    a.id === b.id &&
+    formatSubjectName(a.name) === formatSubjectName(b.name) &&
+    formatSubjectCode(a.code) === formatSubjectCode(b.code) &&
+    a.defaultPeriods === b.defaultPeriods
+  );
+}
+
+export interface MergeSubjectsWithLocalParams {
+  remoteSubjects: Subject[];
+  localSubjects: Subject[];
+  pendingUpserted: Map<string, Subject>;
+  pendingDeletedIds: Set<string>;
+  hasPendingLocalChanges?: boolean;
+  remoteDocUpdatedAt?: number;
+  nowMs?: number;
+}
+
+/**
+ * Merges incoming remote subjects with local subjects by ID (never blindly replacing the array):
+ * - Preserves pending local additions/edits until confirmed on the server.
+ * - Preserves local subjects missing on server when local has unsynced edits or newer createdAt/updatedAt.
+ * - Keeps 0-class subjects intact without ever re-deriving subjects from classes.
+ */
+export function mergeSubjectsWithLocal({
+  remoteSubjects,
+  localSubjects,
+  pendingUpserted,
+  pendingDeletedIds,
+  hasPendingLocalChanges = false,
+  remoteDocUpdatedAt,
+  nowMs = Date.now(),
+}: MergeSubjectsWithLocalParams): { subjects: Subject[]; needsPushBack: boolean } {
+  const remoteIdSet = new Set(remoteSubjects.map((s) => s.id));
+  let hadStaleDeleted = false;
+  for (const delId of Array.from(pendingDeletedIds)) {
+    if (remoteIdSet.has(delId)) {
+      hadStaleDeleted = true;
+    } else {
+      pendingDeletedIds.delete(delId);
+    }
+  }
+
+  const baseRemote = remoteSubjects.filter((s) => !pendingDeletedIds.has(s.id));
+  const remoteById = new Map(baseRemote.map((s) => [s.id, s]));
+  const merged = [...baseRemote];
+  let needsPushBack = hadStaleDeleted;
+
+  const upsertIntoMerged = (candidate: Subject, preferCandidate: boolean) => {
+    const idxById = merged.findIndex((s) => s.id === candidate.id);
+    if (idxById >= 0) {
+      if (preferCandidate) {
+        merged[idxById] = candidate;
+      }
+      return;
+    }
+    const normKey = normalizeSubjectKey(candidate.name);
+    const idxByName = normKey
+      ? merged.findIndex((s) => normalizeSubjectKey(s.name) === normKey)
+      : -1;
+    if (idxByName >= 0) {
+      if (preferCandidate) {
+        merged[idxByName] = candidate;
+      }
+      return;
+    }
+    merged.push(candidate);
+  };
+
+  // 1. Apply explicit pending upserts first and only clear entries once confirmed on server
+  for (const [subjId, pendingSubj] of Array.from(pendingUpserted.entries())) {
+    const remoteMatch = remoteById.get(subjId);
+    const isConfirmed =
+      Boolean(remoteMatch) &&
+      areSubjectsEquivalent(remoteMatch!, pendingSubj) &&
+      getSubjectTimestampMs(remoteMatch!) >= getSubjectTimestampMs(pendingSubj);
+
+    if (isConfirmed) {
+      pendingUpserted.delete(subjId);
+      continue;
+    }
+
+    needsPushBack = true;
+    upsertIntoMerged(pendingSubj, true);
+  }
+
+  // 2. Protect any local subjects that have newer createdAt/updatedAt or haven't reached server yet
+  const RECENT_LOCAL_GRACE_MS = 120_000;
+  for (const localSubj of localSubjects) {
+    if (pendingDeletedIds.has(localSubj.id)) continue;
+    if (pendingUpserted.has(localSubj.id)) continue;
+
+    const localTs = getSubjectTimestampMs(localSubj);
+    const remoteMatch = remoteById.get(localSubj.id);
+
+    if (remoteMatch) {
+      const remoteTs = getSubjectTimestampMs(remoteMatch);
+      if (localTs > remoteTs && !areSubjectsEquivalent(localSubj, remoteMatch)) {
+        needsPushBack = true;
+        upsertIntoMerged(localSubj, true);
+      }
+      continue;
+    }
+
+    // Local subject is not yet present on the server by ID
+    const normKey = normalizeSubjectKey(localSubj.name);
+    const sameNameRemote = normKey
+      ? merged.find((s) => normalizeSubjectKey(s.name) === normKey)
+      : undefined;
+
+    const isLocalNewerThanRemoteDoc =
+      localTs > 0 &&
+      (typeof remoteDocUpdatedAt !== 'number' || localTs >= remoteDocUpdatedAt - 5000);
+    const isRecentlyCreatedLocally =
+      localTs > 0 && nowMs - localTs >= -5000 && nowMs - localTs <= RECENT_LOCAL_GRACE_MS;
+
+    if (hasPendingLocalChanges || isLocalNewerThanRemoteDoc || isRecentlyCreatedLocally) {
+      if (sameNameRemote) {
+        const remoteNameTs = getSubjectTimestampMs(sameNameRemote);
+        if (localTs > remoteNameTs && !areSubjectsEquivalent(localSubj, sameNameRemote)) {
+          needsPushBack = true;
+          upsertIntoMerged(localSubj, true);
+        }
+      } else {
+        needsPushBack = true;
+        upsertIntoMerged(localSubj, true);
+      }
+    }
+  }
+
+  return { subjects: merged, needsPushBack };
 }

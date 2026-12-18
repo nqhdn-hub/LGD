@@ -32,6 +32,7 @@ export interface Subject {
   code?: string; // Mã môn viết tắt
   defaultPeriods: number; // Số tiết bắt buộc
   createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Course {

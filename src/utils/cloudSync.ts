@@ -478,7 +478,7 @@ export async function syncUserScheduleNow(
   options?: { hasPendingLocalChanges?: boolean }
 ): Promise<
   | { action: 'pushed'; hash: string; syncedAt: number }
-  | { action: 'pulled'; data: AppData; hash: string; syncedAt: number }
+  | { action: 'pulled'; data: AppData; hash: string; syncedAt: number; updatedAt?: number }
   | { action: 'noop'; hash: string; syncedAt: number }
 > {
   if (!isFirebaseConfigured || !db || !uid) {
@@ -501,15 +501,17 @@ export async function syncUserScheduleNow(
     return { action: 'pushed', hash: localHash, syncedAt: Date.now() };
   }
 
-  const normalized = normalizeAppData(snap.data());
+  const raw = snap.data() as Record<string, unknown> | undefined;
+  const normalized = normalizeAppData(raw);
   if (!normalized) {
     await pushUserScheduleDoc(uid, localData, clientId);
     return { action: 'pushed', hash: localHash, syncedAt: Date.now() };
   }
 
   const remoteHash = computeAppDataHash(normalized);
+  const updatedAt = typeof raw?.updatedAt === 'number' ? raw.updatedAt : undefined;
   if (remoteHash !== localHash) {
-    return { action: 'pulled', data: normalized, hash: remoteHash, syncedAt: Date.now() };
+    return { action: 'pulled', data: normalized, hash: remoteHash, syncedAt: Date.now(), updatedAt };
   }
 
   return { action: 'noop', hash: localHash, syncedAt: Date.now() };

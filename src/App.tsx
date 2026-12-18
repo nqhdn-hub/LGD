@@ -142,6 +142,7 @@ import {
   doesCourseMatchSubjectForSync,
   formatSubjectCode,
   formatSubjectName,
+  mergeSubjectsWithLocal,
   normalizeSubjectKey,
   resolveBaseClassNameForSubjectUpdate,
 } from './utils/subjects';
@@ -228,6 +229,7 @@ export default function App() {
   const lastLocalPushSentAtRef = React.useRef<number>(0);
   const lastPushedOrInFlightHashRef = React.useRef<string | null>(null);
   const lastSavedLocalHashRef = React.useRef<string | null>(null);
+  const firestorePushChainRef = React.useRef<Promise<boolean>>(Promise.resolve(true));
   const pendingUpsertedSubjectsRef = React.useRef<Map<string, Subject>>(new Map());
   const pendingDeletedSubjectIdsRef = React.useRef<Set<string>>(new Set());
   const hasPendingCloudSyncRef = React.useRef<boolean>(Boolean(loadPendingCloudSyncUid()));
@@ -241,61 +243,25 @@ export default function App() {
   const lastResumeSyncCheckRef = React.useRef<number>(0);
 
   const reconcileRemoteSubjects = useCallback(
-    (remoteSubjects: Subject[]): { subjects: Subject[]; needsPushBack: boolean } => {
-      const deletedSet = pendingDeletedSubjectIdsRef.current;
-      const upsertedMap = pendingUpsertedSubjectsRef.current;
-
-      // Clean up confirmed deletions (no longer present on server)
-      const remoteIdSet = new Set(remoteSubjects.map((s) => s.id));
-      let hadStaleDeleted = false;
-      for (const delId of Array.from(deletedSet)) {
-        if (remoteIdSet.has(delId)) {
-          hadStaleDeleted = true;
-        } else {
-          deletedSet.delete(delId);
-        }
-      }
-
-      const baseSubjects = remoteSubjects.filter((s) => !deletedSet.has(s.id));
-      if (upsertedMap.size === 0) {
-        return { subjects: baseSubjects, needsPushBack: hadStaleDeleted };
-      }
-
-      const byId = new Map(baseSubjects.map((s) => [s.id, s]));
-      const keySet = new Set(baseSubjects.map((s) => normalizeSubjectKey(s.name)));
-      const merged = [...baseSubjects];
-      let needsPushBack = hadStaleDeleted;
-
-      for (const [subjId, localSubj] of Array.from(upsertedMap.entries())) {
-        const remoteMatch = byId.get(subjId);
-        const isConfirmed =
-          Boolean(remoteMatch) &&
-          remoteMatch!.name === localSubj.name &&
-          formatSubjectCode(remoteMatch!.code) === formatSubjectCode(localSubj.code) &&
-          remoteMatch!.defaultPeriods === localSubj.defaultPeriods;
-
-        if (isConfirmed) {
-          upsertedMap.delete(subjId);
-          continue;
-        }
-
-        needsPushBack = true;
-        if (remoteMatch) {
-          const idx = merged.findIndex((s) => s.id === subjId);
-          if (idx >= 0) merged[idx] = localSubj;
-        } else if (!keySet.has(normalizeSubjectKey(localSubj.name))) {
-          merged.push(localSubj);
-          keySet.add(normalizeSubjectKey(localSubj.name));
-        }
-      }
-
-      return { subjects: merged, needsPushBack };
+    (
+      remoteSubjects: Subject[],
+      localSubjects: Subject[] = latestDataRef.current.subjects ?? [],
+      options?: { hasPendingLocalChanges?: boolean; remoteDocUpdatedAt?: number }
+    ): { subjects: Subject[]; needsPushBack: boolean } => {
+      return mergeSubjectsWithLocal({
+        remoteSubjects,
+        localSubjects,
+        pendingUpserted: pendingUpsertedSubjectsRef.current,
+        pendingDeletedIds: pendingDeletedSubjectIdsRef.current,
+        hasPendingLocalChanges: options?.hasPendingLocalChanges ?? false,
+        remoteDocUpdatedAt: options?.remoteDocUpdatedAt,
+      });
     },
     []
   );
 
   const executeFirestorePush = useCallback(
-    async (uid: string, snapshot: AppData, hash: string): Promise<boolean> => {
+    (uid: string, snapshot: AppData, hash: string): Promise<boolean> => {
       inFlightPushCountRef.current += 1;
       pendingLocalPushRef.current = true;
       lastPushedOrInFlightHashRef.current = hash;
@@ -305,37 +271,42 @@ export default function App() {
       }
       setIsSyncing(true);
 
-      try {
-        const writtenAt = await pushUserScheduleDoc(uid, snapshot, clientIdRef.current);
-        if (writtenAt > lastLocalPushSentAtRef.current) {
-          lastLocalPushSentAtRef.current = writtenAt;
+      const task = firestorePushChainRef.current.then(async () => {
+        try {
+          const writtenAt = await pushUserScheduleDoc(uid, snapshot, clientIdRef.current);
+          if (writtenAt > lastLocalPushSentAtRef.current) {
+            lastLocalPushSentAtRef.current = writtenAt;
+          }
+          lastCloudHashRef.current = hash;
+          if (computeAppDataHash(latestDataRef.current) === hash) {
+            hasPendingCloudSyncRef.current = false;
+            clearPendingCloudSyncUid();
+          }
+          setSyncError(null);
+          setLastSyncedAt(Date.now());
+          return true;
+        } catch (err) {
+          if (lastPushedOrInFlightHashRef.current === hash) {
+            lastPushedOrInFlightHashRef.current = null;
+          }
+          hasPendingCloudSyncRef.current = true;
+          savePendingCloudSyncUid(uid);
+          const { code, message } = formatFirestoreErrorMessage(err);
+          if (code !== 'unavailable') {
+            setSyncError(message);
+          }
+          return false;
+        } finally {
+          inFlightPushCountRef.current = Math.max(0, inFlightPushCountRef.current - 1);
+          if (inFlightPushCountRef.current === 0) {
+            pendingLocalPushRef.current = false;
+            setIsSyncing(false);
+          }
         }
-        lastCloudHashRef.current = hash;
-        if (computeAppDataHash(latestDataRef.current) === hash) {
-          hasPendingCloudSyncRef.current = false;
-          clearPendingCloudSyncUid();
-        }
-        setSyncError(null);
-        setLastSyncedAt(Date.now());
-        return true;
-      } catch (err) {
-        if (lastPushedOrInFlightHashRef.current === hash) {
-          lastPushedOrInFlightHashRef.current = null;
-        }
-        hasPendingCloudSyncRef.current = true;
-        savePendingCloudSyncUid(uid);
-        const { code, message } = formatFirestoreErrorMessage(err);
-        if (code !== 'unavailable') {
-          setSyncError(message);
-        }
-        return false;
-      } finally {
-        inFlightPushCountRef.current = Math.max(0, inFlightPushCountRef.current - 1);
-        if (inFlightPushCountRef.current === 0) {
-          pendingLocalPushRef.current = false;
-          setIsSyncing(false);
-        }
-      }
+      });
+
+      firestorePushChainRef.current = task.catch(() => false);
+      return task;
     },
     []
   );
@@ -343,22 +314,35 @@ export default function App() {
   const persistLocalAndCloudImmediate = useCallback(
     async (snapshot: AppData, hash: string) => {
       lastSavedLocalHashRef.current = hash;
-      await saveAppDataAuto(snapshot, ramSessionRef.current);
 
       const uid = authUidRef.current;
       const mode = accessModeRef.current;
-      if (
-        !isFirebaseConfigured ||
-        !uid ||
-        mode === 'viewer' ||
-        mode === 'checking' ||
-        mode === 'local'
-      ) {
+      const shouldPushCloud = Boolean(
+        isFirebaseConfigured &&
+          uid &&
+          mode !== 'viewer' &&
+          mode !== 'checking' &&
+          mode !== 'local' &&
+          lastPushedOrInFlightHashRef.current !== hash
+      );
+
+      // Claim in-flight status synchronously BEFORE awaiting localStorage encryption
+      // so the 250ms debounce useEffect cannot fire a racing duplicate push.
+      if (shouldPushCloud) {
+        lastPushedOrInFlightHashRef.current = hash;
+        pendingLocalPushRef.current = true;
+      }
+
+      try {
+        await saveAppDataAuto(snapshot, ramSessionRef.current);
+      } catch (err) {
+        console.error('[persistLocalAndCloudImmediate] Local storage persistence failed:', err);
+      }
+
+      if (!shouldPushCloud || !uid) {
         return;
       }
-      if (lastPushedOrInFlightHashRef.current === hash) {
-        return;
-      }
+
       await executeFirestorePush(uid, snapshot, hash);
     },
     [executeFirestorePush]
@@ -676,18 +660,21 @@ export default function App() {
       onRemoteData: (remoteData, remoteHash, syncedAt, meta) => {
         if (isLockedRef.current || !hasUnlockedLocalDataRef.current) return;
         if (inFlightPushCountRef.current > 0 || pendingLocalPushRef.current) return;
+
+        const current = latestDataRef.current;
+        const currentHash = computeAppDataHash(current);
+
         if (
           meta?.updatedBy === clientIdRef.current &&
           typeof meta.updatedAt === 'number' &&
-          meta.updatedAt < lastLocalPushSentAtRef.current
+          meta.updatedAt <= lastLocalPushSentAtRef.current &&
+          remoteHash !== currentHash
         ) {
           return;
         }
         setSyncError(null);
         setIsSyncing(false);
         setLastSyncedAt(syncedAt);
-        const current = latestDataRef.current;
-        const currentHash = computeAppDataHash(current);
         lastCloudHashRef.current = remoteHash;
 
         if (remoteHash === currentHash) {
@@ -715,16 +702,14 @@ export default function App() {
             current.sessions.length === 0 &&
             (remoteData.courses.length > 0 || remoteData.sessions.length > 0)
           ) {
-            const existingSubjKeys = new Set(
-              (remoteData.subjects ?? []).map((s) => normalizeSubjectKey(s.name))
-            );
-            const extraLocalSubjects = (current.subjects ?? []).filter(
-              (s) => !existingSubjKeys.has(normalizeSubjectKey(s.name))
-            );
-            const mergedSubjects = reconcileRemoteSubjects([
-              ...(remoteData.subjects ?? []),
-              ...extraLocalSubjects,
-            ]).subjects;
+            const mergedSubjects = reconcileRemoteSubjects(
+              remoteData.subjects ?? [],
+              current.subjects ?? [],
+              {
+                hasPendingLocalChanges: true,
+                remoteDocUpdatedAt: meta?.updatedAt,
+              }
+            ).subjects;
             const keepLocalAppLock =
               recoveryForceDisableLockRef.current ||
               Boolean(
@@ -764,7 +749,14 @@ export default function App() {
           return;
         }
 
-        const reconciled = reconcileRemoteSubjects(remoteData.subjects ?? []);
+        const reconciled = reconcileRemoteSubjects(
+          remoteData.subjects ?? [],
+          current.subjects ?? [],
+          {
+            hasPendingLocalChanges: false,
+            remoteDocUpdatedAt: meta?.updatedAt,
+          }
+        );
         const keepLocalAppLock =
           recoveryForceDisableLockRef.current ||
           Boolean(
@@ -923,6 +915,16 @@ export default function App() {
     const executePush = () => {
       if (flushed) return;
       flushed = true;
+      if (
+        lastPushedOrInFlightHashRef.current === currentHash ||
+        computeAppDataHash(latestDataRef.current) !== currentHash
+      ) {
+        if (inFlightPushCountRef.current === 0) {
+          pendingLocalPushRef.current = false;
+          setIsSyncing(false);
+        }
+        return;
+      }
       void executeFirestorePush(uid, data, currentHash);
     };
 
@@ -1034,7 +1036,10 @@ export default function App() {
     setSyncError(null);
     try {
       const hasPendingLocalChanges =
-        hasPendingCloudSyncRef.current || Boolean(loadPendingCloudSyncUid());
+        hasPendingCloudSyncRef.current ||
+        pendingUpsertedSubjectsRef.current.size > 0 ||
+        pendingDeletedSubjectIdsRef.current.size > 0 ||
+        Boolean(loadPendingCloudSyncUid());
       const res = await syncUserScheduleNow(
         uid,
         latestDataRef.current,
@@ -1046,7 +1051,14 @@ export default function App() {
       setLastSyncedAt(res.syncedAt);
       if (res.action === 'pulled') {
         const current = latestDataRef.current;
-        const reconciled = reconcileRemoteSubjects(res.data.subjects ?? []);
+        const reconciled = reconcileRemoteSubjects(
+          res.data.subjects ?? [],
+          current.subjects ?? [],
+          {
+            hasPendingLocalChanges,
+            remoteDocUpdatedAt: res.updatedAt,
+          }
+        );
         const mergedAppLock = res.data.appLock
           ? {
               ...res.data.appLock,
@@ -1077,8 +1089,10 @@ export default function App() {
       } else {
         hasPendingCloudSyncRef.current = false;
         clearPendingCloudSyncUid();
-        pendingUpsertedSubjectsRef.current.clear();
-        pendingDeletedSubjectIdsRef.current.clear();
+        if (res.action === 'noop') {
+          pendingUpsertedSubjectsRef.current.clear();
+          pendingDeletedSubjectIdsRef.current.clear();
+        }
       }
       notify('Đã đồng bộ dữ liệu với Google Cloud.');
     } catch (err) {
@@ -1092,7 +1106,7 @@ export default function App() {
     } finally {
       setIsSyncing(false);
     }
-  }, [authUser?.uid, accessMode, viewerOwnerUid, isSyncing, notify]);
+  }, [authUser?.uid, accessMode, viewerOwnerUid, isSyncing, notify, reconcileRemoteSubjects, executeFirestorePush]);
 
   const handleAddViewerEmail = useCallback(
     async (rawEmail: string): Promise<boolean> => {
@@ -1258,14 +1272,12 @@ export default function App() {
 
       const snapshot = latestDataRef.current;
       const localHash = computeAppDataHash(snapshot);
-      if (lastCloudHashRef.current !== null && lastCloudHashRef.current !== localHash) {
-        lastCloudHashRef.current = localHash;
-        pushUserScheduleDoc(uid, snapshot, clientIdRef.current)
-          .then(() => {
-            setSyncError(null);
-            setLastSyncedAt(Date.now());
-          })
-          .catch(() => {});
+      if (
+        lastCloudHashRef.current !== null &&
+        lastCloudHashRef.current !== localHash &&
+        lastPushedOrInFlightHashRef.current !== localHash
+      ) {
+        void executeFirestorePush(uid, snapshot, localHash);
       }
     };
 
@@ -1420,12 +1432,29 @@ export default function App() {
     }, 60);
   }, []);
 
+  const applyAtomicStateMutation = useCallback(
+    (mutator: (prev: AppData) => AppData, immediatePersist = false): AppData => {
+      const nextData = mutator(latestDataRef.current);
+      const nextHash = computeAppDataHash(nextData);
+      hasPendingCloudSyncRef.current = true;
+      savePendingCloudSyncUid(authUidRef.current ?? 'local');
+      latestDataRef.current = nextData;
+      lastKnownLocalHashRef.current = nextHash;
+      setData((prev) => mutator(prev));
+      if (immediatePersist) {
+        void persistLocalAndCloudImmediate(nextData, nextHash);
+      }
+      return nextData;
+    },
+    [persistLocalAndCloudImmediate]
+  );
+
   const handleAddAcademicYear = useCallback(
     (rawYear: string) => {
       if (isReadOnlyViewer) return;
       const formatted = parseAcademicYearInput(rawYear);
       if (!formatted) return;
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
         const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
         if (currentList.includes(formatted)) {
           return prev.academicYears ? prev : { ...prev, academicYears: currentList };
@@ -1436,14 +1465,14 @@ export default function App() {
         };
       });
     },
-    [isReadOnlyViewer]
+    [isReadOnlyViewer, applyAtomicStateMutation]
   );
 
   const handleDeleteAcademicYear = useCallback(
     (year: string) => {
       if (isReadOnlyViewer) return;
       let fallbackYear = 'all';
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
         const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
         const nextYears = currentList.filter((y) => y !== year);
         fallbackYear = nextYears.includes(currentSystemTerm.academicYear)
@@ -1457,7 +1486,7 @@ export default function App() {
       setCourseYearFilter((prev) => (prev === year ? fallbackYear : prev));
       setStatYear((prev) => (prev === year ? fallbackYear : prev));
     },
-    [isReadOnlyViewer, currentSystemTerm.academicYear]
+    [isReadOnlyViewer, currentSystemTerm.academicYear, applyAtomicStateMutation]
   );
 
   // Subject catalog CRUD handlers
@@ -1483,12 +1512,14 @@ export default function App() {
         return null;
       }
 
+      const nowIso = new Date().toISOString();
       const newSubject: Subject = {
         id: createId('subj'),
         name: cleanName,
         ...(cleanCode ? { code: cleanCode } : {}),
         defaultPeriods: cleanPeriods,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
 
       pendingDeletedSubjectIdsRef.current.delete(newSubject.id);
@@ -1507,7 +1538,7 @@ export default function App() {
 
       setData((prev) => {
         const prevSubjects = prev.subjects ?? [];
-        if (prevSubjects.some((s) => normalizeSubjectKey(s.name) === key)) {
+        if (prevSubjects.some((s) => s.id === newSubject.id || normalizeSubjectKey(s.name) === key)) {
           return prev;
         }
         return {
@@ -1557,6 +1588,7 @@ export default function App() {
         name: cleanName,
         ...(cleanCode ? { code: cleanCode } : { code: undefined }),
         defaultPeriods: cleanPeriods,
+        updatedAt: new Date().toISOString(),
       };
 
       const applySubjectUpdate = (prev: AppData): { next: AppData; syncedClassCount: number } => {
@@ -1705,7 +1737,8 @@ export default function App() {
   // Course CRUD handlers
   const commitCreateCourse = useCallback(
     (course: Course, generated: TeachingSession[]) => {
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
+        if (prev.courses.some((c) => c.id === course.id)) return prev;
         const merged = [...prev.sessions, ...generated];
         const recalculated = recalculateCourseSessions(course, merged, false);
         const nextCourses = [...prev.courses, course];
@@ -1715,10 +1748,10 @@ export default function App() {
           sessions: recalculated,
           academicYears: mergeAcademicYears(prev.academicYears, nextCourses, recalculated),
         };
-      });
+      }, true);
       notify(`Đã tạo lớp ${course.classCode} (${generated.length} buổi).`);
     },
-    [notify]
+    [applyAtomicStateMutation, notify]
   );
 
   const handleCreateCourse = useCallback(
@@ -1730,7 +1763,7 @@ export default function App() {
         course.totalPeriods,
         course.weeklySlots
       );
-      const conflicts = detectConflicts(generated, data.sessions);
+      const conflicts = detectConflicts(generated, latestDataRef.current.sessions);
       if (conflicts.length > 0) {
         setPendingConflict({
           conflicts,
@@ -1746,13 +1779,13 @@ export default function App() {
       commitCreateCourse(course, generated);
       return true;
     },
-    [isReadOnlyViewer, data.sessions, commitCreateCourse]
+    [isReadOnlyViewer, commitCreateCourse]
   );
 
   const handleEditCourseMeta = useCallback(
     (updatedCourse: Course) => {
       if (isReadOnlyViewer) return;
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
         const nextCourses = prev.courses.map((c) =>
           c.id === updatedCourse.id ? updatedCourse : c
         );
@@ -1776,28 +1809,28 @@ export default function App() {
           sessions: recalculated,
           academicYears: mergeAcademicYears(prev.academicYears, nextCourses, recalculated),
         };
-      });
+      }, true);
       notify('Đã cập nhật thông tin lớp học.');
     },
-    [isReadOnlyViewer, notify]
+    [isReadOnlyViewer, applyAtomicStateMutation, notify]
   );
 
   const handleDeleteCourse = useCallback(
     (courseId: string) => {
       if (isReadOnlyViewer) return;
-      setData((prev) => ({
+      applyAtomicStateMutation((prev) => ({
         ...prev,
         courses: prev.courses.filter((c) => c.id !== courseId),
         sessions: prev.sessions.filter((s) => s.courseId !== courseId),
-      }));
+      }), true);
       notify('Đã xóa lớp học.');
     },
-    [isReadOnlyViewer, notify]
+    [isReadOnlyViewer, applyAtomicStateMutation, notify]
   );
 
   const commitRescheduleCourse = useCallback(
     (courseId: string, effectiveDate: string, newSlots: WeeklySlot[]) => {
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
         const course = prev.courses.find((c) => c.id === courseId);
         if (!course) return prev;
         const { updatedCourse, updatedSessions } = rescheduleCourseFromDate(
@@ -1811,31 +1844,32 @@ export default function App() {
           courses: prev.courses.map((c) => (c.id === courseId ? updatedCourse : c)),
           sessions: updatedSessions,
         };
-      });
+      }, true);
       notify('Đã điều chỉnh và rải lại lịch dạy.');
     },
-    [notify]
+    [applyAtomicStateMutation, notify]
   );
 
   const handleRescheduleCourse = useCallback(
     (courseId: string, effectiveDate: string, newSlots: WeeklySlot[]): boolean => {
       if (isReadOnlyViewer) return false;
-      const course = data.courses.find((c) => c.id === courseId);
+      const current = latestDataRef.current;
+      const course = current.courses.find((c) => c.id === courseId);
       if (!course) return true;
-      const oldIds = new Set(data.sessions.map((s) => s.id));
+      const oldIds = new Set(current.sessions.map((s) => s.id));
       const removedIds = new Set(
-        data.sessions
+        current.sessions
           .filter((s) => s.courseId === courseId && s.date >= effectiveDate)
           .map((s) => s.id)
       );
       const { updatedSessions } = rescheduleCourseFromDate(
         course,
-        data.sessions,
+        current.sessions,
         effectiveDate,
         newSlots
       );
       const newGenerated = updatedSessions.filter((s) => !oldIds.has(s.id));
-      const conflicts = detectConflicts(newGenerated, data.sessions, removedIds);
+      const conflicts = detectConflicts(newGenerated, current.sessions, removedIds);
       if (conflicts.length > 0) {
         setPendingConflict({
           conflicts,
@@ -1849,13 +1883,13 @@ export default function App() {
       commitRescheduleCourse(courseId, effectiveDate, newSlots);
       return true;
     },
-    [isReadOnlyViewer, data.courses, data.sessions, commitRescheduleCourse]
+    [isReadOnlyViewer, commitRescheduleCourse]
   );
 
   // Session CRUD handlers
   const commitSaveSession = useCallback(
     (updated: TeachingSession, rebalanceCourse: boolean) => {
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
         const nextSessions = prev.sessions.map((s) => (s.id === updated.id ? updated : s));
         const course = updated.courseId
           ? prev.courses.find((c) => c.id === updated.courseId)
@@ -1873,14 +1907,18 @@ export default function App() {
           : 'Đã cập nhật buổi dạy.'
       );
     },
-    [notify]
+    [applyAtomicStateMutation, notify]
   );
 
   const handleSaveSession = useCallback(
     (updated: TeachingSession, rebalanceCourse: boolean): boolean => {
       if (isReadOnlyViewer) return false;
       if (updated.status !== 'off') {
-        const conflicts = detectConflicts([updated], data.sessions, new Set([updated.id]));
+        const conflicts = detectConflicts(
+          [updated],
+          latestDataRef.current.sessions,
+          new Set([updated.id])
+        );
         if (conflicts.length > 0) {
           setPendingConflict({
             conflicts,
@@ -1895,12 +1933,13 @@ export default function App() {
       commitSaveSession(updated, rebalanceCourse);
       return true;
     },
-    [isReadOnlyViewer, data.sessions, commitSaveSession]
+    [isReadOnlyViewer, commitSaveSession]
   );
 
   const commitCreateStandalone = useCallback(
     (session: TeachingSession) => {
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
+        if (prev.sessions.some((s) => s.id === session.id)) return prev;
         const nextSessions = sortSessions([...prev.sessions, session]);
         return {
           ...prev,
@@ -1910,13 +1949,13 @@ export default function App() {
       });
       notify(`Đã thêm buổi dạy lẻ ${session.classCode}.`);
     },
-    [notify]
+    [applyAtomicStateMutation, notify]
   );
 
   const handleCreateStandalone = useCallback(
     (session: TeachingSession): boolean => {
       if (isReadOnlyViewer) return false;
-      const conflicts = detectConflicts([session], data.sessions);
+      const conflicts = detectConflicts([session], latestDataRef.current.sessions);
       if (conflicts.length > 0) {
         setPendingConflict({
           conflicts,
@@ -1930,12 +1969,12 @@ export default function App() {
       commitCreateStandalone(session);
       return true;
     },
-    [isReadOnlyViewer, data.sessions, commitCreateStandalone]
+    [isReadOnlyViewer, commitCreateStandalone]
   );
 
   const commitMarkOffWithMakeup = useCallback(
     (sessionId: string, customMakeup?: CustomMakeupOption) => {
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
         const target = prev.sessions.find((s) => s.id === sessionId);
         const course = target?.courseId
           ? prev.courses.find((c) => c.id === target.courseId)
@@ -1956,26 +1995,27 @@ export default function App() {
           : 'Đã báo nghỉ và tự động đẩy buổi bù xuống cuối môn.'
       );
     },
-    [notify]
+    [applyAtomicStateMutation, notify]
   );
 
   const handleMarkOffWithMakeup = useCallback(
     (sessionId: string, customMakeup?: CustomMakeupOption): boolean => {
       if (isReadOnlyViewer) return false;
-      const target = data.sessions.find((s) => s.id === sessionId);
+      const current = latestDataRef.current;
+      const target = current.sessions.find((s) => s.id === sessionId);
       if (!target) return true;
       const course = target.courseId
-        ? data.courses.find((c) => c.id === target.courseId)
+        ? current.courses.find((c) => c.id === target.courseId)
         : undefined;
-      const oldIds = new Set(data.sessions.map((s) => s.id));
+      const oldIds = new Set(current.sessions.map((s) => s.id));
       const simulated = markSessionOffAndCreateMakeup(
         course,
-        data.sessions,
+        current.sessions,
         sessionId,
         customMakeup
       );
       const newSessions = simulated.filter((s) => !oldIds.has(s.id));
-      const conflicts = detectConflicts(newSessions, data.sessions, new Set([sessionId]));
+      const conflicts = detectConflicts(newSessions, current.sessions, new Set([sessionId]));
       if (conflicts.length > 0) {
         setPendingConflict({
           conflicts,
@@ -1989,13 +2029,13 @@ export default function App() {
       commitMarkOffWithMakeup(sessionId, customMakeup);
       return true;
     },
-    [isReadOnlyViewer, data.sessions, data.courses, commitMarkOffWithMakeup]
+    [isReadOnlyViewer, commitMarkOffWithMakeup]
   );
 
   const handleRestoreOff = useCallback(
     (sessionId: string) => {
       if (isReadOnlyViewer) return;
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
         const target = prev.sessions.find((s) => s.id === sessionId);
         const course = target?.courseId
           ? prev.courses.find((c) => c.id === target.courseId)
@@ -2007,7 +2047,7 @@ export default function App() {
       });
       notify('Đã khôi phục buổi dạy.');
     },
-    [isReadOnlyViewer, notify]
+    [isReadOnlyViewer, applyAtomicStateMutation, notify]
   );
 
   const handleToggleSessionStatus = useCallback(
@@ -2015,7 +2055,7 @@ export default function App() {
       if (isReadOnlyViewer) return;
       if (session.status === 'off') return;
       const toggled = toggleSessionTaughtStatus(session);
-      setData((prev) => ({
+      applyAtomicStateMutation((prev) => ({
         ...prev,
         sessions: prev.sessions.map((s) =>
           s.id === session.id && s.status !== 'off' ? toggleSessionTaughtStatus(s) : s
@@ -2027,13 +2067,13 @@ export default function App() {
           : 'Đã chuyển về chưa dạy.'
       );
     },
-    [isReadOnlyViewer, notify]
+    [isReadOnlyViewer, applyAtomicStateMutation, notify]
   );
 
   const handleDeleteSession = useCallback(
     (sessionId: string) => {
       if (isReadOnlyViewer) return;
-      setData((prev) => {
+      applyAtomicStateMutation((prev) => {
         const target = prev.sessions.find((s) => s.id === sessionId);
         const remaining = prev.sessions.filter((s) => s.id !== sessionId);
         const course = target?.courseId
@@ -2048,7 +2088,7 @@ export default function App() {
       });
       notify('Đã xóa buổi dạy.');
     },
-    [isReadOnlyViewer, notify]
+    [isReadOnlyViewer, applyAtomicStateMutation, notify]
   );
 
   // School CRUD handlers
@@ -3463,12 +3503,26 @@ export default function App() {
                 onImportData={async (incomingData) => {
                   if (isReadOnlyViewer) return null;
                   suppressAutoLockRef.current = false;
+                  const prevSubjIds = new Set((latestDataRef.current.subjects ?? []).map((s) => s.id));
                   const { mergedData, stats } = mergeBackupData(latestDataRef.current, incomingData);
-                  void saveAppDataAuto(mergedData, ramSessionRef.current);
+                  for (const subj of mergedData.subjects ?? []) {
+                    if (!prevSubjIds.has(subj.id)) {
+                      pendingDeletedSubjectIdsRef.current.delete(subj.id);
+                      pendingUpsertedSubjectsRef.current.set(subj.id, subj);
+                    }
+                  }
+                  const mergedHash = computeAppDataHash(mergedData);
+                  hasPendingCloudSyncRef.current = true;
+                  savePendingCloudSyncUid(authUidRef.current ?? 'local');
+                  latestDataRef.current = mergedData;
+                  lastKnownLocalHashRef.current = mergedHash;
+                  lastSavedLocalHashRef.current = mergedHash;
                   setData(mergedData);
                   setSelectedCourseId(null);
 
                   const summaryMsg = formatMergeSummaryMessage(stats);
+                  await saveAppDataAuto(mergedData, ramSessionRef.current);
+
                   const uid = authUser?.uid;
                   if (
                     stats.addedTotal > 0 &&
@@ -3476,24 +3530,12 @@ export default function App() {
                     uid &&
                     (accessMode === 'owner' || accessMode === 'personal')
                   ) {
-                    setIsSyncing(true);
-                    try {
-                      lastCloudHashRef.current = computeAppDataHash(mergedData);
-                      await pushUserScheduleDoc(uid, mergedData, clientIdRef.current);
-                      setSyncError(null);
-                      setLastSyncedAt(Date.now());
-                      notify(summaryMsg);
-                    } catch (err) {
-                      const { code, message } = formatFirestoreErrorMessage(err);
-                      if (code === 'unavailable') {
-                        notify(`${summaryMsg} (Sẽ tự đồng bộ Cloud khi có mạng).`);
-                      } else {
-                        setSyncError(message);
-                        notify(summaryMsg);
-                      }
-                    } finally {
-                      setIsSyncing(false);
-                    }
+                    const pushed = await executeFirestorePush(uid, mergedData, mergedHash);
+                    notify(
+                      pushed
+                        ? summaryMsg
+                        : `${summaryMsg} (Sẽ tự đồng bộ Cloud khi có mạng).`
+                    );
                   } else {
                     notify(summaryMsg);
                   }
@@ -3503,13 +3545,25 @@ export default function App() {
                 onImportExcelRows={async (rows) => {
                   if (isReadOnlyViewer) return null;
                   suppressAutoLockRef.current = false;
+                  const prevSubjIds = new Set((latestDataRef.current.subjects ?? []).map((s) => s.id));
                   const result = mergeValidExcelRows(latestDataRef.current, rows);
                   if (result.importedSessions === 0) {
                     notify('Không có dòng hợp lệ nào để nhập.');
                     return result;
                   }
 
-                  void saveAppDataAuto(result.mergedData, ramSessionRef.current);
+                  for (const subj of result.mergedData.subjects ?? []) {
+                    if (!prevSubjIds.has(subj.id)) {
+                      pendingDeletedSubjectIdsRef.current.delete(subj.id);
+                      pendingUpsertedSubjectsRef.current.set(subj.id, subj);
+                    }
+                  }
+                  const mergedHash = computeAppDataHash(result.mergedData);
+                  hasPendingCloudSyncRef.current = true;
+                  savePendingCloudSyncUid(authUidRef.current ?? 'local');
+                  latestDataRef.current = result.mergedData;
+                  lastKnownLocalHashRef.current = mergedHash;
+                  lastSavedLocalHashRef.current = mergedHash;
                   setData(result.mergedData);
                   setSelectedCourseId(null);
 
@@ -3518,30 +3572,20 @@ export default function App() {
                       ? `Đã nhập ${result.importedSessions} buổi dạy hợp lệ (${result.createdCourses} lớp mới, bỏ qua ${result.skippedCount} dòng cảnh báo/lỗi).`
                       : `Đã nhập ${result.importedSessions} buổi dạy hợp lệ (${result.createdCourses} lớp mới).`;
 
+                  await saveAppDataAuto(result.mergedData, ramSessionRef.current);
+
                   const uid = authUser?.uid;
                   if (
                     isFirebaseConfigured &&
                     uid &&
                     (accessMode === 'owner' || accessMode === 'personal')
                   ) {
-                    setIsSyncing(true);
-                    try {
-                      lastCloudHashRef.current = computeAppDataHash(result.mergedData);
-                      await pushUserScheduleDoc(uid, result.mergedData, clientIdRef.current);
-                      setSyncError(null);
-                      setLastSyncedAt(Date.now());
-                      notify(summaryMsg);
-                    } catch (err) {
-                      const { code, message } = formatFirestoreErrorMessage(err);
-                      if (code === 'unavailable') {
-                        notify(`${summaryMsg} (Sẽ tự đồng bộ Cloud khi có mạng).`);
-                      } else {
-                        setSyncError(message);
-                        notify(summaryMsg);
-                      }
-                    } finally {
-                      setIsSyncing(false);
-                    }
+                    const pushed = await executeFirestorePush(uid, result.mergedData, mergedHash);
+                    notify(
+                      pushed
+                        ? summaryMsg
+                        : `${summaryMsg} (Sẽ tự đồng bộ Cloud khi có mạng).`
+                    );
                   } else {
                     notify(summaryMsg);
                   }

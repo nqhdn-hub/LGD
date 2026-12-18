@@ -508,8 +508,8 @@ async function persistAppDataInternal(
   await enqueueStorageWrite(async () => {
     try {
       await execute();
-    } catch {
-      // Ignore storage quota / encryption errors cleanly for background autosaves
+    } catch (err) {
+      console.error('[storage] Failed to persist AppData to localStorage:', err);
     }
   });
 }
