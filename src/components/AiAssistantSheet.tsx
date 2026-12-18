@@ -37,6 +37,7 @@ import type {
   AiCommandResponse,
   AiNavigateTabArgs,
   AiParsedAction,
+  AiSessionTargetStatus,
 } from '../types/ai';
 import type {
   Course,
@@ -83,6 +84,7 @@ import {
   computeAddSessionPreview,
   computeAddSubjectDraft,
   computeDeleteSessionPreview,
+  computeMarkSessionStatusPreview,
   computeRescheduleSessionPreview,
   computeUpdateClassPreview,
   computeUpdateSessionPreview,
@@ -195,6 +197,7 @@ interface AiAssistantSheetProps {
   onDeleteCourse: (courseId: string) => void;
   onCreateStandalone: (session: TeachingSession) => boolean;
   onUpdateSession: (updated: TeachingSession, rebalanceCourse: boolean) => boolean;
+  onUpdateSessionStatus?: (sessionId: string, targetStatus: AiSessionTargetStatus) => boolean;
   onMarkOffWithMakeup: (sessionId: string, customMakeup?: CustomMakeupOption) => boolean;
   onMoveSession: (sessionId: string, moveTo: MoveSessionTargetOptions) => boolean;
   onDeleteSession: (sessionId: string) => void;
@@ -261,6 +264,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   onDeleteCourse,
   onCreateStandalone,
   onUpdateSession,
+  onUpdateSessionStatus,
   onMarkOffWithMakeup,
   onMoveSession,
   onDeleteSession,
@@ -646,6 +650,11 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   const updateSessionPreview = useMemo(() => {
     if (!pendingAction || pendingAction.type !== 'update_session') return null;
     return computeUpdateSessionPreview(pendingAction.args, sessions, todayISO);
+  }, [pendingAction, sessions, todayISO]);
+
+  const markSessionStatusPreview = useMemo(() => {
+    if (!pendingAction || pendingAction.type !== 'mark_session_status') return null;
+    return computeMarkSessionStatusPreview(pendingAction.args, sessions, todayISO);
   }, [pendingAction, sessions, todayISO]);
 
   const rescheduleSessionPreview = useMemo(() => {
@@ -1610,6 +1619,35 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
           ? `Đã cập nhật buổi dạy ${updatedSession.classCode} ngày ${formatDateVi(updatedSession.date)}.`
           : `Buổi dạy sau chỉnh sửa bị trùng tiết, vui lòng kiểm tra cảnh báo trùng lịch.`,
         !ok
+      );
+      return;
+    }
+
+    if (pendingAction.type === 'mark_session_status' && markSessionStatusPreview?.target) {
+      const p = markSessionStatusPreview;
+      const target = p.target!;
+      let ok = false;
+      if (onUpdateSessionStatus) {
+        ok = onUpdateSessionStatus(target.id, p.targetStatus);
+      } else {
+        const updatedSession: TeachingSession = {
+          ...target,
+          status: p.nextSessionStatus,
+        };
+        if (p.targetStatus === 'untaught') {
+          updatedSession.manualUntaught = true;
+        } else {
+          delete updatedSession.manualUntaught;
+        }
+        ok = onUpdateSession(updatedSession, false);
+      }
+      const dateStr = `${getDayLabel(getDayOfWeek(target.date))}, ${formatDateVi(target.date)}`;
+      const shiftStr = SHIFT_MAP[target.shift].label;
+      advanceActionQueue(
+        ok
+          ? `Đã cập nhật trạng thái buổi dạy ${target.classCode} (${target.courseName}) ngày ${dateStr} (${shiftStr}) → ${p.afterLabel}.`
+          : 'Không thể cập nhật trạng thái buổi dạy ở chế độ chỉ xem.',
+        false
       );
       return;
     }
@@ -3314,6 +3352,112 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                     disabled={!updateSessionPreview.target}
                     onClick={handleConfirmPendingAction}
                     className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-amber-600 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Xác nhận thực hiện
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 11a. MARK SESSION STATUS */}
+            {pendingAction?.type === 'mark_session_status' && markSessionStatusPreview && (
+              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/30 p-3 space-y-2.5 animate-fade-in">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                    <CalendarCog className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Cập nhật trạng thái · Buổi dạy
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {stepBadge}
+                    {markSessionStatusPreview.target && (
+                      <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                        {markSessionStatusPreview.target.classCode}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {!markSessionStatusPreview.target ? (
+                  <div className="flex items-start gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/90 dark:bg-rose-950/35 px-2.5 py-2 text-[11px] text-rose-700 dark:text-rose-200">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Không tìm thấy buổi dạy phù hợp (
+                      {[
+                        markSessionStatusPreview.args.classCode ||
+                          markSessionStatusPreview.args.courseName,
+                        markSessionStatusPreview.args.shift
+                          ? SHIFT_MAP[markSessionStatusPreview.args.shift].label
+                          : '',
+                        markSessionStatusPreview.args.date
+                          ? formatDateVi(markSessionStatusPreview.args.date)
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      ).
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 rounded-xl border border-white/80 dark:border-white/10 bg-white/90 dark:bg-[#2C2C2E]/90 p-2.5 text-xs">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-[#A1A1AA] shrink-0">Lớp / Môn:</span>
+                      <span className="font-semibold text-slate-900 dark:text-[#F4F4F5] text-right">
+                        {markSessionStatusPreview.target.classCode} ·{' '}
+                        {markSessionStatusPreview.target.courseName}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-[#A1A1AA] shrink-0">Ngày dạy:</span>
+                      <span className="font-medium tabular-nums text-slate-800 dark:text-[#F4F4F5] text-right">
+                        {getDayLabel(getDayOfWeek(markSessionStatusPreview.target.date))},{' '}
+                        {formatDateVi(markSessionStatusPreview.target.date)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-[#A1A1AA] shrink-0">Ca học:</span>
+                      <span className="font-medium tabular-nums text-slate-800 dark:text-[#F4F4F5] text-right">
+                        {SHIFT_MAP[markSessionStatusPreview.target.shift].label} ·{' '}
+                        {formatPeriodLabel(
+                          markSessionStatusPreview.target.startPeriod,
+                          markSessionStatusPreview.target.endPeriod
+                        )}{' '}
+                        ({markSessionStatusPreview.target.startTime}–
+                        {markSessionStatusPreview.target.endTime})
+                        {markSessionStatusPreview.target.room
+                          ? ` · P.${markSessionStatusPreview.target.room}`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-[#3F3F42]">
+                      <span className="text-slate-500 dark:text-[#A1A1AA] shrink-0">Trạng thái:</span>
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <span className="text-slate-500 dark:text-[#A1A1AA]">
+                          {markSessionStatusPreview.beforeLabel}
+                        </span>
+                        <ArrowRight className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span className="rounded bg-emerald-100 dark:bg-emerald-500/20 px-1.5 py-0.5 text-emerald-800 dark:text-emerald-200">
+                          → {markSessionStatusPreview.afterLabel}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={handleCancelPendingAction}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!markSessionStatusPreview.target}
+                    onClick={handleConfirmPendingAction}
+                    className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                   >
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                     Xác nhận thực hiện

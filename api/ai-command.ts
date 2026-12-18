@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AiCommandRequestContext } from '../src/types/ai';
-import { GEMINI_TIMEOUT_MS, parseCommandWithGeminiRest } from '../src/utils/geminiCommand';
+import { GEMINI_TIMEOUT_MS, parseCommandWithGeminiRest } from '../src/utils/geminiCommand.ts';
 
 interface RequestWithParsedBody extends IncomingMessage {
   body?: unknown;

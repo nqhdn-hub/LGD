@@ -4,8 +4,10 @@ import type {
   AiAddSubjectArgs,
   AiCommandRequestContext,
   AiDeleteSessionArgs,
+  AiMarkSessionStatusArgs,
   AiParsedAction,
   AiRescheduleSessionArgs,
+  AiSessionTargetStatus,
   AiUpdateClassArgs,
   AiUpdateSessionArgs,
   AiUpdateSubjectArgs,
@@ -314,12 +316,21 @@ export function resolveTargetSession(
     startPeriod?: number;
     room?: string;
     sourceShift?: ShiftType;
+    strictShift?: boolean;
   },
   todayISO: string
 ): TeachingSession | undefined {
+  const normalizedTargetDate = opts.date ? normalizeSessionDateISO(opts.date) : '';
+  const shiftOk = (s: TeachingSession): boolean =>
+    !opts.strictShift || !opts.sourceShift || doesSessionMatchShift(s, opts.sourceShift);
+
   if (opts.targetId) {
     const byId = sessions.find((s) => s.id === opts.targetId);
-    if (byId && (!opts.date || byId.date === opts.date)) {
+    if (
+      byId &&
+      (!normalizedTargetDate || normalizeSessionDateISO(byId.date) === normalizedTargetDate) &&
+      shiftOk(byId)
+    ) {
       return byId;
     }
   }
@@ -350,7 +361,9 @@ export function resolveTargetSession(
 
   const scoreSession = (s: TeachingSession): number => {
     let score = 0;
-    if (opts.date && s.date === opts.date) score += 100;
+    if (normalizedTargetDate && normalizeSessionDateISO(s.date) === normalizedTargetDate) {
+      score += 100;
+    }
     if (roomKey) {
       const sRoom = normalizeRoomKey(s.room);
       if (sRoom && sRoom === roomKey) score += 90;
@@ -359,7 +372,7 @@ export function resolveTargetSession(
     if (typeof opts.startPeriod === 'number' && s.startPeriod === opts.startPeriod) {
       score += 40;
     }
-    if (opts.sourceShift && s.shift === opts.sourceShift) {
+    if (opts.sourceShift && doesSessionMatchShift(s, opts.sourceShift)) {
       score += 45;
     }
     if (codeKey) {
@@ -375,9 +388,12 @@ export function resolveTargetSession(
     return score;
   };
 
-  // Tier 1: Exact match across all provided filters (date, period, room, code/name)
+  // Tier 1: Exact match across all provided filters (date, period, room, code/name, optional strictShift)
   let candidates = sessions.filter((s) => {
-    if (opts.date && s.date !== opts.date) return false;
+    if (normalizedTargetDate && normalizeSessionDateISO(s.date) !== normalizedTargetDate) {
+      return false;
+    }
+    if (!shiftOk(s)) return false;
     if (typeof opts.startPeriod === 'number' && s.startPeriod !== opts.startPeriod) {
       return false;
     }
@@ -386,22 +402,33 @@ export function resolveTargetSession(
   });
 
   // Tier 2: Date matched, relax startPeriod (or generic courseName like "dạy bù" when room matched)
-  if (candidates.length === 0 && opts.date) {
+  if (candidates.length === 0 && normalizedTargetDate) {
     if (roomKey) {
-      candidates = sessions.filter((s) => s.date === opts.date && isRoomMatch(s.room));
+      candidates = sessions.filter(
+        (s) =>
+          normalizeSessionDateISO(s.date) === normalizedTargetDate &&
+          shiftOk(s) &&
+          isRoomMatch(s.room)
+      );
     } else if (codeKey || nameKey) {
       candidates = sessions.filter(
-        (s) => s.date === opts.date && isCodeOrNameMatch(s)
+        (s) =>
+          normalizeSessionDateISO(s.date) === normalizedTargetDate &&
+          shiftOk(s) &&
+          isCodeOrNameMatch(s)
       );
     }
     if (candidates.length === 0 && !roomKey) {
-      candidates = sessions.filter((s) => s.date === opts.date);
+      candidates = sessions.filter(
+        (s) => normalizeSessionDateISO(s.date) === normalizedTargetDate && shiftOk(s)
+      );
     }
   }
 
   // Tier 3: Match without strict date constraint only when no explicit date was specified
-  if (candidates.length === 0 && !opts.date && (codeKey || nameKey || roomKey)) {
+  if (candidates.length === 0 && !normalizedTargetDate && (codeKey || nameKey || roomKey)) {
     candidates = sessions.filter((s) => {
+      if (!shiftOk(s)) return false;
       if (roomKey && !isRoomMatch(s.room)) return false;
       return isCodeOrNameMatch(s);
     });
@@ -895,6 +922,73 @@ export function computeUpdateSessionPreview(
     nextNote,
     nextStatus,
     nextPeriodDetails,
+  };
+}
+
+export interface MarkSessionStatusPreview {
+  target: TeachingSession | undefined;
+  args: AiMarkSessionStatusArgs;
+  targetStatus: AiSessionTargetStatus;
+  nextSessionStatus: SessionStatus;
+  beforeLabel: string;
+  afterLabel: string;
+  isAlreadyTargetStatus: boolean;
+}
+
+export function formatTargetStatusLabel(status: AiSessionTargetStatus): string {
+  if (status === 'taught') return 'Đã dạy';
+  if (status === 'off') return 'Nghỉ dạy';
+  return 'Chưa dạy';
+}
+
+export function computeMarkSessionStatusPreview(
+  args: AiMarkSessionStatusArgs,
+  sessions: TeachingSession[],
+  todayISO: string
+): MarkSessionStatusPreview {
+  const targetDate = normalizeSessionDateISO(args.date || args.matchDate) || undefined;
+  const activePool = sessions.filter((s) => s.status !== 'off');
+  const lookupOpts = {
+    targetId: args.targetId,
+    courseName: args.courseName,
+    classCode: args.classCode,
+    date: targetDate,
+    room: args.room,
+    sourceShift: args.shift,
+    strictShift: Boolean(args.shift),
+  };
+
+  const target =
+    resolveTargetSession(activePool, lookupOpts, todayISO) ??
+    resolveTargetSession(sessions, lookupOpts, todayISO);
+
+  const nextSessionStatus: SessionStatus =
+    args.status === 'taught'
+      ? 'completed'
+      : args.status === 'off'
+      ? 'off'
+      : 'scheduled';
+
+  const beforeLabel = target ? formatStatusLabel(target.status) : '—';
+  const afterLabel = formatTargetStatusLabel(args.status);
+
+  const isAlreadyTargetStatus = Boolean(
+    target &&
+      ((args.status === 'taught' && target.status === 'completed') ||
+        (args.status === 'off' && target.status === 'off') ||
+        (args.status === 'untaught' &&
+          target.status === 'scheduled' &&
+          (Boolean(target.manualUntaught) || target.date >= todayISO)))
+  );
+
+  return {
+    target,
+    args,
+    targetStatus: args.status,
+    nextSessionStatus,
+    beforeLabel,
+    afterLabel,
+    isAlreadyTargetStatus,
   };
 }
 
@@ -1616,6 +1710,22 @@ export function findMissingDeleteActionMessage(
         action.args.targetId ||
         'cần xóa';
       return `Không tìm thấy lớp học "${label}" trong danh sách.`;
+    }
+    return null;
+  }
+
+  if (action.type === 'mark_session_status') {
+    const todayISO = state.todayISO ?? getTodayISO();
+    const preview = computeMarkSessionStatusPreview(action.args, state.sessions, todayISO);
+    if (!preview.target) {
+      const targetDate = normalizeSessionDateISO(action.args.date || action.args.matchDate);
+      const shiftLabel = action.args.shift ? ` vào ${getShiftLabelVi(action.args.shift)}` : '';
+      const dateLabel = targetDate ? ` ngày ${formatDateVi(targetDate)}` : '';
+      const subjectLabel =
+        action.args.classCode || action.args.courseName
+          ? ` (${action.args.classCode || action.args.courseName})`
+          : '';
+      return `Không tìm thấy buổi dạy phù hợp${shiftLabel}${dateLabel}${subjectLabel} để cập nhật trạng thái.`;
     }
     return null;
   }

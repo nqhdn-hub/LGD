@@ -1,5 +1,5 @@
 import type { Course, SemesterType, TeachingSession } from '../types/schedule';
-import { getTodayISO, toISODate } from './date';
+import { getTodayISO, toISODate } from './date.ts';
 
 export interface SemesterOption {
   id: SemesterType;

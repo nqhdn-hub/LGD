@@ -20,6 +20,7 @@ import type {
   Course,
   School,
   SemesterType,
+  SessionStatus,
   Subject,
   TeachingSession,
   WeeklySlot,
@@ -35,6 +36,7 @@ import { formatFullDate, getTodayISO, getWeekStartMonday } from './utils/date';
 import {
   createId,
   generateSessions,
+  isSessionElapsed,
   markSessionOffWithReschedule,
   recalculateCourseSessions,
   rescheduleCourseFromDate,
@@ -139,7 +141,11 @@ import { SettingsTab } from './components/SettingsTab';
 import { StandaloneSessionSheet } from './components/StandaloneSessionSheet';
 import { StatsTab, type StatsExternalCommand, type StatsPerspective } from './components/StatsTab';
 import { SubjectManagerSheet } from './components/SubjectManagerSheet';
-import type { AiNavigateTabArgs, AiSettingsSection } from './types/ai';
+import type {
+  AiNavigateTabArgs,
+  AiSessionTargetStatus,
+  AiSettingsSection,
+} from './types/ai';
 import {
   composeClassCode,
   doesCourseMatchSubjectForSync,
@@ -2099,6 +2105,58 @@ export default function App() {
           ? 'Đã đánh dấu đã dạy.'
           : 'Đã chuyển về chưa dạy.'
       );
+    },
+    [isReadOnlyViewer, applyAtomicStateMutation, notify]
+  );
+
+  const handleUpdateSessionStatus = useCallback(
+    (sessionId: string, targetStatus: AiSessionTargetStatus): boolean => {
+      if (isReadOnlyViewer) return false;
+      const target = latestDataRef.current.sessions.find((s) => s.id === sessionId);
+      if (!target) return false;
+
+      const todayISO = getTodayISO();
+      const elapsed = isSessionElapsed(target, todayISO);
+      const nextStatus: SessionStatus =
+        targetStatus === 'taught'
+          ? 'completed'
+          : targetStatus === 'off'
+          ? 'off'
+          : 'scheduled';
+
+      applyAtomicStateMutation((prev) => {
+        const nextSessions = prev.sessions.map((s) => {
+          if (s.id !== sessionId) return s;
+          const updated: TeachingSession = {
+            ...s,
+            status: nextStatus,
+          };
+          if (targetStatus === 'untaught' && elapsed) {
+            updated.manualUntaught = true;
+          } else {
+            delete updated.manualUntaught;
+          }
+          return updated;
+        });
+        const course = target.courseId
+          ? prev.courses.find((c) => c.id === target.courseId)
+          : undefined;
+        return {
+          ...prev,
+          sessions: course
+            ? recalculateCourseSessions(course, nextSessions, false)
+            : sortSessions(nextSessions),
+        };
+      }, true);
+
+      notify(
+        targetStatus === 'taught'
+          ? 'Đã đánh dấu đã dạy.'
+          : targetStatus === 'off'
+          ? 'Đã đánh dấu nghỉ dạy.'
+          : 'Đã chuyển về chưa dạy.'
+      );
+      return true;
     },
     [isReadOnlyViewer, applyAtomicStateMutation, notify]
   );
@@ -4065,6 +4123,7 @@ export default function App() {
             onDeleteCourse={handleDeleteCourse}
             onCreateStandalone={handleCreateStandalone}
             onUpdateSession={handleSaveSession}
+            onUpdateSessionStatus={handleUpdateSessionStatus}
             onMarkOffWithMakeup={handleMarkOffWithMakeup}
             onMoveSession={handleMoveSession}
             onDeleteSession={handleDeleteSession}

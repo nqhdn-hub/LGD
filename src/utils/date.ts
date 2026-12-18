@@ -1,4 +1,4 @@
-import { getDayLabel } from './periods';
+import { getDayLabel } from './periods.ts';
 
 export function toISODate(date: Date): string {
   const y = date.getFullYear();

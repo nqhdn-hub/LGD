@@ -15,6 +15,7 @@ import {
   computeAddSessionPreview,
   computeAddSubjectDraft,
   computeDeleteSessionPreview,
+  computeMarkSessionStatusPreview,
   computeRescheduleSessionPreview,
   computeUpdateClassPreview,
   computeUpdateSubjectDraft,
@@ -42,6 +43,7 @@ import {
 import {
   buildGeminiCommandSystemInstruction,
   describeSingleActionPreview,
+  detectSessionStatusCommand,
   extractNextWeekDestinationWeekday,
   extractWeekdaysFromCommand,
   GEMINI_FALLBACK_MODELS,
@@ -3006,6 +3008,183 @@ test('Case 40: Tách 2 vế câu dời lịch ("chiều thứ 7 tuần sau sang 
   assert.match(missingMsg, /Không tìm thấy buổi dạy phù hợp/);
   assert.match(missingMsg, /26\/12\/2026/);
 });
+
+test('Case 41: "đánh dấu lịch sáng thứ 5 tuần này là đã dạy" (today=2026-12-18) -> mark_session_status (không gọi reschedule_session), date=2026-12-17, shift=morning, status=taught', () => {
+  const todayDec18 = '2026-12-18'; // Thứ 6
+
+  // 1. System prompt explicitly separates mark_session_status from reschedule_session
+  const { systemInstruction } = buildGeminiCommandSystemInstruction({ today: todayDec18 });
+  assert.match(systemInstruction, /mark_session_status/);
+  assert.match(systemInstruction, /2026-12-17/);
+
+  // 2. Deterministic status command detector catches "đánh dấu lịch sáng thứ 5 tuần này là đã dạy"
+  const cmd = 'đánh dấu lịch sáng thứ 5 tuần này là đã dạy';
+  const detected = detectSessionStatusCommand(cmd, todayDec18);
+  assert.ok(detected);
+  assert.equal(detected.date, '2026-12-17');
+  assert.equal(detected.shift, 'morning');
+  assert.equal(detected.status, 'taught');
+
+  // 3. Even if Gemini wrongly classifies as reschedule_session moving 26ĐH1A-TKMH from 18/12 -> 17/12,
+  // normalizeParsedActions forces mark_session_status with date: 2026-12-17, shift: morning, status: taught
+  const overriddenFromReschedule = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_fri_tkmh',
+            classCode: '26ĐH1A-TKMH',
+            courseName: 'Thiết kế minh họa',
+            matchDate: '2026-12-18',
+            newDate: '2026-12-17',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    cmd
+  );
+  assert.equal(overriddenFromReschedule.length, 1);
+  assert.equal(overriddenFromReschedule[0].type, 'mark_session_status');
+  assert.equal(overriddenFromReschedule[0].args.date, '2026-12-17');
+  assert.equal(overriddenFromReschedule[0].args.shift, 'morning');
+  assert.equal(overriddenFromReschedule[0].args.status, 'taught');
+  assert.equal(overriddenFromReschedule[0].args.targetId, undefined);
+  assert.equal(overriddenFromReschedule[0].args.classCode, undefined);
+
+  // 4. Direct mark_session_status & update_session_status alias
+  const directStatusActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'update_session_status',
+          session: {
+            date: '2026-12-17',
+            shift: 'morning',
+            status: 'taught',
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    cmd
+  );
+  assert.equal(directStatusActions.length, 1);
+  assert.equal(directStatusActions[0].type, 'mark_session_status');
+  assert.equal(directStatusActions[0].args.date, '2026-12-17');
+  assert.equal(directStatusActions[0].args.shift, 'morning');
+  assert.equal(directStatusActions[0].args.status, 'taught');
+
+  // 5. Additional Vietnamese variants (taught / untaught / off) & shift preservation when "sang đã dạy" appears
+  const afternoonToTaught = detectSessionStatusCommand(
+    'chuyển buổi chiều thứ 5 tuần này sang đã dạy',
+    todayDec18
+  );
+  assert.deepEqual(afternoonToTaught, {
+    status: 'taught',
+    date: '2026-12-17',
+    shift: 'afternoon',
+  });
+
+  assert.equal(detectSessionStatusCommand('báo đã dạy sáng thứ 5', todayDec18)?.status, 'taught');
+  assert.equal(detectSessionStatusCommand('đã hoàn thành buổi sáng thứ 5', todayDec18)?.status, 'taught');
+  assert.equal(detectSessionStatusCommand('đánh dấu sáng thứ 5 chưa dạy', todayDec18)?.status, 'untaught');
+  assert.equal(detectSessionStatusCommand('nghỉ dạy sáng thứ 5', todayDec18)?.status, 'off');
+
+  // Commands containing "dời", "đổi sang ngày", "chuyển sang ngày" must NOT become mark_session_status
+  assert.equal(
+    detectSessionStatusCommand('đánh dấu nghỉ buổi dạy ngày 21/12/2026 môn Lập trình web và dời lịch', todayDec18),
+    null
+  );
+  assert.equal(
+    detectSessionStatusCommand('đổi sang ngày 20/12 buổi sáng thứ 5 đã dạy', todayDec18),
+    null
+  );
+  assert.equal(
+    detectSessionStatusCommand('chuyển sang ngày 20/12 buổi sáng thứ 5', todayDec18),
+    null
+  );
+
+  // 6. Preview picks the exact Thursday morning (2026-12-17, Tiết 1-5) session rather than Friday or Thursday afternoon
+  const thuMorning: TeachingSession = {
+    id: 'ses_thu_morning',
+    courseId: 'crs_25dh7b',
+    schoolId: 'sch_cd_dn',
+    scheduleType: 'fixed',
+    courseName: 'Lập trình web',
+    classCode: '25ĐH7B-LTW',
+    date: '2026-12-17',
+    room: 'A101',
+    shift: 'morning',
+    startPeriod: 1,
+    endPeriod: 5,
+    periodCount: 5,
+    startTime: '07:00',
+    endTime: '11:15',
+    status: 'scheduled',
+    isStandalone: false,
+  };
+  const thuAfternoon: TeachingSession = {
+    ...thuMorning,
+    id: 'ses_thu_afternoon',
+    courseName: 'Cơ sở dữ liệu',
+    classCode: '24CT1-CSDL',
+    room: 'B202',
+    shift: 'afternoon',
+    startPeriod: 6,
+    endPeriod: 9,
+    periodCount: 4,
+    startTime: '12:45',
+    endTime: '16:05',
+  };
+  const friTkmh: TeachingSession = {
+    ...thuMorning,
+    id: 'ses_fri_tkmh',
+    courseName: 'Thiết kế minh họa',
+    classCode: '26ĐH1A-TKMH',
+    date: '2026-12-18',
+    room: 'C301',
+  };
+
+  const preview = computeMarkSessionStatusPreview(
+    overriddenFromReschedule[0].args,
+    [friTkmh, thuAfternoon, thuMorning],
+    todayDec18
+  );
+  assert.equal(preview.target?.id, 'ses_thu_morning');
+  assert.equal(preview.target?.date, '2026-12-17');
+  assert.equal(preview.target?.shift, 'morning');
+  assert.equal(preview.nextSessionStatus, 'completed');
+  assert.equal(preview.afterLabel, 'Đã dạy');
+
+  // If Thursday has no morning session, strict shift lookup must NOT fall back to Thursday afternoon
+  const missingMorningMsg = findMissingDeleteActionMessage(overriddenFromReschedule[0], {
+    schools: SAMPLE_SCHOOLS,
+    subjects: SAMPLE_SUBJECTS,
+    courses: SAMPLE_COURSES,
+    sessions: [friTkmh, thuAfternoon],
+    availableAcademicYears: ['2026-2027'],
+    todayISO: todayDec18,
+  });
+  assert.ok(missingMorningMsg);
+  assert.match(missingMorningMsg, /buổi sáng ngày 17\/12\/2026/);
+
+  // 7. Verify UI confirmation card & App.tsx atomic persistence + Cloud Sync wiring
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /Cập nhật trạng thái · Buổi dạy/);
+  assert.match(aiSheetSrc, /onUpdateSessionStatus/);
+  assert.match(aiSheetSrc, /→ \{markSessionStatusPreview\.afterLabel\}/);
+
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(appSrc, /const handleUpdateSessionStatus = useCallback/);
+  assert.match(appSrc, /onUpdateSessionStatus=\{handleUpdateSessionStatus\}/);
+});
+
 
 
 

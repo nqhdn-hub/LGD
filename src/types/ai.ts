@@ -134,6 +134,19 @@ export interface AiUpdateSessionArgs {
   reschedule?: boolean;
 }
 
+export type AiSessionTargetStatus = 'taught' | 'untaught' | 'off';
+
+export interface AiMarkSessionStatusArgs {
+  targetId?: string;
+  courseName?: string;
+  classCode?: string;
+  date?: string;
+  matchDate?: string;
+  shift?: ShiftType;
+  room?: string;
+  status: AiSessionTargetStatus;
+}
+
 export interface AiRescheduleSessionArgs {
   targetId?: string;
   courseName?: string;
@@ -204,6 +217,7 @@ export type AiParsedAction =
   | { type: 'delete_class'; args: AiDeleteClassArgs }
   | { type: 'add_session'; args: AiAddSessionArgs }
   | { type: 'update_session'; args: AiUpdateSessionArgs }
+  | { type: 'mark_session_status'; args: AiMarkSessionStatusArgs }
   | { type: 'reschedule_session'; args: AiRescheduleSessionArgs }
   | { type: 'delete_session'; args: AiDeleteSessionArgs }
   | { type: 'navigate_tab'; args: AiNavigateTabArgs };
