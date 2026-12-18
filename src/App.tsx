@@ -2762,7 +2762,7 @@ export default function App() {
                 ref={statsTabPaneRef}
                 aria-hidden={activeTab !== 'stats'}
                 inert={activeTab !== 'stats'}
-                className="w-1/4 h-full shrink-0 px-1 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]"
+                className="w-1/4 h-full shrink-0 px-1 flex flex-col overflow-hidden"
               >
                 <StatsTab
                   schools={activeData.schools}
