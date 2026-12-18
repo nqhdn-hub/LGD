@@ -1,0 +1,1221 @@
+import type {
+  AiAddClassArgs,
+  AiAddSchoolArgs,
+  AiAddSessionArgs,
+  AiAddSubjectArgs,
+  AiCommandRequestContext,
+  AiCommandResponse,
+  AiDeleteClassArgs,
+  AiDeleteSchoolArgs,
+  AiDeleteSessionArgs,
+  AiDeleteSubjectArgs,
+  AiNavigateTabArgs,
+  AiParsedAction,
+  AiSettingsSection,
+  AiStatsFilterType,
+  AiUpdateClassArgs,
+  AiUpdateSchoolArgs,
+  AiUpdateSessionArgs,
+  AiUpdateSubjectArgs,
+} from '../types/ai';
+import type { AppTab, ScheduleType, SessionStatus, ShiftType } from '../types/schedule';
+
+export const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+] as const;
+export const GEMINI_RETRY_DELAYS_MS = [1200, 2500] as const;
+export const GEMINI_PER_ATTEMPT_TIMEOUT_MS = 12_000;
+export const GEMINI_TIMEOUT_MS = 25_000;
+
+interface GeminiGenerateContentResponse {
+  candidates?: Array<{
+    finishReason?: string;
+    content?: {
+      parts?: Array<{
+        text?: string;
+      }>;
+    };
+  }>;
+  error?: {
+    code?: number;
+    status?: string;
+    message?: string;
+  };
+}
+
+function clampInt(val: unknown, min: number, max: number): number | undefined {
+  const num = typeof val === 'number' ? val : typeof val === 'string' ? Number(val) : NaN;
+  if (!Number.isFinite(num)) return undefined;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+function cleanStr(val: unknown): string {
+  return typeof val === 'string' ? val.trim().replace(/\s+/g, ' ') : '';
+}
+
+function normalizeShift(val: unknown, startPeriod?: number): ShiftType | undefined {
+  if (val === 'morning' || val === 'afternoon' || val === 'evening') return val;
+  if (typeof startPeriod === 'number' && Number.isFinite(startPeriod)) {
+    if (startPeriod <= 5) return 'morning';
+    if (startPeriod <= 10) return 'afternoon';
+    return 'evening';
+  }
+  return undefined;
+}
+
+function normalizeScheduleType(val: unknown): ScheduleType | undefined {
+  if (val === 'fixed' || val === 'visiting') return val;
+  return undefined;
+}
+
+function normalizeSessionStatus(val: unknown): SessionStatus | undefined {
+  if (val === 'scheduled' || val === 'completed' || val === 'off') return val;
+  return undefined;
+}
+
+function normalizeIsoDate(val: unknown): string | undefined {
+  const s = cleanStr(val);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined;
+}
+
+function normalizeSubjectCode(val: unknown): string | undefined {
+  const s = cleanStr(val).toLocaleUpperCase('vi').replace(/\s+/g, '');
+  return s || undefined;
+}
+
+function normalizeAppTab(val: unknown): AppTab | undefined {
+  const s = cleanStr(val).toLowerCase();
+  if (s === 'schedule' || s === 'tab1' || s === '1' || s.includes('lich')) return 'schedule';
+  if (s === 'courses' || s === 'tab2' || s === '2' || s.includes('lop') || s.includes('mon'))
+    return 'courses';
+  if (s === 'stats' || s === 'tab3' || s === '3' || s.includes('thong')) return 'stats';
+  if (s === 'settings' || s === 'tab4' || s === '4' || s.includes('cai')) return 'settings';
+  return undefined;
+}
+
+function normalizeStatsFilterType(val: unknown): AiStatsFilterType | undefined {
+  const s = cleanStr(val).toLowerCase();
+  if (s === 'school' || s === 'truong') return 'school';
+  if (s === 'year' || s === 'nam' || s === 'academic_year') return 'year';
+  if (s === 'month' || s === 'thang') return 'month';
+  if (s === 'subject' || s === 'course' || s === 'mon') return 'subject';
+  return undefined;
+}
+
+function normalizeSettingsSection(val: unknown): AiSettingsSection | undefined {
+  const s = cleanStr(val).toLowerCase();
+  if (
+    s === 'manage_subjects' ||
+    s === 'manage_schools' ||
+    s === 'export_json' ||
+    s === 'import_json' ||
+    s === 'api_key' ||
+    s === 'security_pin' ||
+    s === 'delete_all_data'
+  ) {
+    return s;
+  }
+  return undefined;
+}
+
+export function stripMarkdownJsonFences(rawText: string): string {
+  let cleaned = rawText.trim();
+  const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(cleaned);
+  if (fencedMatch && fencedMatch[1]) {
+    cleaned = fencedMatch[1].trim();
+  } else {
+    cleaned = cleaned
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+  }
+  return cleaned;
+}
+
+export function parseStructuredJsonSafe(rawText: string): Record<string, unknown> {
+  const cleaned = stripMarkdownJsonFences(rawText);
+  if (!cleaned) {
+    throw new Error('Gemini trả về nội dung rỗng.');
+  }
+
+  try {
+    const direct = JSON.parse(cleaned) as unknown;
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      return direct as Record<string, unknown>;
+    }
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      const slice = cleaned.slice(firstBrace, lastBrace + 1);
+      const extracted = JSON.parse(slice) as unknown;
+      if (extracted && typeof extracted === 'object' && !Array.isArray(extracted)) {
+        return extracted as Record<string, unknown>;
+      }
+    }
+  }
+
+  throw new Error('Không thể đọc cấu trúc JSON từ phản hồi của Gemini.');
+}
+
+function normalizeSingleActionItem(
+  item: Record<string, unknown>,
+  todayIso: string,
+  defaultAcademicYear?: string
+): AiParsedAction | null {
+  const intent = cleanStr(item.intent);
+
+  // School CRUD
+  if (intent === 'add_school') {
+    const rawArgs =
+      item.school && typeof item.school === 'object'
+        ? (item.school as Record<string, unknown>)
+        : item;
+    const schoolName = cleanStr(rawArgs.name ?? rawArgs.schoolName);
+    if (!schoolName) return null;
+    const shortName = cleanStr(rawArgs.shortName ?? rawArgs.code ?? rawArgs.schoolCode);
+    const address = cleanStr(rawArgs.address);
+    const normalized: AiAddSchoolArgs = {
+      name: schoolName,
+      ...(shortName ? { shortName } : {}),
+      ...(address ? { address } : {}),
+    };
+    return { type: 'add_school', args: normalized };
+  }
+
+  if (intent === 'update_school') {
+    const rawArgs =
+      item.school && typeof item.school === 'object'
+        ? (item.school as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
+    const targetName = cleanStr(rawArgs.targetName ?? rawArgs.oldName);
+    const name = cleanStr(rawArgs.name ?? rawArgs.newName);
+    const shortName = cleanStr(rawArgs.shortName ?? rawArgs.code);
+    const address = cleanStr(rawArgs.address);
+    if (!targetId && !targetName && !name) return null;
+    const normalized: AiUpdateSchoolArgs = {
+      ...(targetId ? { targetId } : {}),
+      ...(targetName ? { targetName } : {}),
+      ...(name ? { name } : {}),
+      ...(shortName ? { shortName } : {}),
+      ...(address ? { address } : {}),
+    };
+    return { type: 'update_school', args: normalized };
+  }
+
+  if (intent === 'delete_school') {
+    const rawArgs =
+      item.school && typeof item.school === 'object'
+        ? (item.school as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
+    const targetName = cleanStr(rawArgs.targetName ?? rawArgs.name);
+    if (!targetId && !targetName) return null;
+    const normalized: AiDeleteSchoolArgs = {
+      ...(targetId ? { targetId } : {}),
+      targetName: targetName || targetId,
+    };
+    return { type: 'delete_school', args: normalized };
+  }
+
+  // Subject CRUD
+  if (intent === 'add_subject') {
+    const rawArgs =
+      item.subject && typeof item.subject === 'object'
+        ? (item.subject as Record<string, unknown>)
+        : item;
+    const subjName = cleanStr(rawArgs.name ?? rawArgs.subjectName);
+    if (!subjName) return null;
+    const code = normalizeSubjectCode(rawArgs.code ?? rawArgs.subjectCode);
+    const defaultPeriods =
+      clampInt(rawArgs.defaultPeriods ?? rawArgs.totalPeriods, 1, 500) ?? 45;
+    const normalized: AiAddSubjectArgs = {
+      name: subjName,
+      ...(code ? { code } : {}),
+      defaultPeriods,
+    };
+    return { type: 'add_subject', args: normalized };
+  }
+
+  if (intent === 'update_subject') {
+    const rawArgs =
+      item.subject && typeof item.subject === 'object'
+        ? (item.subject as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
+    const targetName = cleanStr(rawArgs.targetName ?? rawArgs.oldName);
+    const name = cleanStr(rawArgs.name ?? rawArgs.newName);
+    const code = normalizeSubjectCode(rawArgs.code ?? rawArgs.subjectCode);
+    const defaultPeriods = clampInt(rawArgs.defaultPeriods ?? rawArgs.totalPeriods, 1, 500);
+    if (!targetId && !targetName && !name) return null;
+    const normalized: AiUpdateSubjectArgs = {
+      ...(targetId ? { targetId } : {}),
+      ...(targetName ? { targetName } : {}),
+      ...(name ? { name } : {}),
+      ...(code ? { code } : {}),
+      ...(defaultPeriods !== undefined ? { defaultPeriods } : {}),
+    };
+    return { type: 'update_subject', args: normalized };
+  }
+
+  if (intent === 'delete_subject') {
+    const rawArgs =
+      item.subject && typeof item.subject === 'object'
+        ? (item.subject as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
+    const targetName = cleanStr(rawArgs.targetName ?? rawArgs.name);
+    if (!targetId && !targetName) return null;
+    const normalized: AiDeleteSubjectArgs = {
+      ...(targetId ? { targetId } : {}),
+      targetName: targetName || targetId,
+    };
+    return { type: 'delete_subject', args: normalized };
+  }
+
+  // Class CRUD
+  if (intent === 'add_class') {
+    const rawArgs =
+      item.course && typeof item.course === 'object'
+        ? (item.course as Record<string, unknown>)
+        : item;
+    const subjectName = cleanStr(rawArgs.subjectName ?? rawArgs.name);
+    const className = cleanStr(rawArgs.className).toLocaleUpperCase('vi');
+    if (!subjectName || !className) return null;
+    const subjectCode = normalizeSubjectCode(rawArgs.subjectCode ?? rawArgs.code);
+    const schoolName = cleanStr(rawArgs.schoolName);
+    const scheduleType = normalizeScheduleType(rawArgs.scheduleType);
+    const totalPeriods = clampInt(rawArgs.totalPeriods ?? rawArgs.defaultPeriods, 1, 500);
+    const startDate = normalizeIsoDate(rawArgs.startDate) ?? todayIso;
+    const dayOfWeek = clampInt(rawArgs.dayOfWeek, 0, 6);
+    const startPeriod = clampInt(rawArgs.startPeriod, 1, 14);
+    const endPeriod = clampInt(rawArgs.endPeriod, startPeriod ?? 1, 14);
+    const shift = normalizeShift(rawArgs.shift, startPeriod);
+    const room = cleanStr(rawArgs.room);
+
+    const normalized: AiAddClassArgs = {
+      subjectName,
+      ...(subjectCode ? { subjectCode } : {}),
+      className,
+      ...(schoolName ? { schoolName } : {}),
+      ...(scheduleType ? { scheduleType } : {}),
+      ...(totalPeriods ? { totalPeriods } : {}),
+      startDate,
+      ...(dayOfWeek !== undefined ? { dayOfWeek } : {}),
+      ...(shift ? { shift } : {}),
+      ...(startPeriod !== undefined ? { startPeriod } : {}),
+      ...(endPeriod !== undefined ? { endPeriod } : {}),
+      ...(room ? { room } : {}),
+    };
+    return { type: 'add_class', args: normalized };
+  }
+
+  if (intent === 'update_class') {
+    const rawArgs =
+      item.course && typeof item.course === 'object'
+        ? (item.course as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
+    const targetClassCode = cleanStr(rawArgs.targetClassCode ?? rawArgs.classCode).toLocaleUpperCase('vi');
+    const targetClassName = cleanStr(rawArgs.targetClassName).toLocaleUpperCase('vi');
+    const subjectName = cleanStr(rawArgs.subjectName);
+    const subjectCode = normalizeSubjectCode(rawArgs.subjectCode);
+    const className = cleanStr(rawArgs.className).toLocaleUpperCase('vi');
+    const schoolName = cleanStr(rawArgs.schoolName);
+    const scheduleType = normalizeScheduleType(rawArgs.scheduleType);
+    const totalPeriods = clampInt(rawArgs.totalPeriods, 1, 500);
+    const dayOfWeek = clampInt(rawArgs.dayOfWeek, 0, 6);
+    const startPeriod = clampInt(rawArgs.startPeriod, 1, 14);
+    const endPeriod = clampInt(rawArgs.endPeriod, startPeriod ?? 1, 14);
+    const shift = normalizeShift(rawArgs.shift, startPeriod);
+    const room = cleanStr(rawArgs.room);
+    if (!targetId && !targetClassCode && !targetClassName && !className) return null;
+
+    const normalized: AiUpdateClassArgs = {
+      ...(targetId ? { targetId } : {}),
+      ...(targetClassCode ? { targetClassCode } : {}),
+      ...(targetClassName ? { targetClassName } : {}),
+      ...(subjectName ? { subjectName } : {}),
+      ...(subjectCode ? { subjectCode } : {}),
+      ...(className ? { className } : {}),
+      ...(schoolName ? { schoolName } : {}),
+      ...(scheduleType ? { scheduleType } : {}),
+      ...(totalPeriods !== undefined ? { totalPeriods } : {}),
+      ...(room ? { room } : {}),
+      ...(dayOfWeek !== undefined ? { dayOfWeek } : {}),
+      ...(shift ? { shift } : {}),
+      ...(startPeriod !== undefined ? { startPeriod } : {}),
+      ...(endPeriod !== undefined ? { endPeriod } : {}),
+    };
+    return { type: 'update_class', args: normalized };
+  }
+
+  if (intent === 'delete_class') {
+    const rawArgs =
+      item.course && typeof item.course === 'object'
+        ? (item.course as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
+    const targetClassCode = cleanStr(rawArgs.targetClassCode ?? rawArgs.classCode).toLocaleUpperCase('vi');
+    const targetClassName = cleanStr(rawArgs.targetClassName ?? rawArgs.className).toLocaleUpperCase('vi');
+    if (!targetId && !targetClassCode && !targetClassName) return null;
+    const normalized: AiDeleteClassArgs = {
+      ...(targetId ? { targetId } : {}),
+      ...(targetClassCode ? { targetClassCode } : {}),
+      ...(targetClassName ? { targetClassName } : {}),
+    };
+    return { type: 'delete_class', args: normalized };
+  }
+
+  // Session CRUD
+  if (intent === 'add_session') {
+    const rawArgs =
+      item.session && typeof item.session === 'object'
+        ? (item.session as Record<string, unknown>)
+        : item;
+    const courseName = cleanStr(rawArgs.courseName ?? rawArgs.subjectName);
+    if (!courseName) return null;
+    const classCode = cleanStr(rawArgs.classCode ?? rawArgs.className).toLocaleUpperCase('vi');
+    const schoolName = cleanStr(rawArgs.schoolName);
+    const date = normalizeIsoDate(rawArgs.date) ?? todayIso;
+    const scheduleType = normalizeScheduleType(rawArgs.scheduleType);
+    const startPeriod = clampInt(rawArgs.startPeriod, 1, 14);
+    const endPeriod = clampInt(rawArgs.endPeriod, startPeriod ?? 1, 14);
+    const shift = normalizeShift(rawArgs.shift, startPeriod);
+    const room = cleanStr(rawArgs.room);
+    const note = cleanStr(rawArgs.note);
+    const status = normalizeSessionStatus(rawArgs.status);
+
+    const normalized: AiAddSessionArgs = {
+      courseName,
+      ...(classCode ? { classCode } : {}),
+      ...(schoolName ? { schoolName } : {}),
+      date,
+      ...(scheduleType ? { scheduleType } : {}),
+      ...(shift ? { shift } : {}),
+      ...(startPeriod !== undefined ? { startPeriod } : {}),
+      ...(endPeriod !== undefined ? { endPeriod } : {}),
+      ...(room ? { room } : {}),
+      ...(note ? { note } : {}),
+      ...(status ? { status } : {}),
+    };
+    return { type: 'add_session', args: normalized };
+  }
+
+  if (intent === 'update_session') {
+    const rawArgs =
+      item.session && typeof item.session === 'object'
+        ? (item.session as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
+    const courseName = cleanStr(rawArgs.courseName ?? rawArgs.subjectName);
+    const classCode = cleanStr(rawArgs.classCode ?? rawArgs.className).toLocaleUpperCase('vi');
+    const matchDate = normalizeIsoDate(rawArgs.matchDate);
+    const date = normalizeIsoDate(rawArgs.date);
+    const startPeriod = clampInt(rawArgs.startPeriod, 1, 14);
+    const endPeriod = clampInt(rawArgs.endPeriod, startPeriod ?? 1, 14);
+    const shift = normalizeShift(rawArgs.shift, startPeriod);
+    const room = cleanStr(rawArgs.room);
+    const note = cleanStr(rawArgs.note);
+    const status = normalizeSessionStatus(rawArgs.status);
+    if (!targetId && !courseName && !classCode && !matchDate && !date) return null;
+
+    const normalized: AiUpdateSessionArgs = {
+      ...(targetId ? { targetId } : {}),
+      ...(courseName ? { courseName } : {}),
+      ...(classCode ? { classCode } : {}),
+      ...(matchDate ? { matchDate } : {}),
+      ...(date ? { date } : {}),
+      ...(shift ? { shift } : {}),
+      ...(startPeriod !== undefined ? { startPeriod } : {}),
+      ...(endPeriod !== undefined ? { endPeriod } : {}),
+      ...(room ? { room } : {}),
+      ...(note ? { note } : {}),
+      ...(status ? { status } : {}),
+    };
+    return { type: 'update_session', args: normalized };
+  }
+
+  if (intent === 'delete_session') {
+    const rawArgs =
+      item.session && typeof item.session === 'object'
+        ? (item.session as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
+    const courseName = cleanStr(rawArgs.courseName ?? rawArgs.subjectName);
+    const classCode = cleanStr(rawArgs.classCode ?? rawArgs.className).toLocaleUpperCase('vi');
+    const date = normalizeIsoDate(rawArgs.date ?? rawArgs.matchDate);
+    const startPeriod = clampInt(rawArgs.startPeriod, 1, 14);
+    if (!targetId && !courseName && !classCode && !date) return null;
+
+    const normalized: AiDeleteSessionArgs = {
+      ...(targetId ? { targetId } : {}),
+      ...(courseName ? { courseName } : {}),
+      ...(classCode ? { classCode } : {}),
+      ...(date ? { date } : {}),
+      ...(startPeriod !== undefined ? { startPeriod } : {}),
+    };
+    return { type: 'delete_session', args: normalized };
+  }
+
+  // Navigation / UI Action
+  if (intent === 'navigate_tab' || intent === 'ui_action') {
+    const rawArgs =
+      item.navigation && typeof item.navigation === 'object'
+        ? (item.navigation as Record<string, unknown>)
+        : item;
+    const settingsSection = normalizeSettingsSection(rawArgs.settingsSection);
+    const filterType = normalizeStatsFilterType(rawArgs.filterType);
+    const rawSchoolYear = cleanStr(rawArgs.schoolYear);
+    const schoolYear = /^\d{4}-\d{4}$/.test(rawSchoolYear)
+      ? rawSchoolYear
+      : filterType === 'year'
+      ? defaultAcademicYear
+      : undefined;
+    const rawMonth = cleanStr(rawArgs.month);
+    const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : undefined;
+
+    let tab = normalizeAppTab(rawArgs.tab);
+    if (!tab) {
+      if (settingsSection) tab = 'settings';
+      else if (filterType || schoolYear || month) tab = 'stats';
+    }
+    if (!tab) return null;
+
+    const normalized: AiNavigateTabArgs = {
+      tab,
+      ...(filterType ? { filterType } : {}),
+      ...(schoolYear ? { schoolYear } : {}),
+      ...(month ? { month } : {}),
+      ...(settingsSection ? { settingsSection } : {}),
+    };
+    return { type: 'navigate_tab', args: normalized };
+  }
+
+  return null;
+}
+
+function normalizeParsedActions(
+  payload: Record<string, unknown>,
+  todayIso: string,
+  defaultAcademicYear?: string
+): AiParsedAction[] {
+  const results: AiParsedAction[] = [];
+  if (Array.isArray(payload.actions)) {
+    for (const rawItem of payload.actions) {
+      if (rawItem && typeof rawItem === 'object') {
+        const parsed = normalizeSingleActionItem(
+          rawItem as Record<string, unknown>,
+          todayIso,
+          defaultAcademicYear
+        );
+        if (parsed) results.push(parsed);
+      }
+    }
+  }
+  if (results.length === 0 && typeof payload.intent === 'string') {
+    const single = normalizeSingleActionItem(payload, todayIso, defaultAcademicYear);
+    if (single) results.push(single);
+  }
+  return results;
+}
+
+const ACTION_ITEM_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    intent: {
+      type: 'STRING',
+      enum: [
+        'add_school',
+        'update_school',
+        'delete_school',
+        'add_subject',
+        'update_subject',
+        'delete_subject',
+        'add_class',
+        'update_class',
+        'delete_class',
+        'add_session',
+        'update_session',
+        'delete_session',
+        'navigate_tab',
+        'unknown',
+      ],
+      description: 'Loại thao tác cần thực hiện.',
+    },
+    school: {
+      type: 'OBJECT',
+      nullable: true,
+      description: 'Dùng cho add_school / update_school / delete_school.',
+      properties: {
+        targetId: { type: 'STRING', nullable: true, description: 'ID trường cũ cần sửa/xóa (khớp từ ngữ cảnh).' },
+        targetName: { type: 'STRING', nullable: true, description: 'Tên trường cũ cần sửa/xóa.' },
+        name: { type: 'STRING', nullable: true, description: 'Tên trường mới hoặc tên trường cần thêm.' },
+        shortName: { type: 'STRING', nullable: true, description: 'Tên viết tắt trường nếu có.' },
+        address: { type: 'STRING', nullable: true, description: 'Địa chỉ cơ sở nếu có.' },
+      },
+    },
+    subject: {
+      type: 'OBJECT',
+      nullable: true,
+      description: 'Dùng cho add_subject / update_subject / delete_subject.',
+      properties: {
+        targetId: { type: 'STRING', nullable: true, description: 'ID môn học cũ cần sửa/xóa (khớp từ ngữ cảnh).' },
+        targetName: { type: 'STRING', nullable: true, description: 'Tên môn cũ cần sửa/xóa.' },
+        name: { type: 'STRING', nullable: true, description: 'Tên môn học mới hoặc cần thêm.' },
+        code: { type: 'STRING', nullable: true, description: 'Mã môn viết tắt in hoa.' },
+        defaultPeriods: { type: 'INTEGER', nullable: true, description: 'Tổng số tiết mặc định.' },
+      },
+    },
+    course: {
+      type: 'OBJECT',
+      nullable: true,
+      description: 'Dùng cho add_class / update_class / delete_class.',
+      properties: {
+        targetId: { type: 'STRING', nullable: true, description: 'ID lớp học cũ cần sửa/xóa (khớp từ ngữ cảnh).' },
+        targetClassCode: { type: 'STRING', nullable: true, description: 'Mã lớp cũ (vd 25ĐH7B-LTW).' },
+        targetClassName: { type: 'STRING', nullable: true, description: 'Tên lớp cũ (vd 25ĐH7B).' },
+        subjectName: { type: 'STRING', nullable: true },
+        subjectCode: { type: 'STRING', nullable: true },
+        className: { type: 'STRING', nullable: true },
+        schoolName: { type: 'STRING', nullable: true },
+        scheduleType: { type: 'STRING', enum: ['fixed', 'visiting'], nullable: true },
+        totalPeriods: { type: 'INTEGER', nullable: true },
+        startDate: { type: 'STRING', nullable: true },
+        dayOfWeek: { type: 'INTEGER', nullable: true },
+        shift: { type: 'STRING', enum: ['morning', 'afternoon', 'evening'], nullable: true },
+        startPeriod: { type: 'INTEGER', nullable: true },
+        endPeriod: { type: 'INTEGER', nullable: true },
+        room: { type: 'STRING', nullable: true },
+      },
+    },
+    session: {
+      type: 'OBJECT',
+      nullable: true,
+      description: 'Dùng cho add_session / update_session / delete_session.',
+      properties: {
+        targetId: { type: 'STRING', nullable: true, description: 'ID buổi dạy cần sửa/xóa (khớp từ ngữ cảnh).' },
+        courseName: { type: 'STRING', nullable: true },
+        classCode: { type: 'STRING', nullable: true },
+        schoolName: { type: 'STRING', nullable: true },
+        matchDate: { type: 'STRING', nullable: true, description: 'Ngày của buổi cần tìm để sửa (YYYY-MM-DD).' },
+        date: { type: 'STRING', nullable: true, description: 'Ngày dạy mới hoặc ngày buổi lẻ/cần xóa (YYYY-MM-DD).' },
+        scheduleType: { type: 'STRING', enum: ['fixed', 'visiting'], nullable: true },
+        shift: { type: 'STRING', enum: ['morning', 'afternoon', 'evening'], nullable: true },
+        startPeriod: { type: 'INTEGER', nullable: true },
+        endPeriod: { type: 'INTEGER', nullable: true },
+        room: { type: 'STRING', nullable: true },
+        note: { type: 'STRING', nullable: true },
+        status: { type: 'STRING', enum: ['scheduled', 'completed', 'off'], nullable: true },
+      },
+    },
+    navigation: {
+      type: 'OBJECT',
+      nullable: true,
+      description: 'Dùng cho navigate_tab (chuyển tab, đặt bộ lọc thống kê hoặc mở mục cài đặt).',
+      properties: {
+        tab: { type: 'STRING', enum: ['schedule', 'courses', 'stats', 'settings'] },
+        filterType: { type: 'STRING', enum: ['school', 'year', 'month', 'subject'], nullable: true },
+        schoolYear: { type: 'STRING', nullable: true, description: 'Năm học dạng YYYY-YYYY, vd 2026-2027.' },
+        month: { type: 'STRING', nullable: true, description: 'Tháng dạng YYYY-MM.' },
+        settingsSection: {
+          type: 'STRING',
+          enum: [
+            'manage_subjects',
+            'manage_schools',
+            'export_json',
+            'import_json',
+            'api_key',
+            'security_pin',
+            'delete_all_data',
+          ],
+          nullable: true,
+        },
+      },
+      required: ['tab'],
+    },
+  },
+  required: ['intent'],
+};
+
+const GEMINI_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    actions: {
+      type: 'ARRAY',
+      description: 'Danh sách các thao tác bóc tách được theo thứ tự thực hiện.',
+      items: ACTION_ITEM_SCHEMA,
+    },
+    message: {
+      type: 'STRING',
+      description: 'Thông báo ngắn gọn bằng tiếng Việt mô tả kết quả hoặc yêu cầu làm rõ nếu unknown.',
+    },
+  },
+  required: ['actions'],
+};
+
+export function buildGeminiCommandSystemInstruction(
+  context: Partial<AiCommandRequestContext>
+): { systemInstruction: string; todayIso: string } {
+  const todayIso = normalizeIsoDate(context.today) || new Date().toISOString().slice(0, 10);
+  const currentAcademicYear = cleanStr(context.currentAcademicYear);
+  const schools = Array.isArray(context.schools) ? context.schools.slice(0, 25) : [];
+  const subjects = Array.isArray(context.subjects) ? context.subjects.slice(0, 60) : [];
+  const courses = Array.isArray(context.courses) ? context.courses.slice(0, 60) : [];
+  const sessions = Array.isArray(context.sessions) ? context.sessions.slice(0, 60) : [];
+
+  const weekdayVi = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][
+    new Date(`${todayIso}T12:00:00Z`).getUTCDay()
+  ];
+
+  const systemInstruction = [
+    'Bạn là Trợ lý AI thông minh của ứng dụng quản lý lịch giảng dạy LGD HUNG.',
+    `Hôm nay là ${weekdayVi}, ngày ${todayIso}${currentAcademicYear ? ` (Năm học hiện hành: ${currentAcademicYear})` : ''}.`,
+    'Nhiệm vụ: Phân tích câu lệnh tiếng Việt của giảng viên và TRẢ VỀ DUY NHẤT JSON object theo schema gồm mảng `actions` và `message`.',
+    'Nếu người dùng gộp nhiều yêu cầu trong 1 câu (vd "chuyển sang tab thống kê và lọc năm học 2026-2027" hoặc "thêm môn X và mở lớp Y"), hãy trả về nhiều phần tử trong `actions` (hoặc gộp lọc vào cùng action `navigate_tab`).',
+    '',
+    '### 1. Nhóm CRUD dữ liệu (khớp `targetId` từ danh sách ngữ cảnh bên dưới khi sửa/xóa!):',
+    '- **Trường dạy**: `add_school` (name, shortName?, address?), `update_school` (targetId/targetName, name?, shortName?, address?), `delete_school` (targetId/targetName). Không yêu cầu môn học/lớp học khi thêm/sửa/xóa trường.',
+    '- **Môn học**: `add_subject` (name, code?, defaultPeriods mặc định 45), `update_subject` (targetId/targetName, name?, code?, defaultPeriods?), `delete_subject` (targetId/targetName).',
+    '- **Lớp học**: `add_class` (subjectName, subjectCode?, className, schoolName?, scheduleType?, totalPeriods?, startDate?, dayOfWeek?, shift?, startPeriod?, endPeriod?, room?), `update_class` (targetId/targetClassCode/targetClassName và các trường cần sửa như room, className, totalPeriods, schedule...), `delete_class` (targetId/targetClassCode/targetClassName).',
+    '- **Buổi dạy**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `update_session` (targetId/classCode/courseName/matchDate và các trường mới như date, startPeriod, endPeriod, room, note, status: "scheduled"|"completed"|"off"), `delete_session` (targetId/classCode/courseName/date/startPeriod).',
+    '- Hệ thống tiết chuẩn: Sáng = tiết 1-5 (`morning`), Chiều = tiết 6-10 (`afternoon`), Tối = tiết 11-14 (`evening`). Thứ trong tuần: 1=Thứ 2..6=Thứ 7, 0=Chủ nhật.',
+    '',
+    '### 2. Nhóm Điều hướng & Thao tác giao diện (`navigate_tab`):',
+    '- `tab`: `"schedule"` (Tab 1 Lịch dạy), `"courses"` (Tab 2 Lớp & Môn), `"stats"` (Tab 3 Thống kê), `"settings"` (Tab 4 Cài đặt).',
+    '- Với Tab 3 (`stats`): hỗ trợ `filterType`: `"year"` (Theo Năm học), `"month"` (Theo Tháng), `"subject"` (Theo Môn học), `"school"` (Theo Trường); kèm `schoolYear` ("YYYY-YYYY") hoặc `month` ("YYYY-MM").',
+    '- Với Tab 4 (`settings`): hỗ trợ `settingsSection`: `"manage_subjects"` (mở modal Quản lý môn học), `"manage_schools"` (mục Trường dạy), `"export_json"` (Xuất JSON), `"import_json"` (Nhập JSON), `"api_key"` (cấu hình Gemini API Key), `"security_pin"` (bảo mật PIN), `"delete_all_data"` (mở modal Xóa hết dữ liệu có xác nhận bảo mật).',
+    '- Nếu câu lệnh quá mơ hồ/thiếu thông tin bắt buộc tương ứng, trả `actions: [{ intent: "unknown" }]` và `message` tiếng Việt hướng dẫn ngắn gọn.',
+    '',
+    '### Ngữ cảnh dữ liệu hiện có trên máy:',
+    schools.length > 0
+      ? `- Trường (${schools.length}): ${schools.map((sc) => `[id:${sc.id}] ${sc.name}`).join('; ')}`
+      : '- Trường: (chưa có)',
+    subjects.length > 0
+      ? `- Môn học (${subjects.length}): ${subjects
+          .map((s) => `[id:${s.id}] ${s.name}${s.code ? ` (${s.code})` : ''} - ${s.defaultPeriods}t`)
+          .join('; ')}`
+      : '- Môn học: (chưa có)',
+    courses.length > 0
+      ? `- Lớp học (${courses.length}): ${courses
+          .map((c) => `[id:${c.id}] ${c.classCode} | ${c.name}`)
+          .join('; ')}`
+      : '- Lớp học: (chưa có)',
+    sessions.length > 0
+      ? `- Buổi dạy gần đây (${sessions.length}): ${sessions
+          .map(
+            (se) =>
+              `[id:${se.id}] ${se.date} T${se.startPeriod}-${se.endPeriod} ${se.classCode} (${se.courseName})${se.room ? ` P.${se.room}` : ''} [${se.status}]`
+          )
+          .join('; ')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return { systemInstruction, todayIso };
+}
+
+function describeSingleActionPreview(action: AiParsedAction): string {
+  switch (action.type) {
+    case 'add_school':
+      return `Thêm trường "${action.args.name}"`;
+    case 'update_school':
+      return `Cập nhật trường "${action.args.targetName || action.args.name || ''}"`;
+    case 'delete_school':
+      return `Xóa trường "${action.args.targetName}"`;
+    case 'add_subject':
+      return `Thêm môn "${action.args.name}"`;
+    case 'update_subject':
+      return `Cập nhật môn "${action.args.targetName || action.args.name || ''}"`;
+    case 'delete_subject':
+      return `Xóa môn "${action.args.targetName}"`;
+    case 'add_class':
+      return `Thêm lớp "${action.args.className}" (${action.args.subjectName})`;
+    case 'update_class':
+      return `Cập nhật lớp "${action.args.targetClassCode || action.args.targetClassName || action.args.className || ''}"`;
+    case 'delete_class':
+      return `Xóa lớp "${action.args.targetClassCode || action.args.targetClassName || ''}"`;
+    case 'add_session':
+      return `Thêm buổi dạy "${action.args.courseName}" (${action.args.date.split('-').reverse().join('/')})`;
+    case 'update_session':
+      return `Cập nhật buổi dạy ${action.args.classCode || action.args.courseName || ''}`;
+    case 'delete_session':
+      return `Xóa buổi dạy ${action.args.classCode || action.args.courseName || ''}`;
+    case 'navigate_tab':
+      return `Chuyển giao diện (${action.args.tab})`;
+  }
+}
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+  }
+  return new Promise((resolve, reject) => {
+    const timerId = globalThis.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      globalThis.clearTimeout(timerId);
+      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+type SingleAttemptOutcome =
+  | {
+      kind: 'ok';
+      statusCode: number;
+      payload: AiCommandResponse;
+    }
+  | {
+      kind: 'fatal';
+      statusCode: number;
+      payload: AiCommandResponse;
+    }
+  | {
+      kind: 'not_found';
+      statusCode: number;
+      payload: AiCommandResponse;
+    }
+  | {
+      kind: 'retryable';
+      statusCode: number;
+      payload: AiCommandResponse;
+    };
+
+async function callSingleGeminiModel(options: {
+  model: string;
+  apiKey: string;
+  systemInstruction: string;
+  command: string;
+  todayIso: string;
+  currentAcademicYear?: string;
+  attemptTimeoutMs: number;
+  overallSignal: AbortSignal;
+}): Promise<SingleAttemptOutcome> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    options.model
+  )}:generateContent?key=${encodeURIComponent(options.apiKey)}`;
+
+  const attemptController = new AbortController();
+  let attemptTimedOut = false;
+
+  const onOverallAbort = () => attemptController.abort();
+  if (options.overallSignal.aborted) {
+    attemptController.abort();
+  } else {
+    options.overallSignal.addEventListener('abort', onOverallAbort, { once: true });
+  }
+
+  const attemptTimerId = globalThis.setTimeout(() => {
+    attemptTimedOut = true;
+    attemptController.abort();
+  }, Math.max(1000, options.attemptTimeoutMs));
+
+  const generationConfig: Record<string, unknown> = {
+    responseMimeType: 'application/json',
+    responseSchema: GEMINI_RESPONSE_SCHEMA,
+  };
+  if (!options.model.startsWith('gemini-4-')) {
+    generationConfig.temperature = 0.1;
+  }
+
+  try {
+    const geminiRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      signal: attemptController.signal,
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: options.systemInstruction }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: options.command }],
+          },
+        ],
+        generationConfig,
+      }),
+    });
+
+    const rawBodyText = await geminiRes.text();
+    let resJson: GeminiGenerateContentResponse = {};
+    try {
+      resJson = rawBodyText ? (JSON.parse(rawBodyText) as GeminiGenerateContentResponse) : {};
+    } catch {
+      const payload: AiCommandResponse = {
+        ok: false,
+        errorCode: 'INVALID_UPSTREAM_RESPONSE',
+        error: `Gemini trả về dữ liệu không hợp lệ (HTTP ${geminiRes.status}, model ${options.model}).`,
+      };
+      return {
+        kind: geminiRes.status === 503 || geminiRes.status === 429 ? 'retryable' : 'fatal',
+        statusCode: geminiRes.ok ? 502 : geminiRes.status,
+        payload,
+      };
+    }
+
+    if (!geminiRes.ok) {
+      const apiMsg = resJson.error?.message?.trim() || `HTTP ${geminiRes.status}`;
+      const apiStatus = resJson.error?.status || '';
+      const lower = `${apiMsg} ${apiStatus}`.toLowerCase();
+
+      if (
+        geminiRes.status === 401 ||
+        geminiRes.status === 403 ||
+        lower.includes('api_key_invalid') ||
+        lower.includes('api key not valid') ||
+        lower.includes('permission_denied')
+      ) {
+        return {
+          kind: 'fatal',
+          statusCode: geminiRes.status,
+          payload: {
+            ok: false,
+            errorCode: 'INVALID_API_KEY',
+            error: `Gemini API Key không hợp lệ hoặc chưa được cấp quyền (HTTP ${geminiRes.status}: ${apiMsg}). Vui lòng kiểm tra lại Key ở Tab 4.`,
+          },
+        };
+      }
+
+      if (geminiRes.status === 404 || lower.includes('not_found')) {
+        return {
+          kind: 'not_found',
+          statusCode: 404,
+          payload: {
+            ok: false,
+            errorCode: apiStatus || 'NOT_FOUND',
+            error: `Model ${options.model} không khả dụng (HTTP 404: ${apiMsg}).`,
+          },
+        };
+      }
+
+      if (geminiRes.status === 429 || lower.includes('quota') || lower.includes('rate')) {
+        return {
+          kind: 'retryable',
+          statusCode: 429,
+          payload: {
+            ok: false,
+            errorCode: 'RATE_LIMIT',
+            error: `API Key đã vượt giới hạn lượt gọi Gemini (HTTP 429, model ${options.model}: ${apiMsg}). Vui lòng thử lại sau ít giây.`,
+          },
+        };
+      }
+
+      if (
+        geminiRes.status === 503 ||
+        geminiRes.status === 502 ||
+        geminiRes.status === 500 ||
+        lower.includes('unavailable') ||
+        lower.includes('overloaded')
+      ) {
+        return {
+          kind: 'retryable',
+          statusCode: geminiRes.status,
+          payload: {
+            ok: false,
+            errorCode: apiStatus || `HTTP_${geminiRes.status}`,
+            error: `Máy chủ Gemini đang tạm thời quá tải (HTTP ${geminiRes.status}, model ${options.model}: ${apiMsg}).`,
+          },
+        };
+      }
+
+      return {
+        kind: 'fatal',
+        statusCode: geminiRes.status,
+        payload: {
+          ok: false,
+          errorCode: apiStatus || `HTTP_${geminiRes.status}`,
+          error: `Lỗi Gemini API (HTTP ${geminiRes.status}, model ${options.model}): ${apiMsg}`,
+        },
+      };
+    }
+
+    const parts = resJson.candidates?.[0]?.content?.parts ?? [];
+    const outputText = parts
+      .map((p) => (typeof p.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+
+    if (!outputText) {
+      const finishReason = resJson.candidates?.[0]?.finishReason;
+      return {
+        kind: 'fatal',
+        statusCode: 502,
+        payload: {
+          ok: false,
+          errorCode: 'EMPTY_RESPONSE',
+          error: `Gemini không trả về kết quả phân tích${finishReason ? ` (${finishReason})` : ''}. Bạn vui lòng thử lại.`,
+        },
+      };
+    }
+
+    let parsedObj: Record<string, unknown>;
+    try {
+      parsedObj = parseStructuredJsonSafe(outputText);
+    } catch (parseErr) {
+      const parseMsg = parseErr instanceof Error ? parseErr.message : 'Lỗi đọc JSON.';
+      return {
+        kind: 'fatal',
+        statusCode: 502,
+        payload: {
+          ok: false,
+          errorCode: 'JSON_PARSE_ERROR',
+          error: `Không thể phân tích JSON từ Gemini: ${parseMsg}`,
+        },
+      };
+    }
+
+    const actions = normalizeParsedActions(
+      parsedObj,
+      options.todayIso,
+      options.currentAcademicYear
+    );
+    const firstAction = actions[0] ?? null;
+
+    if (actions.length > 0) {
+      const hasCrud = actions.some((a) => a.type !== 'navigate_tab');
+      const summaryLine = actions.map(describeSingleActionPreview).join(' · ');
+      const previewText = hasCrud
+        ? `Mình đã phân tích xong: ${summaryLine}. Hãy kiểm tra thẻ xác nhận bên dưới trước khi thực hiện.`
+        : cleanStr(parsedObj.message) || `Đã nhận lệnh: ${summaryLine}.`;
+
+      return {
+        kind: 'ok',
+        statusCode: 200,
+        payload: {
+          ok: true,
+          action: firstAction,
+          actions,
+          message: previewText,
+        },
+      };
+    }
+
+    const fallbackText =
+      cleanStr(parsedObj.message) ||
+      'Mình chưa nhận diện được yêu cầu cụ thể. Bạn có thể nói rõ thêm/sửa/xóa trường, môn học, lớp học, buổi dạy hoặc chuyển tab nhé.';
+
+    return {
+      kind: 'ok',
+      statusCode: 200,
+      payload: {
+        ok: true,
+        action: null,
+        actions: [],
+        message: fallbackText,
+      },
+    };
+  } catch (err) {
+    if (options.overallSignal.aborted) {
+      throw err;
+    }
+
+    if (attemptTimedOut) {
+      return {
+        kind: 'retryable',
+        statusCode: 504,
+        payload: {
+          ok: false,
+          errorCode: 'TIMEOUT',
+          error: `Hết thời gian chờ phản hồi từ model ${options.model} (HTTP 504).`,
+        },
+      };
+    }
+
+    const rawMsg = err instanceof Error ? err.message : 'Lỗi kết nối Gemini API.';
+    return {
+      kind: 'retryable',
+      statusCode: 502,
+      payload: {
+        ok: false,
+        errorCode: 'NETWORK_ERROR',
+        error: `Không thể kết nối tới Gemini API (${options.model}): ${rawMsg}`,
+      },
+    };
+  } finally {
+    globalThis.clearTimeout(attemptTimerId);
+    options.overallSignal.removeEventListener('abort', onOverallAbort);
+  }
+}
+
+export async function parseCommandWithGeminiRest(options: {
+  apiKey: string;
+  command: string;
+  context: Partial<AiCommandRequestContext>;
+  timeoutMs?: number;
+  externalSignal?: AbortSignal;
+}): Promise<{ statusCode: number; payload: AiCommandResponse }> {
+  const cleanKey = options.apiKey.trim();
+  const cleanCommand = cleanStr(options.command);
+
+  if (!cleanKey) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        errorCode: 'MISSING_API_KEY',
+        error: 'Bạn chưa cấu hình Gemini API Key cá nhân. Hãy nhập Key trong Tab 4 (Cài đặt).',
+      },
+    };
+  }
+
+  if (!cleanCommand) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        error: 'Vui lòng nhập hoặc nói câu lệnh để Trợ lý AI xử lý.',
+      },
+    };
+  }
+
+  const { systemInstruction, todayIso } = buildGeminiCommandSystemInstruction(options.context);
+  const currentAcademicYear = cleanStr(options.context.currentAcademicYear) || undefined;
+
+  const timeoutMs = options.timeoutMs ?? GEMINI_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (options.externalSignal) {
+    if (options.externalSignal.aborted) {
+      controller.abort();
+    } else {
+      options.externalSignal.addEventListener('abort', onExternalAbort);
+    }
+  }
+
+  const startedAt = Date.now();
+  const timeoutId = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  let lastFailure: { statusCode: number; payload: AiCommandResponse } | null = null;
+
+  try {
+    for (let modelIdx = 0; modelIdx < GEMINI_FALLBACK_MODELS.length; modelIdx++) {
+      const model = GEMINI_FALLBACK_MODELS[modelIdx];
+      const maxRetriesForModel = GEMINI_RETRY_DELAYS_MS.length;
+
+      for (let attempt = 0; attempt <= maxRetriesForModel; attempt++) {
+        if (controller.signal.aborted) {
+          throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+        }
+
+        const elapsed = Date.now() - startedAt;
+        const remainingMs = timeoutMs - elapsed;
+        if (remainingMs <= 500) {
+          timedOut = true;
+          controller.abort();
+          throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+        }
+
+        const outcome = await callSingleGeminiModel({
+          model,
+          apiKey: cleanKey,
+          systemInstruction,
+          command: cleanCommand,
+          todayIso,
+          currentAcademicYear,
+          attemptTimeoutMs: Math.min(GEMINI_PER_ATTEMPT_TIMEOUT_MS, remainingMs),
+          overallSignal: controller.signal,
+        });
+
+        if (outcome.kind === 'ok' || outcome.kind === 'fatal') {
+          return {
+            statusCode: outcome.statusCode,
+            payload: outcome.payload,
+          };
+        }
+
+        lastFailure = {
+          statusCode: outcome.statusCode,
+          payload: outcome.payload,
+        };
+
+        if (outcome.kind === 'not_found') {
+          break;
+        }
+
+        const canRetrySameModel =
+          attempt < maxRetriesForModel &&
+          (outcome.statusCode === 503 || outcome.statusCode === 429);
+
+        if (canRetrySameModel) {
+          const delayMs = GEMINI_RETRY_DELAYS_MS[attempt];
+          const remainingForWait = timeoutMs - (Date.now() - startedAt);
+          if (remainingForWait > delayMs + 800) {
+            await sleepWithAbort(delayMs, controller.signal);
+            continue;
+          }
+        }
+
+        if (
+          modelIdx < GEMINI_FALLBACK_MODELS.length - 1 &&
+          (outcome.statusCode === 503 ||
+            outcome.statusCode === 404 ||
+            outcome.statusCode === 429 ||
+            outcome.statusCode === 504)
+        ) {
+          break;
+        }
+
+        return lastFailure;
+      }
+    }
+
+    return (
+      lastFailure ?? {
+        statusCode: 503,
+        payload: {
+          ok: false,
+          errorCode: 'SERVICE_UNAVAILABLE',
+          error:
+            'Tất cả các model Gemini đều đang tạm thời quá tải (HTTP 503). Vui lòng bấm Thử gửi lại sau ít giây.',
+        },
+      }
+    );
+  } catch (err) {
+    const isAbort =
+      timedOut || (err instanceof Error && err.name === 'AbortError');
+    if (isAbort) {
+      const timeoutSec = Math.round(timeoutMs / 1000);
+      return {
+        statusCode: 504,
+        payload: {
+          ok: false,
+          errorCode: 'TIMEOUT',
+          error: lastFailure?.payload.error
+            ? `${lastFailure.payload.error} (Hết thời gian chờ ${timeoutSec} giây). Bạn có thể bấm Thử gửi lại.`
+            : `Hết thời gian chờ (${timeoutSec} giây) khi gọi Gemini API. Mạng đang chậm hoặc máy chủ không phản hồi — bạn có thể bấm Thử gửi lại ngay.`,
+        },
+      };
+    }
+
+    const rawMsg = err instanceof Error ? err.message : 'Lỗi kết nối Gemini API.';
+    return {
+      statusCode: 502,
+      payload: {
+        ok: false,
+        errorCode: 'NETWORK_ERROR',
+        error: `Không thể kết nối tới Gemini API: ${rawMsg}`,
+      },
+    };
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+    if (options.externalSignal) {
+      options.externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}

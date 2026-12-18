@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   Eye,
+  EyeOff,
   FileSpreadsheet,
   Fingerprint,
   KeyRound,
@@ -18,6 +19,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   UserPlus,
@@ -26,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import { isStaticViewerEmail } from '../config/sharing';
+import type { AiSettingsSection } from '../types/ai';
 import type {
   AppData,
   AppLockConfig,
@@ -61,6 +64,7 @@ import {
   type RamEncryptionSession,
   validateBackupData,
 } from '../utils/storage';
+import { maskGeminiApiKey } from '../utils/aiStorage';
 import { ClearDataConfirmModal } from './ClearDataConfirmModal';
 import { ExcelImportModal } from './ExcelImportModal';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -111,6 +115,13 @@ interface SettingsTabProps {
   isActive?: boolean;
   onExcelModalOpenChange?: (open: boolean) => void;
   onClearModalOpenChange?: (open: boolean) => void;
+  geminiApiKey?: string | null;
+  hasSavedGeminiApiKey?: boolean;
+  onSaveGeminiApiKey?: (apiKey: string) => Promise<void> | void;
+  onDeleteGeminiApiKey?: () => Promise<void> | void;
+  onOpenAiAssistant?: () => void;
+  aiKeyInputRef?: React.RefObject<HTMLInputElement | null>;
+  externalSettingsCommand?: { seq: number; action: AiSettingsSection } | null;
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
@@ -157,6 +168,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   isActive = true,
   onExcelModalOpenChange,
   onClearModalOpenChange,
+  geminiApiKey = null,
+  hasSavedGeminiApiKey = false,
+  onSaveGeminiApiKey,
+  onDeleteGeminiApiKey,
+  onOpenAiAssistant,
+  aiKeyInputRef,
+  externalSettingsCommand = null,
 }) => {
   const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
   const [registeringBiometric, setRegisteringBiometric] = useState(false);
@@ -201,6 +219,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [clearModalHasPin, setClearModalHasPin] = useState(false);
   const [clearingData, setClearingData] = useState(false);
 
+  // Personal Gemini API Key state
+  const [aiKeyDraft, setAiKeyDraft] = useState(geminiApiKey ?? '');
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [savingAiKey, setSavingAiKey] = useState(false);
+
+  React.useEffect(() => {
+    setAiKeyDraft(geminiApiKey ?? '');
+  }, [geminiApiKey]);
+
   React.useEffect(() => {
     onExcelModalOpenChange?.(isActive && Boolean(excelPreview));
   }, [isActive, excelPreview, onExcelModalOpenChange]);
@@ -208,6 +235,73 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   React.useEffect(() => {
     onClearModalOpenChange?.(isActive && clearModalOpen);
   }, [isActive, clearModalOpen, onClearModalOpenChange]);
+
+  const handleOpenClearDataModal = React.useCallback(() => {
+    const effectiveLock = appLock ?? loadStandaloneAppLock();
+    const hasPinLock =
+      Boolean(
+        effectiveLock?.enabled &&
+          effectiveLock.credentialHash &&
+          effectiveLock.credentialSalt
+      ) || isLocalDataEncrypted();
+    setClearModalHasPin(hasPinLock);
+    setClearModalOpen(true);
+  }, [appLock]);
+
+  const lastHandledSettingsSeqRef = useRef<number>(0);
+
+  React.useEffect(() => {
+    if (!externalSettingsCommand || !isActive) return;
+    if (lastHandledSettingsSeqRef.current === externalSettingsCommand.seq) return;
+    lastHandledSettingsSeqRef.current = externalSettingsCommand.seq;
+    const action = externalSettingsCommand.action;
+
+    const scrollToEl = (id: string) => {
+      window.setTimeout(() => {
+        document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    };
+
+    if (action === 'manage_schools') {
+      scrollToEl('settings-schools');
+      return;
+    }
+    if (action === 'api_key') {
+      scrollToEl('ai-assistant-config');
+      window.setTimeout(() => aiKeyInputRef?.current?.focus(), 200);
+      return;
+    }
+    if (action === 'security_pin') {
+      scrollToEl('security-app-lock');
+      return;
+    }
+    if (action === 'export_json') {
+      scrollToEl('settings-data-utils');
+      downloadBackupJSON(data);
+      onNotify('Đã mở Tiện ích Dữ liệu và xuất file sao lưu JSON.');
+      return;
+    }
+    if (action === 'import_json') {
+      scrollToEl('settings-data-utils');
+      onNotify('Đã mở mục Tiện ích Dữ liệu — hãy bấm "Nhập JSON" để chọn file sao lưu.');
+      return;
+    }
+    if (action === 'delete_all_data') {
+      scrollToEl('settings-data-utils');
+      if (!readOnly && !clearingData) {
+        handleOpenClearDataModal();
+      }
+    }
+  }, [
+    externalSettingsCommand,
+    isActive,
+    aiKeyInputRef,
+    data,
+    onNotify,
+    readOnly,
+    clearingData,
+    handleOpenClearDataModal,
+  ]);
 
   useHistoryLayer(
     isActive && !readOnly && Boolean(pendingImport),
@@ -625,6 +719,131 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </section>
         )}
 
+        {/* AI Assistant (Personal Gemini API Key) */}
+        {!readOnly && (
+          <section id="ai-assistant-config" className="space-y-2 scroll-mt-20">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5] inline-flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                Trợ lý AI (Gemini API Key)
+              </h2>
+              <span
+                className={`text-[11px] font-medium ${
+                  hasSavedGeminiApiKey
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-[#A1A1AA]'
+                }`}
+              >
+                {hasSavedGeminiApiKey ? 'Đã cấu hình' : 'Chưa cấu hình'}
+              </span>
+            </div>
+
+            <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-3 space-y-2.5">
+              <p className="text-[11.5px] text-slate-500 dark:text-[#A1A1AA] leading-snug">
+                Nhập Gemini API Key cá nhân để dùng Trợ lý AI tạo nhanh môn học, lớp học hoặc buổi dạy bằng câu lệnh tiếng Việt hoặc giọng nói. Key chỉ lưu bảo mật trên thiết bị này.
+              </p>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!onSaveGeminiApiKey || savingAiKey) return;
+                  const clean = aiKeyDraft.trim();
+                  if (!clean) {
+                    onNotify('Vui lòng nhập Gemini API Key trước khi lưu.');
+                    return;
+                  }
+                  setSavingAiKey(true);
+                  try {
+                    await onSaveGeminiApiKey(clean);
+                    setShowAiKey(false);
+                  } finally {
+                    setSavingAiKey(false);
+                  }
+                }}
+                className="space-y-2"
+              >
+                <div className="relative flex items-center">
+                  <input
+                    ref={aiKeyInputRef}
+                    type={showAiKey ? 'text' : 'password'}
+                    value={aiKeyDraft}
+                    onChange={(e) => setAiKeyDraft(e.target.value)}
+                    placeholder="Dán Gemini API Key cá nhân (AIza...)"
+                    aria-label="Gemini API Key cá nhân"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="min-w-0 w-full h-9 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] pl-2.5 pr-9 text-xs text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAiKey((v) => !v)}
+                    aria-label={showAiKey ? 'Ẩn API Key' : 'Hiện API Key'}
+                    className="absolute right-1.5 flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-[#A1A1AA] dark:hover:bg-[#48484A] dark:hover:text-[#F4F4F5] cursor-pointer"
+                  >
+                    {showAiKey ? (
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="submit"
+                      disabled={savingAiKey || !aiKeyDraft.trim()}
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      {savingAiKey ? 'Đang lưu...' : 'Lưu API Key'}
+                    </button>
+
+                    {hasSavedGeminiApiKey && onDeleteGeminiApiKey && (
+                      <button
+                        type="button"
+                        disabled={savingAiKey}
+                        onClick={async () => {
+                          setSavingAiKey(true);
+                          try {
+                            await onDeleteGeminiApiKey();
+                            setAiKeyDraft('');
+                            setShowAiKey(false);
+                          } finally {
+                            setSavingAiKey(false);
+                          }
+                        }}
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100/80 dark:hover:bg-rose-950/50 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        Xóa Key
+                      </button>
+                    )}
+                  </div>
+
+                  {hasSavedGeminiApiKey && onOpenAiAssistant && (
+                    <button
+                      type="button"
+                      onClick={onOpenAiAssistant}
+                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/30 px-2.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/50 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      Mở Trợ lý AI
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              {hasSavedGeminiApiKey && geminiApiKey && (
+                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  Key đang hoạt động: <span className="font-mono">{maskGeminiApiKey(geminiApiKey)}</span>
+                  {appLock?.enabled ? ' · Đã mã hóa AES-GCM' : ''}
+                </p>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* Academic Year Management */}
         <section className="space-y-2">
           <div className="flex items-center justify-between">
@@ -791,7 +1010,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </section>
 
         {/* School Management */}
-        <section className="space-y-2">
+        <section id="settings-schools" className="space-y-2 scroll-mt-20">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5]">
               Danh sách Trường dạy
@@ -987,7 +1206,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       {/* Column 2: Data Backup & ICS + Cloud Sync + PWA */}
       <div className="space-y-4 lg:col-span-6">
         {/* Data Backup & Restore + Google Calendar ICS */}
-        <section className="space-y-2">
+        <section id="settings-data-utils" className="space-y-2 scroll-mt-20">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F4F4F5]">
             Tiện ích Dữ liệu
           </h2>
@@ -1241,17 +1460,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   <button
                     type="button"
                     disabled={clearingData}
-                    onClick={() => {
-                      const effectiveLock = appLock ?? loadStandaloneAppLock();
-                      const hasPinLock =
-                        Boolean(
-                          effectiveLock?.enabled &&
-                            effectiveLock.credentialHash &&
-                            effectiveLock.credentialSalt
-                        ) || isLocalDataEncrypted();
-                      setClearModalHasPin(hasPinLock);
-                      setClearModalOpen(true);
-                    }}
+                    onClick={handleOpenClearDataModal}
                     className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100/80 dark:hover:bg-rose-950/50 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Trash2 className="h-3.5 w-3.5 shrink-0" />

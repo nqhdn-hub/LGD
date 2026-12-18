@@ -341,10 +341,11 @@ export async function pushUserScheduleDoc(
   uid: string,
   data: AppData,
   clientId: string
-): Promise<void> {
-  if (!isFirebaseConfigured || !db || !uid) return;
+): Promise<number> {
+  if (!isFirebaseConfigured || !db || !uid) return 0;
   await persistencePromise;
 
+  const updatedAt = Date.now();
   const docRef = getUserStateDocRef(uid);
   const payload = stripUndefinedDeep({
     version: 1,
@@ -354,15 +355,26 @@ export async function pushUserScheduleDoc(
     sessions: data.sessions,
     academicYears: data.academicYears ?? [],
     appLock: data.appLock,
-    updatedAt: Date.now(),
+    updatedAt,
     updatedBy: clientId,
   });
 
   await setDoc(docRef, payload);
+  return updatedAt;
+}
+
+export interface RemoteDocMeta {
+  updatedAt?: number;
+  updatedBy?: string;
 }
 
 export interface SubscribeScheduleHandlers {
-  onRemoteData: (data: AppData, hash: string, syncedAt: number) => void;
+  onRemoteData: (
+    data: AppData,
+    hash: string,
+    syncedAt: number,
+    meta?: RemoteDocMeta
+  ) => void;
   onServerDocMissing: () => void;
   onSyncedAt?: (syncedAt: number) => void;
   onError: (message: string, code: string) => void;
@@ -394,11 +406,19 @@ export function subscribeUserScheduleDoc(
           if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
             handlers.onSyncedAt?.(now);
           }
-          if (!readOnly && snap.metadata.hasPendingWrites) return;
-          const raw = snap.data();
+          // Ignore local pending writes and stale IndexedDB cache snapshots for read-write owners
+          // so encrypted localStorage + RAM state cannot be clobbered by unconfirmed cache data.
+          if (!readOnly && (snap.metadata.hasPendingWrites || snap.metadata.fromCache)) {
+            return;
+          }
+          const raw = snap.data() as Record<string, unknown> | undefined;
           const normalized = normalizeAppData(raw);
           if (normalized) {
-            handlers.onRemoteData(normalized, computeAppDataHash(normalized), now);
+            const meta: RemoteDocMeta = {
+              updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : undefined,
+              updatedBy: typeof raw?.updatedBy === 'string' ? raw.updatedBy : undefined,
+            };
+            handlers.onRemoteData(normalized, computeAppDataHash(normalized), now, meta);
           }
         } else if (!snap.metadata.fromCache) {
           handlers.onServerDocMissing();

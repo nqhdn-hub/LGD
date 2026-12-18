@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import sendReminderHandler from './api/send-reminder.ts';
+import aiCommandHandler from './api/ai-command.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -15,6 +16,13 @@ async function startServer() {
   app.all('/api/send-reminder', async (req, res) => {
     await sendReminderHandler(
       req as unknown as Parameters<typeof sendReminderHandler>[0],
+      res
+    );
+  });
+
+  app.post('/api/ai-command', express.json({ limit: '256kb' }), async (req, res) => {
+    await aiCommandHandler(
+      req as unknown as Parameters<typeof aiCommandHandler>[0],
       res
     );
   });

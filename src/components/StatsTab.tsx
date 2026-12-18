@@ -25,7 +25,15 @@ import {
 } from '../utils/date';
 import { getCourseProgress, isSessionTaught } from '../utils/scheduleEngine';
 
-type StatsPerspective = 'school' | 'year' | 'course';
+export type StatsPerspective = 'school' | 'year' | 'course';
+
+export interface StatsExternalCommand {
+  seq: number;
+  perspective?: StatsPerspective;
+  periodView?: 'month' | 'term';
+  schoolYear?: string;
+  month?: string;
+}
 
 interface StatsTabProps {
   schools: School[];
@@ -37,6 +45,7 @@ interface StatsTabProps {
   onStatYearChange: (year: string) => void;
   statSemester: 'all' | SemesterType;
   onStatSemesterChange: (semester: 'all' | SemesterType) => void;
+  externalStatsCommand?: StatsExternalCommand | null;
   onOpenCourseDetail?: (courseId: string) => void;
   onOpenCreateCourse?: () => void;
   onOpenSettings?: () => void;
@@ -53,6 +62,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   onStatYearChange,
   statSemester,
   onStatSemesterChange,
+  externalStatsCommand = null,
   onOpenCourseDetail,
   onOpenCreateCourse,
   onOpenSettings,
@@ -102,6 +112,28 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       return statYear && statYear !== 'all' ? statYear : currentAcademicYear;
     });
   }, [statYear, yearOptions, currentAcademicYear]);
+
+  const lastHandledStatsSeqRef = React.useRef<number>(0);
+
+  React.useEffect(() => {
+    if (!externalStatsCommand) return;
+    if (lastHandledStatsSeqRef.current === externalStatsCommand.seq) return;
+    lastHandledStatsSeqRef.current = externalStatsCommand.seq;
+    if (externalStatsCommand.perspective) {
+      setPerspective(externalStatsCommand.perspective);
+    }
+    if (externalStatsCommand.periodView) {
+      setPeriodView(externalStatsCommand.periodView);
+    }
+    if (externalStatsCommand.month && /^\d{4}-\d{2}$/.test(externalStatsCommand.month)) {
+      setStatMonth(externalStatsCommand.month);
+    }
+    if (externalStatsCommand.schoolYear) {
+      setYearPerspectiveSelection(externalStatsCommand.schoolYear);
+      setCourseYear(externalStatsCommand.schoolYear);
+      onStatYearChange(externalStatsCommand.schoolYear);
+    }
+  }, [externalStatsCommand, onStatYearChange]);
 
   // 1. Perspective: Theo Trường
   const schoolStats = useMemo(() => {
