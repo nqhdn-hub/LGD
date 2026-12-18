@@ -32,6 +32,7 @@ import {
   getWeekStartMonday,
   normalizePartialDateToFutureISO,
   parseTargetWeekday,
+  resolveWeekdayInNextWeek,
   resolveWeekdayInSameWeek,
 } from '../src/utils/date';
 import {
@@ -41,6 +42,7 @@ import {
 import {
   buildGeminiCommandSystemInstruction,
   describeSingleActionPreview,
+  extractNextWeekDestinationWeekday,
   extractWeekdaysFromCommand,
   GEMINI_FALLBACK_MODELS,
   GEMINI_RETRY_DELAYS_MS,
@@ -2611,6 +2613,181 @@ test('Case 37: "tạo lớp 26ĐH học môn xử lý âm thanh học vào sáng
   const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
   assert.match(aiSheetSrc, /classPreview\.scheduleSlots\.map/);
   assert.match(aiSheetSrc, /classPreview\.weeklyScheduleSummary/);
+});
+
+test('Case 38: Dời lịch sang thứ X tuần sau/tuần tới ("Dời lịch chiều thứ 7 sang thứ 3 tuần sau") phải ra 2026-12-22 thay vì 2026-12-15', () => {
+  const todayDec18 = '2026-12-18';
+  const rawCmdNextTue = 'Dời lịch chiều thứ 7 sang thứ 3 tuần sau';
+
+  // 1. Direct helper checks (reference 2026-12-19 Saturday -> Monday 2026-12-14 -> Next Monday 2026-12-21)
+  assert.equal(resolveWeekdayInNextWeek('2026-12-19', 'thứ 3'), '2026-12-22');
+  assert.equal(resolveWeekdayInNextWeek('2026-12-19', 2), '2026-12-22');
+  assert.equal(resolveWeekdayInNextWeek('2026-12-19', 'thứ 5'), '2026-12-24');
+  assert.equal(resolveWeekdayInNextWeek('2026-12-19', 'chủ nhật'), '2026-12-27');
+  assert.equal(extractNextWeekDestinationWeekday(rawCmdNextTue)?.weekday, 2);
+  assert.equal(
+    extractNextWeekDestinationWeekday('đổi lịch dạy chiều thứ 7 ngày 2/1 sang thứ 3 của tuần đó'),
+    undefined
+  );
+
+  // 2. Regression case: Gemini returns BOTH newDate='2026-12-22' AND targetWeekday=2 (previously corrupted to '2026-12-15')
+  const validWithWeekday = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_sat_1219',
+            matchDate: '2026-12-19',
+            newDate: '2026-12-22',
+            targetWeekday: 2,
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    rawCmdNextTue
+  );
+  assert.equal(validWithWeekday.length, 1);
+  assert.equal(validWithWeekday[0].type, 'reschedule_session');
+  assert.equal(validWithWeekday[0].args.matchDate, '2026-12-19');
+  assert.equal(validWithWeekday[0].args.newDate, '2026-12-22');
+  assert.equal(validWithWeekday[0].args.sameWeek, false);
+  assert.equal(validWithWeekday[0].args.relativeWeek, 'next');
+
+  // 3. Even if Gemini wrongly calculates sameWeek (newDate='2026-12-15', sameWeek=true), deterministic post-processing forces 2026-12-22
+  const corruptedByAi = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_sat_1219',
+            matchDate: '2026-12-19',
+            newDate: '2026-12-15',
+            targetWeekday: 2,
+            sameWeek: true,
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    rawCmdNextTue
+  );
+  assert.equal(corruptedByAi[0].type, 'reschedule_session');
+  assert.equal(corruptedByAi[0].args.newDate, '2026-12-22');
+  assert.equal(corruptedByAi[0].args.sameWeek, false);
+  assert.equal(corruptedByAi[0].args.relativeWeek, 'next');
+
+  // 4. Same protection when Gemini routes through update_session intent instead of reschedule_session
+  const viaUpdateIntent = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'update_session',
+          session: {
+            targetId: 'ses_sat_1219',
+            matchDate: '2026-12-19',
+            newDate: '2026-12-15',
+            targetWeekday: 2,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    rawCmdNextTue
+  );
+  assert.equal(viaUpdateIntent[0].type, 'reschedule_session');
+  assert.equal(viaUpdateIntent[0].args.newDate, '2026-12-22');
+  assert.equal(viaUpdateIntent[0].args.relativeWeek, 'next');
+
+  // 5. Fallback via rawCommand when Gemini omits both newDate and targetWeekday
+  const omittedNewDate = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_sat_1219',
+            matchDate: '2026-12-19',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    rawCmdNextTue
+  );
+  assert.equal(omittedNewDate[0].type, 'reschedule_session');
+  assert.equal(omittedNewDate[0].args.newDate, '2026-12-22');
+
+  // 6. Preview resolves target.date=2026-12-19 -> resultingSession.date=2026-12-22 even when matchDate & newDate are omitted
+  const satSession: TeachingSession = {
+    id: 'ses_sat_1219',
+    courseId: null,
+    schoolId: 'sch_cd_dn',
+    scheduleType: 'visiting',
+    courseName: 'T12-GDMN',
+    classCode: 'T12-GDMN',
+    date: '2026-12-19',
+    room: 'B201',
+    shift: 'afternoon',
+    startPeriod: 6,
+    endPeriod: 9,
+    periodCount: 4,
+    startTime: '12:45',
+    endTime: '16:05',
+    status: 'scheduled',
+    isStandalone: true,
+  };
+  const nextWeekPreview = computeRescheduleSessionPreview(
+    {
+      targetId: 'ses_sat_1219',
+      targetWeekday: 2,
+      relativeWeek: 'next',
+      markOff: false,
+      reschedule: true,
+    },
+    SAMPLE_COURSES,
+    [satSession],
+    todayDec18
+  );
+  assert.equal(nextWeekPreview.target?.date, '2026-12-19');
+  assert.equal(nextWeekPreview.resultingSession?.date, '2026-12-22');
+  assert.equal(nextWeekPreview.isNoOp, false);
+  assert.equal(nextWeekPreview.error, undefined);
+
+  // 7. Also supports "tuần tới" phrasing
+  const nextWeekToiActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_sat_1219',
+            matchDate: '2026-12-19',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    'chuyển buổi chiều thứ 7 sang thứ 5 tuần tới'
+  );
+  assert.equal(nextWeekToiActions[0].type, 'reschedule_session');
+  assert.equal(nextWeekToiActions[0].args.newDate, '2026-12-24');
+  assert.equal(nextWeekToiActions[0].args.relativeWeek, 'next');
 });
 
 

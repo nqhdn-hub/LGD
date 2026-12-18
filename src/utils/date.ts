@@ -166,6 +166,26 @@ export function resolveWeekdayInSameWeek(
   return addDays(mondayISO, offsetFromMonday);
 }
 
+/**
+ * Given a reference ISO date (YYYY-MM-DD) and a target weekday (0=Sunday, 1=Monday..6=Saturday,
+ * or Vietnamese/English weekday phrase), computes Monday of referenceDate's week + 7 days + weekday offset.
+ * Example: 2026-12-19 (Sat) -> Mon 2026-12-14 -> +7 = Mon 2026-12-21 -> Thứ 3 (+1) = 2026-12-22.
+ */
+export function resolveWeekdayInNextWeek(
+  referenceDate: string,
+  targetWeekday: number | string
+): string {
+  const cleanRef = String(referenceDate ?? '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanRef)) return '';
+  const targetDow = parseTargetWeekday(targetWeekday);
+  if (targetDow === undefined) return '';
+
+  const mondayOfRefWeek = getWeekStartMonday(cleanRef);
+  const nextMondayISO = addDays(mondayOfRefWeek, 7);
+  const offsetFromMonday = targetDow === 0 ? 6 : targetDow - 1;
+  return addDays(nextMondayISO, offsetFromMonday);
+}
+
 function isValidCalendarDate(year: number, month: number, day: number): boolean {
   if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1990 || year > 2100) {
     return false;

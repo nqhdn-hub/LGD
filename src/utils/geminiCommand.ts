@@ -27,6 +27,7 @@ import { parseAcademicYearInput } from './academic';
 import {
   normalizePartialDateToFutureISO,
   parseTargetWeekday,
+  resolveWeekdayInNextWeek,
   resolveWeekdayInSameWeek,
 } from './date';
 import { suggestSubjectCode } from './subjects';
@@ -156,24 +157,50 @@ function normalizeAsciiCommand(text: string): string {
     .trim();
 }
 
+function extractDestinationTailClause(rawCommand?: string): string {
+  const raw = cleanStr(rawCommand);
+  if (!raw) return '';
+  const ascii = normalizeAsciiCommand(raw);
+  const destMatches = Array.from(
+    ascii.matchAll(
+      /\b(?:doi\s+(?:lich\s+.*?|buoi\s+.*?)?sang|chuyen\s+sang|doi\s+ve|chuyen\s+ve|sang|qua)\s+([^,.;!?]+)/g
+    )
+  );
+  return destMatches.length > 0 ? destMatches[destMatches.length - 1][1]?.trim() ?? '' : '';
+}
+
+export function extractNextWeekDestinationWeekday(
+  rawCommand?: string
+): { weekday: number; rawPhrase: string } | undefined {
+  const tailClause = extractDestinationTailClause(rawCommand);
+  if (!tailClause) return undefined;
+  if (!/\b(?:tuan\s+(?:sau|toi|ke|tiep)|next\s+week)\b/.test(tailClause)) {
+    return undefined;
+  }
+  if (/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/.test(tailClause)) {
+    return undefined;
+  }
+  const weekday = parseTargetWeekday(tailClause);
+  if (weekday === undefined) return undefined;
+  return {
+    weekday,
+    rawPhrase: tailClause,
+  };
+}
+
 export function extractSameWeekDestinationWeekday(
   rawCommand?: string,
   allowBareWeekdayWithoutTuanDo = false
 ): { weekday: number; rawPhrase: string; explicitSameWeek: boolean } | undefined {
-  const raw = cleanStr(rawCommand);
-  if (!raw) return undefined;
-  const ascii = normalizeAsciiCommand(raw);
-
-  // Isolate the destination clause after the last transition preposition ("sang", "doi ve", "chuyen ve", "qua")
-  const destMatches = Array.from(
-    ascii.matchAll(/\b(?:doi\s+(?:lich\s+.*?|buoi\s+.*?)?sang|chuyen\s+sang|doi\s+ve|chuyen\s+ve|sang|qua)\s+([^,.;!?]+)/g)
-  );
-  const tailClause =
-    destMatches.length > 0 ? destMatches[destMatches.length - 1][1]?.trim() ?? '' : '';
+  const tailClause = extractDestinationTailClause(rawCommand);
   if (!tailClause) return undefined;
 
   // Never treat "tuần sau / tuần tới / tuần trước" or explicit calendar dates (e.g. "24/12") as same-week
-  if (/\b(?:tuan\s+(?:sau|toi|truoc|ke|tiep)|thang\s+(?:sau|toi)|nam\s+(?:sau|toi))\b/.test(tailClause)) {
+  if (
+    /\b(?:tuan\s+(?:sau|toi|truoc|ke|tiep)|next\s+week|last\s+week|thang\s+(?:sau|toi)|nam\s+(?:sau|toi))\b/.test(
+      tailClause
+    )
+  ) {
     return undefined;
   }
   if (/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/.test(tailClause)) {
@@ -891,10 +918,6 @@ export function normalizeSingleActionItem(
         typeof rawArgs.targetDate === 'string' ? rawArgs.targetDate : undefined
       );
     let targetWeekdayText = rawTargetWeekdayText || undefined;
-    let sameWeek =
-      rawArgs.sameWeek === true ||
-      item.sameWeek === true ||
-      targetWeekday !== undefined;
 
     const rawMatchDate = normalizeIsoDate(rawArgs.matchDate ?? item.matchDate);
     const rawNewDate = normalizeIsoDate(
@@ -905,25 +928,63 @@ export function normalizeSingleActionItem(
     const matchDate = rawMatchDate || (markOff && !rawNewDate ? rawDate : undefined);
     let newDate = rawNewDate || (rawMatchDate ? rawDate : !markOff ? rawDate : undefined);
 
-    if (rawCommand) {
-      const cmdSameWeek = extractSameWeekDestinationWeekday(
-        rawCommand,
-        !newDate || (Boolean(matchDate) && newDate === matchDate)
+    const rawRelativeWeek = cleanStr(rawArgs.relativeWeek ?? item.relativeWeek).toLowerCase();
+    const tailAscii = extractDestinationTailClause(rawCommand);
+    const hasNextWeekInCommand =
+      Boolean(rawCommand) &&
+      /\b(?:tuan\s+(?:sau|toi|ke|tiep)|next\s+week)\b/i.test(
+        tailAscii || normalizeAsciiCommand(rawCommand || '')
       );
-      if (cmdSameWeek) {
-        if (targetWeekday === undefined) {
-          targetWeekday = cmdSameWeek.weekday;
-        }
-        if (!targetWeekdayText) {
-          targetWeekdayText = cmdSameWeek.rawPhrase;
-        }
-        if (cmdSameWeek.explicitSameWeek || !newDate || newDate === matchDate) {
-          sameWeek = true;
-        }
+    const cmdNextWeek = rawCommand ? extractNextWeekDestinationWeekday(rawCommand) : undefined;
+    const cmdSameWeek =
+      rawCommand && !cmdNextWeek && !hasNextWeekInCommand
+        ? extractSameWeekDestinationWeekday(
+            rawCommand,
+            !newDate || (Boolean(matchDate) && newDate === matchDate)
+          )
+        : undefined;
+
+    let relativeWeek: 'same' | 'next' | undefined =
+      cmdNextWeek || rawRelativeWeek === 'next' || hasNextWeekInCommand
+        ? 'next'
+        : rawRelativeWeek === 'same' ||
+          rawArgs.sameWeek === true ||
+          item.sameWeek === true ||
+          cmdSameWeek?.explicitSameWeek
+        ? 'same'
+        : undefined;
+
+    let sameWeek = relativeWeek === 'same';
+
+    if (cmdNextWeek) {
+      targetWeekday = cmdNextWeek.weekday;
+      if (!targetWeekdayText) targetWeekdayText = cmdNextWeek.rawPhrase;
+      relativeWeek = 'next';
+      sameWeek = false;
+    } else if (cmdSameWeek) {
+      if (targetWeekday === undefined) {
+        targetWeekday = cmdSameWeek.weekday;
+      }
+      if (!targetWeekdayText) {
+        targetWeekdayText = cmdSameWeek.rawPhrase;
+      }
+      if (cmdSameWeek.explicitSameWeek || !newDate || newDate === matchDate) {
+        sameWeek = true;
+        relativeWeek = 'same';
       }
     }
 
-    if (
+    if (relativeWeek === 'next') {
+      sameWeek = false;
+      if (targetWeekday !== undefined) {
+        const refDate = matchDate || todayIso;
+        const resolvedNext = resolveWeekdayInNextWeek(refDate, targetWeekday);
+        if (resolvedNext) {
+          newDate = resolvedNext;
+        }
+      }
+    } else if (
+      !hasNextWeekInCommand &&
       targetWeekday !== undefined &&
       matchDate &&
       (!newDate || newDate === matchDate || sameWeek)
@@ -931,6 +992,8 @@ export function normalizeSingleActionItem(
       const resolved = resolveWeekdayInSameWeek(matchDate, targetWeekday);
       if (resolved) {
         newDate = resolved;
+        sameWeek = true;
+        relativeWeek = 'same';
       }
     }
 
@@ -966,7 +1029,8 @@ export function normalizeSingleActionItem(
       ...(newDate ? { newDate } : {}),
       ...(targetWeekday !== undefined ? { targetWeekday } : {}),
       ...(targetWeekdayText ? { targetWeekdayText } : {}),
-      ...(sameWeek ? { sameWeek: true } : {}),
+      ...(sameWeek ? { sameWeek: true } : relativeWeek === 'next' ? { sameWeek: false } : {}),
+      ...(relativeWeek ? { relativeWeek } : {}),
       ...(shift ? { shift } : {}),
       ...(startPeriod !== undefined ? { startPeriod } : {}),
       ...(endPeriod !== undefined ? { endPeriod } : {}),
@@ -1000,32 +1064,78 @@ export function normalizeSingleActionItem(
       parseTargetWeekday(rawArgs.targetWeekday as number | string | undefined) ??
       parseTargetWeekday(rawArgs.targetWeekdayText as string | undefined);
     let targetWeekdayText = cleanStr(rawArgs.targetWeekdayText) || undefined;
-    let sameWeek = rawArgs.sameWeek === true || targetWeekday !== undefined;
 
-    if (rescheduleFlag && rawCommand) {
-      const cmdSameWeek = extractSameWeekDestinationWeekday(
-        rawCommand,
-        !newDate || (Boolean(matchDate) && newDate === matchDate)
+    const rawRelativeWeek = cleanStr(rawArgs.relativeWeek ?? item.relativeWeek).toLowerCase();
+    const tailAscii = extractDestinationTailClause(rawCommand);
+    const hasNextWeekInCommand =
+      Boolean(rawCommand) &&
+      /\b(?:tuan\s+(?:sau|toi|ke|tiep)|next\s+week)\b/i.test(
+        tailAscii || normalizeAsciiCommand(rawCommand || '')
       );
-      if (cmdSameWeek) {
-        if (targetWeekday === undefined) targetWeekday = cmdSameWeek.weekday;
-        if (!targetWeekdayText) targetWeekdayText = cmdSameWeek.rawPhrase;
-        if (cmdSameWeek.explicitSameWeek || !newDate || newDate === matchDate) {
-          sameWeek = true;
-        }
+    const hasRescheduleLanguage =
+      Boolean(rawCommand) &&
+      /\b(?:doi\s+lich|chuyen\s+lich|roi\s+lich|doi\s+buoi|chuyen\s+buoi|doi\s+sang|chuyen\s+sang|day\s+bu|sang\s+(?:thu\s*[2-7]|chu\s*nhat|cn))\b/i.test(
+        normalizeAsciiCommand(rawCommand || '')
+      );
+    const hasReschedulePayload =
+      rescheduleFlag ||
+      Boolean(newDate || targetWeekday !== undefined || rawRelativeWeek || rawArgs.sameWeek === true) ||
+      hasRescheduleLanguage ||
+      (status === 'off' && Boolean(newRoom));
+
+    const cmdNextWeek =
+      hasReschedulePayload && rawCommand ? extractNextWeekDestinationWeekday(rawCommand) : undefined;
+    const cmdSameWeek =
+      hasReschedulePayload && rawCommand && !cmdNextWeek && !hasNextWeekInCommand
+        ? extractSameWeekDestinationWeekday(
+            rawCommand,
+            !newDate || (Boolean(matchDate) && newDate === matchDate)
+          )
+        : undefined;
+
+    let relativeWeek: 'same' | 'next' | undefined =
+      cmdNextWeek || rawRelativeWeek === 'next' || hasNextWeekInCommand
+        ? 'next'
+        : rawRelativeWeek === 'same' || rawArgs.sameWeek === true || cmdSameWeek?.explicitSameWeek
+        ? 'same'
+        : undefined;
+    let sameWeek = relativeWeek === 'same';
+
+    if (cmdNextWeek) {
+      targetWeekday = cmdNextWeek.weekday;
+      if (!targetWeekdayText) targetWeekdayText = cmdNextWeek.rawPhrase;
+      relativeWeek = 'next';
+      sameWeek = false;
+    } else if (cmdSameWeek) {
+      if (targetWeekday === undefined) targetWeekday = cmdSameWeek.weekday;
+      if (!targetWeekdayText) targetWeekdayText = cmdSameWeek.rawPhrase;
+      if (cmdSameWeek.explicitSameWeek || !newDate || newDate === matchDate) {
+        sameWeek = true;
+        relativeWeek = 'same';
       }
     }
 
-    if (rescheduleFlag || (status === 'off' && Boolean(newDate || newRoom || targetWeekday !== undefined))) {
+    if (hasReschedulePayload && (rescheduleFlag || Boolean(newDate || targetWeekday !== undefined || relativeWeek) || (status === 'off' && Boolean(newRoom)))) {
       const sourceMatch = matchDate || (status === 'off' ? date : undefined);
       let resolvedDestDate = newDate || (matchDate && status !== 'off' ? date : undefined);
-      if (
+      if (relativeWeek === 'next') {
+        sameWeek = false;
+        if (targetWeekday !== undefined) {
+          const computedNext = resolveWeekdayInNextWeek(sourceMatch || todayIso, targetWeekday);
+          if (computedNext) resolvedDestDate = computedNext;
+        }
+      } else if (
+        !hasNextWeekInCommand &&
         targetWeekday !== undefined &&
         sourceMatch &&
         (!resolvedDestDate || resolvedDestDate === sourceMatch || sameWeek)
       ) {
         const computed = resolveWeekdayInSameWeek(sourceMatch, targetWeekday);
-        if (computed) resolvedDestDate = computed;
+        if (computed) {
+          resolvedDestDate = computed;
+          sameWeek = true;
+          relativeWeek = 'same';
+        }
       }
 
       const normalizedReschedule: AiRescheduleSessionArgs = {
@@ -1038,7 +1148,8 @@ export function normalizeSingleActionItem(
         ...(resolvedDestDate ? { newDate: resolvedDestDate } : {}),
         ...(targetWeekday !== undefined ? { targetWeekday } : {}),
         ...(targetWeekdayText ? { targetWeekdayText } : {}),
-        ...(sameWeek ? { sameWeek: true } : {}),
+        ...(sameWeek ? { sameWeek: true } : relativeWeek === 'next' ? { sameWeek: false } : {}),
+        ...(relativeWeek ? { relativeWeek } : {}),
         ...(shift ? { shift } : {}),
         ...(startPeriod !== undefined ? { startPeriod } : {}),
         ...(endPeriod !== undefined ? { endPeriod } : {}),
@@ -1373,17 +1484,25 @@ const ACTION_ITEM_SCHEMA = {
           type: 'INTEGER',
           nullable: true,
           description:
-            'Thứ đích trong CÙNG TUẦN chứa buổi dạy gốc khi người dùng nói "sang thứ X của tuần đó" / "sang thứ X tuần đó" / "cùng tuần" (1=Thứ 2, 2=Thứ 3, 3=Thứ 4, 4=Thứ 5, 5=Thứ 6, 6=Thứ 7, 0=Chủ nhật). VD: "sang thứ 3 của tuần đó" -> targetWeekday: 2; "chủ nhật tuần đó" -> 0.',
+            'Thứ đích khi người dùng nói dời sang một thứ tương đối ("sang thứ X của tuần đó" hoặc "sang thứ X tuần sau"): 1=Thứ 2, 2=Thứ 3, 3=Thứ 4, 4=Thứ 5, 5=Thứ 6, 6=Thứ 7, 0=Chủ nhật.',
         },
         targetWeekdayText: {
           type: 'STRING',
           nullable: true,
-          description: 'Cụm thứ đích gốc người dùng nói khi dời trong cùng tuần (vd "thứ 3", "chủ nhật").',
+          description: 'Cụm thứ đích gốc người dùng nói (vd "thứ 3", "thứ 3 tuần sau", "chủ nhật").',
         },
         sameWeek: {
           type: 'BOOLEAN',
           nullable: true,
-          description: 'true nếu người dùng yêu cầu dời sang một thứ khác trong CÙNG TUẦN chứa matchDate.',
+          description:
+            'CHỈ đặt true nếu dời sang một thứ khác trong CÙNG TUẦN chứa matchDate ("tuần đó" / "cùng tuần"). ĐẶT false nếu người dùng nói "tuần sau" hoặc "tuần tới".',
+        },
+        relativeWeek: {
+          type: 'STRING',
+          enum: ['same', 'next'],
+          nullable: true,
+          description:
+            '"same" nếu dời trong cùng tuần ("tuần đó" / "cùng tuần"); "next" nếu dời sang tuần sau ("tuần sau" / "tuần tới").',
         },
         markOff: { type: 'BOOLEAN', nullable: true, description: 'Với reschedule_session: true nếu đánh dấu nghỉ buổi cũ (off) và tạo buổi bù; false nếu chỉ dời thẳng buổi đó sang ngày/phòng mới.' },
         reschedule: { type: 'BOOLEAN', nullable: true, description: 'true nếu thực hiện dời lịch/bù buổi.' },
@@ -1498,7 +1617,7 @@ export function buildGeminiCommandSystemInstruction(
     '- **Trường dạy**: `add_school` (name, shortName?, address?), `update_school` (targetId/targetName, name?, shortName?, address?), `delete_school` (targetId/targetName). Không yêu cầu môn học/lớp học khi thêm/sửa/xóa trường.',
     '- **Môn học**: `add_subject` (BẮT BUỘC điền đủ 3 trường trong `subject`: `name` [tên môn học], `code` [mã môn học viết hoa, ví dụ "LTW", "CSDL" — nếu người dùng nói rõ mã như "mã LTW" phải giữ đúng `"LTW"`, nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn], và `totalPeriods` [số tiết, mặc định 45 nếu không nêu]), `update_subject` (targetId/targetName, name?, code?, totalPeriods? — VÍ DỤ: khi người dùng nói "thêm mã môn TKMH cho môn thiết kế illustrator", "đặt mã môn...", "sửa mã môn...", BẮT BUỘC trả về action `update_subject` với `targetId` khớp môn đó trong ngữ cảnh, `targetName`, và `code: "TKMH"` viết hoa; giữ nguyên `name` và `totalPeriods` cũ nếu người dùng không đổi, tuyệt đối không trả `totalPeriods: 0`), `delete_subject` (targetId/targetName).',
     '- **Lớp học**: `add_class` (subjectName, subjectCode?, className, schoolName?, scheduleType?, totalPeriods?, startDate?, dayOfWeek?, weekdays?, schedules?, shift?, startPeriod?, endPeriod?, room? — QUY TẮC BẮT BUỘC: (1) Nếu câu lệnh có nhiều thứ học trong tuần hoặc dùng viết tắt `"t2"`, `"t3"`, `"t4"`, `"t5"`, `"t6"`, `"t7"`, `"cn"` (ví dụ `"vào sáng t4 t6"`, `"t2, t4, t6"`, `"thứ 3 và thứ 5"`), BẮT BUỘC bóc tách ĐẦY ĐỦ tất cả các thứ vào `weekdays` và `schedules` với quy ước `1=Thứ 2(t2), 2=Thứ 3(t3), 3=Thứ 4(t4), 4=Thứ 5(t5), 5=Thứ 6(t6), 6=Thứ 7(t7), 0=Chủ nhật(cn)`, tuyệt đối không bỏ sót khi có 2–3 thứ! VD `"tạo lớp 26ĐH học môn xử lý âm thanh học vào sáng t4 t6 từ ngày 15/2"` -> `weekdays: [3, 5]`, `schedules: [{ dayOfWeek: 3, shift: "morning" }, { dayOfWeek: 5, shift: "morning" }]`, `shift: "morning"`; (2) Nếu `startDate` người dùng chỉ ghi `"DD/MM"` không có năm như `"từ ngày 15/2"` mà ngày đó trong năm hiện tại đã qua so với ngày hôm nay, BẮT BUỘC cộng sang năm sau, VD hôm nay `' + todayIso + '` + `"15/2"` -> `startDate: "' + (Number(todayIso.slice(0, 4)) + 1) + '-02-15"`, tuyệt đối không trả về ngày hôm nay), `update_class` (targetId/targetClassCode/targetClassName và các trường cần sửa như room, className, totalPeriods, schedule...), `delete_class` (targetId/targetClassCode/targetClassName).',
-    '- **Buổi dạy**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `reschedule_session` (DÙNG KHI người dùng yêu cầu **nghỉ dạy và dời lịch / dạy bù** HOẶC **dời buổi dạy sang ngày/thứ/phòng/tiết mới**: ví dụ 1 `"đánh dấu nghỉ buổi dạy ngày 21/12/2026 môn Lập trình web và dời lịch"` hoặc `"cho lớp 25ĐH7B nghỉ thứ 2 tới, dời sang buổi sau"` → trả `intent: "reschedule_session"`, `session: { targetId?, courseName?, classCode?, matchDate: "2026-12-21", markOff: true, reschedule: true }` [để `newDate: null` nếu tự dời buổi kế tiếp, hoặc điền `newDate`/`newRoom` nếu có]; ví dụ 2 `"dời buổi dạy ngày 21/12/2026 sang ngày 24/12/2026 phòng B102"` → trả `intent: "reschedule_session"`, `session: { targetId?, matchDate: "2026-12-21", newDate: "2026-12-24", newRoom: "B102", markOff: false, reschedule: true }`). QUY TẮC DỜI TRONG CÙNG TUẦN (`"sang thứ X của tuần đó"`, `"thứ X tuần đó"`, `"cùng tuần"`): BẮT BUỘC tính tuần Thứ 2..Chủ nhật chứa ngày buổi gốc `matchDate` (tính cả khi vắt qua ranh giới tháng/năm, tuyệt đối KHÔNG dùng tuần của hôm nay và TUYỆT ĐỐI KHÔNG để `newDate` trùng `matchDate`!) và truyền kèm `targetWeekday` (1=Thứ 2, 2=Thứ 3, 3=Thứ 4, 4=Thứ 5, 5=Thứ 6, 6=Thứ 7, 0=Chủ nhật) + `sameWeek: true`. Ví dụ: `"đổi lịch dạy chiều thứ 7 ngày 2/1/2027 sang thứ 3 của tuần đó"` -> Thứ 2 của tuần chứa `2027-01-02` là `2026-12-28`, nên Thứ 3 là `newDate: "2026-12-29"`, `targetWeekday: 2`, `sameWeek: true`, `matchDate: "2027-01-02"`, `markOff: false`. `update_session` (chỉ sửa thông tin đơn lẻ như ghi chú, trạng thái `scheduled`/`completed`/`off` khi KHÔNG dời lịch), `delete_session` (targetId/classCode/courseName/date/startPeriod/room — ví dụ "xóa buổi dạy bù ngày mai phòng B102" truyền date ngày mai + room: "B102").',
+    '- **Buổi dạy**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `reschedule_session` (DÙNG KHI người dùng yêu cầu **nghỉ dạy và dời lịch / dạy bù** HOẶC **dời buổi dạy sang ngày/thứ/phòng/tiết mới**: ví dụ 1 `"đánh dấu nghỉ buổi dạy ngày 21/12/2026 môn Lập trình web và dời lịch"` hoặc `"cho lớp 25ĐH7B nghỉ thứ 2 tới, dời sang buổi sau"` → trả `intent: "reschedule_session"`, `session: { targetId?, courseName?, classCode?, matchDate: "2026-12-21", markOff: true, reschedule: true }` [để `newDate: null` nếu tự dời buổi kế tiếp, hoặc điền `newDate`/`newRoom` nếu có]; ví dụ 2 `"dời buổi dạy ngày 21/12/2026 sang ngày 24/12/2026 phòng B102"` → trả `intent: "reschedule_session"`, `session: { targetId?, matchDate: "2026-12-21", newDate: "2026-12-24", newRoom: "B102", markOff: false, reschedule: true }`). QUY TẮC DỜI TRONG CÙNG TUẦN (`"sang thứ X của tuần đó"`, `"thứ X tuần đó"`, `"cùng tuần"`): BẮT BUỘC tính tuần Thứ 2..Chủ nhật chứa ngày buổi gốc `matchDate` (tính cả khi vắt qua ranh giới tháng/năm, tuyệt đối KHÔNG dùng tuần của hôm nay và TUYỆT ĐỐI KHÔNG để `newDate` trùng `matchDate`!) và truyền kèm `targetWeekday` (1=Thứ 2, 2=Thứ 3, 3=Thứ 4, 4=Thứ 5, 5=Thứ 6, 6=Thứ 7, 0=Chủ nhật) + `sameWeek: true`, `relativeWeek: "same"`. Ví dụ: `"đổi lịch dạy chiều thứ 7 ngày 2/1/2027 sang thứ 3 của tuần đó"` -> Thứ 2 của tuần chứa `2027-01-02` là `2026-12-28`, nên Thứ 3 là `newDate: "2026-12-29"`, `targetWeekday: 2`, `sameWeek: true`, `relativeWeek: "same"`, `matchDate: "2027-01-02"`, `markOff: false`. QUY TẮC DỜI SANG TUẦN SAU (`"sang thứ X tuần sau"`, `"tuần tới"`): TUYỆT ĐỐI KHÔNG đặt `sameWeek: true`! BẮT BUỘC lấy Thứ 2 tuần chứa `matchDate` + 7 ngày + offset thứ (`1=Thứ 2..6=Thứ 7, 0=Chủ nhật`) và truyền `relativeWeek: "next"`, `sameWeek: false`, `targetWeekday`. Ví dụ: hôm nay `2026-12-18`, buổi gốc Thứ 7 `2026-12-19` -> Thứ 2 tuần đó `2026-12-14` -> Thứ 2 tuần sau `2026-12-21` -> `"Dời lịch chiều thứ 7 sang thứ 3 tuần sau"` là `newDate: "2026-12-22"`, `targetWeekday: 2`, `relativeWeek: "next"`, `sameWeek: false`, `matchDate: "2026-12-19"`, `markOff: false`. `update_session` (chỉ sửa thông tin đơn lẻ như ghi chú, trạng thái `scheduled`/`completed`/`off` khi KHÔNG dời lịch), `delete_session` (targetId/classCode/courseName/date/startPeriod/room — ví dụ "xóa buổi dạy bù ngày mai phòng B102" truyền date ngày mai + room: "B102").',
     '- Hệ thống tiết chuẩn: Sáng = tiết 1-5 (`morning`), Chiều = tiết 6-10 (`afternoon`), Tối = tiết 11-14 (`evening`). Thứ trong tuần: 1=Thứ 2..6=Thứ 7, 0=Chủ nhật.',
     '',
     '### 2. Nhóm Điều hướng & Thao tác giao diện (`navigate_tab`):',

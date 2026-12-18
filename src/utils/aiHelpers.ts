@@ -33,11 +33,13 @@ import {
   getTodayISO,
   normalizePartialDateToFutureISO,
   parseTargetWeekday,
+  resolveWeekdayInNextWeek,
   resolveWeekdayInSameWeek,
 } from './date';
 export {
   normalizePartialDateToFutureISO,
   parseTargetWeekday,
+  resolveWeekdayInNextWeek,
   resolveWeekdayInSameWeek,
 };
 import {
@@ -953,15 +955,30 @@ export function computeRescheduleSessionPreview(
   const explicitTargetDow = parseTargetWeekday(
     args.targetWeekday ?? args.targetWeekdayText
   );
-  const sameWeekResolvedDate =
-    explicitTargetDow !== undefined
-      ? resolveWeekdayInSameWeek(target.date, explicitTargetDow)
-      : undefined;
-  const effectiveNewDate =
-    sameWeekResolvedDate &&
-    (!args.newDate || args.newDate === target.date || args.sameWeek)
-      ? sameWeekResolvedDate
-      : args.newDate;
+  let effectiveNewDate = args.newDate;
+  if (explicitTargetDow !== undefined) {
+    if (args.relativeWeek === 'next') {
+      const nextWeekResolved = resolveWeekdayInNextWeek(target.date, explicitTargetDow);
+      if (nextWeekResolved) {
+        effectiveNewDate = nextWeekResolved;
+      }
+    } else if (
+      args.relativeWeek === 'same' ||
+      args.sameWeek === true ||
+      (!args.newDate && args.sameWeek !== false)
+    ) {
+      const sameWeekResolvedDate = resolveWeekdayInSameWeek(
+        target.date,
+        explicitTargetDow
+      );
+      if (
+        sameWeekResolvedDate &&
+        (!args.newDate || args.newDate === target.date || args.sameWeek === true)
+      ) {
+        effectiveNewDate = sameWeekResolvedDate;
+      }
+    }
+  }
   const resolvedArgs: AiRescheduleSessionArgs =
     effectiveNewDate && effectiveNewDate !== args.newDate
       ? { ...args, newDate: effectiveNewDate }
