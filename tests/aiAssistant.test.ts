@@ -28,11 +28,20 @@ import {
   buildCloudSchedulePayload,
   mergeRemoteAppData,
 } from '../src/utils/cloudSyncHelpers';
-import { getWeekStartMonday } from '../src/utils/date';
-import { markSessionOffWithReschedule } from '../src/utils/scheduleEngine';
+import {
+  getWeekStartMonday,
+  normalizePartialDateToFutureISO,
+  parseTargetWeekday,
+  resolveWeekdayInSameWeek,
+} from '../src/utils/date';
+import {
+  generateSessions,
+  markSessionOffWithReschedule,
+} from '../src/utils/scheduleEngine';
 import {
   buildGeminiCommandSystemInstruction,
   describeSingleActionPreview,
+  extractWeekdaysFromCommand,
   GEMINI_FALLBACK_MODELS,
   GEMINI_RETRY_DELAYS_MS,
   normalizeParsedActions,
@@ -2251,6 +2260,334 @@ test('Case 35b: Ngày chỉ có buổi chiều (afternoon), hỏi "tìm lịch d
   );
   assert.match(emptyDayReply, /Ngày 25\/12\/2026 không có lịch dạy nào\./);
 });
+
+// ============================================================================
+// NHÓM 14 — DỜI LỊCH SANG THỨ TRONG CÙNG TUẦN & CHẶN DỜI TRÙNG NGÀY CŨ (NO-OP)
+// ============================================================================
+
+test('Case 36a: "đổi lịch dạy chiều thứ 7 ngày 2/1/2027 sang thứ 3 của tuần đó" -> oldDate=2027-01-02, newDate=2026-12-29 (vắt qua ranh giới năm)', () => {
+  // 1. Direct helper checks across week & year boundary (week of 2027-01-02 Sat is 2026-12-28 Mon .. 2027-01-03 Sun)
+  assert.equal(resolveWeekdayInSameWeek('2027-01-02', 'thứ 2'), '2026-12-28');
+  assert.equal(resolveWeekdayInSameWeek('2027-01-02', 'thứ 3 của tuần đó'), '2026-12-29');
+  assert.equal(resolveWeekdayInSameWeek('2027-01-02', 'thứ 5'), '2026-12-31');
+  assert.equal(resolveWeekdayInSameWeek('2027-01-02', 'chủ nhật'), '2027-01-03');
+  assert.equal(resolveWeekdayInSameWeek('2027-01-02', 2), '2026-12-29');
+  assert.equal(resolveWeekdayInSameWeek('2027-01-02', 0), '2027-01-03');
+  assert.equal(parseTargetWeekday('2027-01-02'), undefined);
+  assert.equal(parseTargetWeekday('02/01/2027'), undefined);
+
+  // 2. System prompt explicitly instructs Gemini on cross-year same-week rule & targetWeekday
+  const { systemInstruction } = buildGeminiCommandSystemInstruction({ today: TODAY_ISO });
+  assert.match(systemInstruction, /targetWeekday/);
+  assert.match(systemInstruction, /2026-12-29/);
+
+  const t12Session: TeachingSession = {
+    id: 'ses_t12_sat',
+    courseId: null,
+    schoolId: 'sch_cd_dn',
+    scheduleType: 'visiting',
+    courseName: 'T12-GDMN',
+    classCode: 'T12-GDMN',
+    date: '2027-01-02',
+    room: 'B201',
+    shift: 'afternoon',
+    startPeriod: 6,
+    endPeriod: 9,
+    periodCount: 4,
+    startTime: '12:45',
+    endTime: '16:05',
+    status: 'scheduled',
+    isStandalone: true,
+  };
+
+  // 3. Even if Gemini echoes newDate === matchDate alongside targetWeekday: 2, normalization resolves 2026-12-29
+  const withWeekdayActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_t12_sat',
+            courseName: 'T12-GDMN',
+            matchDate: '2027-01-02',
+            newDate: '2027-01-02',
+            targetWeekday: 2,
+            sameWeek: true,
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(withWeekdayActions.length, 1);
+  assert.equal(withWeekdayActions[0].type, 'reschedule_session');
+  assert.equal(withWeekdayActions[0].args.matchDate, '2027-01-02');
+  assert.equal(withWeekdayActions[0].args.newDate, '2026-12-29');
+
+  // 4. Fallback via rawCommand phrase "sang thứ 3 của tuần đó" when Gemini omitted targetWeekday
+  const fromCommandActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_t12_sat',
+            matchDate: '2027-01-02',
+            newDate: '2027-01-02',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    TODAY_ISO,
+    undefined,
+    'đổi lịch dạy chiều thứ 7 ngày 2/1 sang thứ 3 của tuần đó'
+  );
+  assert.equal(fromCommandActions[0].type, 'reschedule_session');
+  assert.equal(fromCommandActions[0].args.newDate, '2026-12-29');
+
+  // Ensure "tuần sau" is NOT mistaken for same-week
+  const nextWeekActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_t12_sat',
+            matchDate: '2027-01-02',
+            newDate: '2027-01-05',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    TODAY_ISO,
+    undefined,
+    'đổi lịch dạy chiều thứ 7 ngày 2/1 sang thứ 3 tuần sau'
+  );
+  assert.equal(nextWeekActions[0].type, 'reschedule_session');
+  assert.equal(nextWeekActions[0].args.newDate, '2027-01-05');
+
+  // 5. Preview resolves oldDate=2027-01-02 -> newDate=2026-12-29 even when matchDate was omitted
+  const preview = computeRescheduleSessionPreview(
+    {
+      targetId: 'ses_t12_sat',
+      targetWeekday: 2,
+      markOff: false,
+      reschedule: true,
+    },
+    SAMPLE_COURSES,
+    [t12Session],
+    TODAY_ISO
+  );
+  assert.equal(preview.target?.date, '2027-01-02');
+  assert.equal(preview.resultingSession?.date, '2026-12-29');
+  assert.equal(preview.isNoOp, false);
+  assert.equal(preview.error, undefined);
+});
+
+test('Case 36b: Chặn xác nhận dời lịch khi ngày mới trùng ngày cũ và không đổi tiết/phòng (no-op)', () => {
+  const t12Session: TeachingSession = {
+    id: 'ses_t12_sat',
+    courseId: null,
+    schoolId: 'sch_cd_dn',
+    scheduleType: 'visiting',
+    courseName: 'T12-GDMN',
+    classCode: 'T12-GDMN',
+    date: '2027-01-02',
+    room: 'B201',
+    shift: 'afternoon',
+    startPeriod: 6,
+    endPeriod: 9,
+    periodCount: 4,
+    startTime: '12:45',
+    endTime: '16:05',
+    status: 'scheduled',
+    isStandalone: true,
+  };
+
+  // Same date, same period, same room -> blocked as no-op
+  const noOpPreview = computeRescheduleSessionPreview(
+    {
+      targetId: 'ses_t12_sat',
+      matchDate: '2027-01-02',
+      newDate: '2027-01-02',
+      markOff: false,
+      reschedule: true,
+    },
+    SAMPLE_COURSES,
+    [t12Session],
+    TODAY_ISO
+  );
+  assert.equal(noOpPreview.isNoOp, true);
+  assert.ok(noOpPreview.error);
+  assert.match(noOpPreview.error, /trùng với ngày cũ \(02\/01\/2027\)/);
+
+  // Same date, DIFFERENT room -> allowed (valid room change)
+  const roomChangePreview = computeRescheduleSessionPreview(
+    {
+      targetId: 'ses_t12_sat',
+      matchDate: '2027-01-02',
+      newDate: '2027-01-02',
+      newRoom: 'C305',
+      markOff: false,
+      reschedule: true,
+    },
+    SAMPLE_COURSES,
+    [t12Session],
+    TODAY_ISO
+  );
+  assert.equal(roomChangePreview.isNoOp, false);
+  assert.equal(roomChangePreview.error, undefined);
+  assert.equal(roomChangePreview.resultingSession?.room, 'C305');
+
+  // Verify AiAssistantSheet blocks confirm button & execution when isNoOp / error is set
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /p\.isNoOp \|\| p\.error/);
+  assert.match(aiSheetSrc, /Boolean\(rescheduleSessionPreview\.isNoOp\)/);
+});
+
+// ============================================================================
+// NHÓM 15 — TẠO LỚP NHIỀU THỨ TRONG TUẦN & CHUẨN HÓA NGÀY BẮT ĐẦU "DD/MM"
+// ============================================================================
+
+test('Case 37: "tạo lớp 26ĐH học môn xử lý âm thanh học vào sáng t4 t6 từ ngày 15/2" (today=2026-12-18) -> đủ Thứ 4 & Thứ 6, Ca Sáng, startDate="2027-02-15"', () => {
+  const todayDec18 = '2026-12-18';
+  const rawCmd =
+    'tạo lớp 26ĐH học môn xử lý âm thanh học vào sáng t4 t6 từ ngày 15/2';
+
+  // 1. Date helper rolls past DD/MM in current year forward to next year (2027-02-15)
+  assert.equal(normalizePartialDateToFutureISO('15/2', todayDec18), '2027-02-15');
+  assert.equal(normalizePartialDateToFutureISO('15/02', todayDec18), '2027-02-15');
+  assert.equal(normalizePartialDateToFutureISO('25/12', todayDec18), '2026-12-25');
+  assert.equal(normalizePartialDateToFutureISO('15/2/2026', todayDec18), '2026-02-15');
+
+  // 2. Weekday extraction catches all abbreviated Vietnamese weekdays without false positives
+  assert.deepEqual(extractWeekdaysFromCommand(rawCmd), [3, 5]);
+  assert.deepEqual(
+    extractWeekdaysFromCommand('mở lớp 26ĐH môn Tin học vào chiều t2, t4, cn phòng T4'),
+    [1, 3, 0]
+  );
+
+  // 3. System instruction includes weekdays/schedules & DD/MM future-year rule
+  const { systemInstruction } = buildGeminiCommandSystemInstruction({
+    today: todayDec18,
+  });
+  assert.match(systemInstruction, /weekdays/);
+  assert.match(systemInstruction, /schedules/);
+  assert.match(systemInstruction, /2027-02-15/);
+
+  // 4A. Gemini returns full weekdays + partial startDate "15/2"
+  const fullActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'add_class',
+          course: {
+            className: '26ĐH',
+            subjectName: 'Xử lý âm thanh',
+            weekdays: [3, 5],
+            schedules: [
+              { dayOfWeek: 3, shift: 'morning' },
+              { dayOfWeek: 5, shift: 'morning' },
+            ],
+            shift: 'morning',
+            startDate: '15/2',
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    rawCmd
+  );
+  assert.equal(fullActions.length, 1);
+  assert.equal(fullActions[0].type, 'add_class');
+  assert.equal(fullActions[0].args.startDate, '2027-02-15');
+  assert.deepEqual(fullActions[0].args.weekdays, [3, 5]);
+  assert.equal(fullActions[0].args.schedules?.length, 2);
+
+  // 4B. Even if Gemini dropped t4 (only returned dayOfWeek: 5) AND fell back to todayIso or past year 2026-02-15, rawCommand recovery fixes BOTH
+  const recoveredActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'add_class',
+          course: {
+            className: '26ĐH',
+            subjectName: 'xử lý âm thanh',
+            dayOfWeek: 5,
+            shift: 'morning',
+            startDate: '2026-12-18',
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    rawCmd
+  );
+  assert.equal(recoveredActions.length, 1);
+  assert.equal(recoveredActions[0].type, 'add_class');
+  assert.equal(recoveredActions[0].args.startDate, '2027-02-15');
+  assert.deepEqual(recoveredActions[0].args.weekdays, [3, 5]);
+
+  // 5. computeAddClassPreview outputs both Thứ 4 & Thứ 6, Ca Sáng (Tiết 1–5), and startDate 2027-02-15 (HK2)
+  const preview = computeAddClassPreview(recoveredActions[0].args, {
+    subjects: SAMPLE_SUBJECTS,
+    schools: SAMPLE_SCHOOLS,
+    selectedSchoolId: 'sch_cd_dn',
+    availableAcademicYears: ['2026-2027'],
+    todayISO: todayDec18,
+  });
+  assert.equal(preview.startDate, '2027-02-15');
+  assert.equal(preview.semester, 'hk2');
+  assert.equal(preview.academicYear, '2026-2027');
+  assert.deepEqual(preview.weekdays, [3, 5]);
+  assert.equal(preview.scheduleSlots.length, 2);
+  assert.equal(preview.weeklyScheduleSummary, 'Thứ 4, Thứ 6 · Ca Sáng · Tiết 1–5');
+
+  // 6. Schedule generator produces real sessions on BOTH Wednesdays (2027-02-17) and Fridays (2027-02-19)
+  const generated = generateSessions(
+    {
+      id: 'crs_26dh_xlat',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      name: preview.resolvedSubjName,
+      classCode: preview.composedCode,
+      academicYear: preview.academicYear,
+      semester: preview.semester,
+    },
+    preview.startDate,
+    10,
+    preview.scheduleSlots.map((slot, idx) => ({
+      id: `slot_${idx}`,
+      dayOfWeek: slot.dayOfWeek,
+      room: slot.room,
+      shift: slot.periodDetails.shift,
+      startPeriod: slot.periodDetails.startPeriod,
+      endPeriod: slot.periodDetails.endPeriod,
+      startTime: slot.periodDetails.startTime,
+      endTime: slot.periodDetails.endTime,
+      periodCount: slot.periodDetails.periodCount,
+      startDate: preview.startDate,
+    }))
+  );
+  assert.equal(generated.length, 2);
+  assert.equal(generated[0].date, '2027-02-17'); // Wednesday (Thứ 4)
+  assert.equal(generated[1].date, '2027-02-19'); // Friday (Thứ 6)
+
+  // 7. Verify AiAssistantSheet wires scheduleSlots & weeklyScheduleSummary
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /classPreview\.scheduleSlots\.map/);
+  assert.match(aiSheetSrc, /classPreview\.weeklyScheduleSummary/);
+});
+
+
 
 
 

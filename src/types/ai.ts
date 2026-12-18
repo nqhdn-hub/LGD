@@ -57,6 +57,14 @@ export interface AiDeleteSubjectArgs {
   targetName: string;
 }
 
+export interface AiAddClassScheduleSlot {
+  dayOfWeek: number;
+  shift?: ShiftType;
+  startPeriod?: number;
+  endPeriod?: number;
+  room?: string;
+}
+
 export interface AiAddClassArgs {
   subjectName: string;
   subjectCode?: string;
@@ -66,6 +74,8 @@ export interface AiAddClassArgs {
   totalPeriods?: number;
   startDate?: string;
   dayOfWeek?: number;
+  weekdays?: number[];
+  schedules?: AiAddClassScheduleSlot[];
   shift?: ShiftType;
   startPeriod?: number;
   endPeriod?: number;
@@ -132,6 +142,9 @@ export interface AiRescheduleSessionArgs {
   markOff: boolean;
   reschedule?: boolean;
   newDate?: string;
+  targetWeekday?: number;
+  targetWeekdayText?: string;
+  sameWeek?: boolean;
   shift?: ShiftType;
   startPeriod?: number;
   endPeriod?: number;

@@ -1257,18 +1257,18 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
         composeClassCode(classPreview.resolvedClassName, subjectToLink.code) ||
         classPreview.resolvedClassName;
 
-      const slot: WeeklySlot = {
+      const weeklySlots: WeeklySlot[] = classPreview.scheduleSlots.map((slotPreview) => ({
         id: createId('slot'),
-        dayOfWeek: classPreview.dayOfWeek,
-        room: classPreview.room,
-        shift: classPreview.periodDetails.shift,
-        startPeriod: classPreview.periodDetails.startPeriod,
-        endPeriod: classPreview.periodDetails.endPeriod,
-        startTime: classPreview.periodDetails.startTime,
-        endTime: classPreview.periodDetails.endTime,
-        periodCount: classPreview.periodDetails.periodCount,
+        dayOfWeek: slotPreview.dayOfWeek,
+        room: slotPreview.room,
+        shift: slotPreview.periodDetails.shift,
+        startPeriod: slotPreview.periodDetails.startPeriod,
+        endPeriod: slotPreview.periodDetails.endPeriod,
+        startTime: slotPreview.periodDetails.startTime,
+        endTime: slotPreview.periodDetails.endTime,
+        periodCount: slotPreview.periodDetails.periodCount,
         startDate: classPreview.startDate,
-      };
+      }));
 
       const newCourse: Course = {
         id: createId('course'),
@@ -1282,7 +1282,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
         semester: classPreview.semester,
         startDate: classPreview.startDate,
         totalPeriods: classPreview.totalPeriods,
-        weeklySlots: [slot],
+        weeklySlots,
         createdAt: new Date().toISOString(),
       };
 
@@ -1449,6 +1449,10 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
           onNotify('Buổi dạy này đã được đánh dấu nghỉ trước đó.');
           return;
         }
+        if (p.error) {
+          onNotify(p.error);
+          return;
+        }
         const ok = onMarkOffWithMakeup(target.id, p.customMakeup);
         const makeup = p.resultingSession;
         const makeupInfo = makeup
@@ -1462,6 +1466,14 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
             ? `Đã đánh dấu nghỉ buổi dạy ${target.classCode} (${target.courseName}) ngày ${formatDateVi(target.date)} ${makeupInfo}.`
             : `Buổi dạy bù dự kiến ngày ${makeup ? formatDateVi(makeup.date) : ''} bị trùng tiết, vui lòng kiểm tra cảnh báo trùng lịch.`,
           !ok
+        );
+        return;
+      }
+
+      if (p.isNoOp || p.error) {
+        onNotify(
+          p.error ||
+            'Ngày dời lịch mới trùng với ngày cũ và không có thay đổi tiết/phòng.'
         );
         return;
       }
@@ -2523,15 +2535,11 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-slate-500 dark:text-[#A1A1AA]">Lịch hàng tuần:</span>
+                    <span className="text-slate-500 dark:text-[#A1A1AA] shrink-0">
+                      Lịch hàng tuần:
+                    </span>
                     <span className="font-medium text-slate-800 dark:text-[#F4F4F5] text-right">
-                      {getDayLabel(classPreview.dayOfWeek)} ·{' '}
-                      {SHIFT_MAP[classPreview.periodDetails.shift].label} ·{' '}
-                      {formatPeriodLabel(
-                        classPreview.periodDetails.startPeriod,
-                        classPreview.periodDetails.endPeriod
-                      )}
-                      {classPreview.room ? ` · P.${classPreview.room}` : ''}
+                      {classPreview.weeklyScheduleSummary}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -3136,7 +3144,15 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                       </div>
                     )}
 
+                    {!rescheduleSessionPreview.alreadyOff && rescheduleSessionPreview.error && (
+                      <div className="flex items-start gap-1.5 rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50/90 dark:bg-rose-950/35 px-2 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>{rescheduleSessionPreview.error}</span>
+                      </div>
+                    )}
+
                     {!rescheduleSessionPreview.alreadyOff &&
+                      !rescheduleSessionPreview.isNoOp &&
                       rescheduleSessionPreview.conflicts.length > 0 && (
                         <div className="flex items-start gap-1.5 rounded-lg border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
@@ -3162,6 +3178,8 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                     type="button"
                     disabled={
                       !rescheduleSessionPreview.target ||
+                      Boolean(rescheduleSessionPreview.error) ||
+                      Boolean(rescheduleSessionPreview.isNoOp) ||
                       (rescheduleSessionPreview.markOff && rescheduleSessionPreview.alreadyOff)
                     }
                     onClick={handleConfirmPendingAction}

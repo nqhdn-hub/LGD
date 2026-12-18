@@ -26,8 +26,26 @@ import {
   parseAcademicYearInput,
   validateDeleteAcademicYear,
 } from './academic';
-import { getCurrentMinutes, getDayOfWeek, getTodayISO } from './date';
-import { getPeriodRangeDetails, SHIFT_MAP } from './periods';
+import {
+  formatFullDate,
+  getCurrentMinutes,
+  getDayOfWeek,
+  getTodayISO,
+  normalizePartialDateToFutureISO,
+  parseTargetWeekday,
+  resolveWeekdayInSameWeek,
+} from './date';
+export {
+  normalizePartialDateToFutureISO,
+  parseTargetWeekday,
+  resolveWeekdayInSameWeek,
+};
+import {
+  formatPeriodLabel,
+  getDayLabel,
+  getPeriodRangeDetails,
+  SHIFT_MAP,
+} from './periods';
 import {
   isSessionTaught,
   markSessionOffWithReschedule,
@@ -551,18 +569,117 @@ export function computeAddClassPreview(
     args.totalPeriods && args.totalPeriods > 0
       ? args.totalPeriods
       : matchedSubject?.defaultPeriods ?? DEFAULT_SUBJECT_PERIODS;
-  const startDate = args.startDate || deps.todayISO || getTodayISO();
+  const today = deps.todayISO || getTodayISO();
+  const startDate =
+    normalizePartialDateToFutureISO(args.startDate, today) || today;
   const term = inferAcademicTerm(startDate);
   const academicYear = deps.availableAcademicYears.includes(term.academicYear)
     ? term.academicYear
     : deps.availableAcademicYears[0] || term.academicYear;
-  const dayOfWeek =
-    typeof args.dayOfWeek === 'number' ? args.dayOfWeek : getDayOfWeek(startDate);
-  const periodDetails = resolveDefaultPeriodBounds(
+
+  const defaultPeriodDetails = resolveDefaultPeriodBounds(
     args.shift,
     args.startPeriod,
     args.endPeriod
   );
+  const defaultRoom = args.room?.trim() || '';
+
+  type PreviewSlot = {
+    dayOfWeek: number;
+    periodDetails: ReturnType<typeof resolveDefaultPeriodBounds>;
+    room: string;
+  };
+
+  const slotMap = new Map<string, PreviewSlot>();
+  const addPreviewSlot = (
+    dow: number,
+    shift?: ShiftType,
+    startPeriod?: number,
+    endPeriod?: number,
+    room?: string
+  ) => {
+    if (!Number.isInteger(dow) || dow < 0 || dow > 6) return;
+    const periodDetails =
+      shift !== undefined || startPeriod !== undefined || endPeriod !== undefined
+        ? resolveDefaultPeriodBounds(
+            shift ?? args.shift,
+            startPeriod ?? args.startPeriod,
+            endPeriod ?? args.endPeriod
+          )
+        : defaultPeriodDetails;
+    const resolvedRoom = room?.trim() ?? defaultRoom;
+    const key = `${dow}|${periodDetails.shift}|${periodDetails.startPeriod}|${periodDetails.endPeriod}|${resolvedRoom}`;
+    if (!slotMap.has(key)) {
+      slotMap.set(key, {
+        dayOfWeek: dow,
+        periodDetails,
+        room: resolvedRoom,
+      });
+    }
+  };
+
+  if (Array.isArray(args.schedules)) {
+    for (const s of args.schedules) {
+      if (s && typeof s.dayOfWeek === 'number') {
+        addPreviewSlot(s.dayOfWeek, s.shift, s.startPeriod, s.endPeriod, s.room);
+      }
+    }
+  }
+
+  const coveredDays = new Set(Array.from(slotMap.values()).map((s) => s.dayOfWeek));
+  if (Array.isArray(args.weekdays)) {
+    for (const dow of args.weekdays) {
+      if (typeof dow === 'number' && !coveredDays.has(dow)) {
+        addPreviewSlot(dow);
+        coveredDays.add(dow);
+      }
+    }
+  }
+
+  if (typeof args.dayOfWeek === 'number' && !coveredDays.has(args.dayOfWeek)) {
+    addPreviewSlot(args.dayOfWeek);
+    coveredDays.add(args.dayOfWeek);
+  }
+
+  if (slotMap.size === 0) {
+    addPreviewSlot(getDayOfWeek(startDate));
+  }
+
+  const weekdaySortRank = (d: number) => (d === 0 ? 7 : d);
+  const scheduleSlots = Array.from(slotMap.values()).sort(
+    (a, b) =>
+      weekdaySortRank(a.dayOfWeek) - weekdaySortRank(b.dayOfWeek) ||
+      a.periodDetails.startPeriod - b.periodDetails.startPeriod
+  );
+
+  const primarySlot = scheduleSlots[0];
+  const weekdays = Array.from(new Set(scheduleSlots.map((s) => s.dayOfWeek)));
+
+  const allSameTimingAndRoom = scheduleSlots.every(
+    (s) =>
+      s.periodDetails.shift === primarySlot.periodDetails.shift &&
+      s.periodDetails.startPeriod === primarySlot.periodDetails.startPeriod &&
+      s.periodDetails.endPeriod === primarySlot.periodDetails.endPeriod &&
+      s.room === primarySlot.room
+  );
+
+  const weeklyScheduleSummary = allSameTimingAndRoom
+    ? `${scheduleSlots.map((s) => getDayLabel(s.dayOfWeek)).join(', ')} · ${
+        SHIFT_MAP[primarySlot.periodDetails.shift].label
+      } · ${formatPeriodLabel(
+        primarySlot.periodDetails.startPeriod,
+        primarySlot.periodDetails.endPeriod
+      )}${primarySlot.room ? ` · P.${primarySlot.room}` : ''}`
+    : scheduleSlots
+        .map(
+          (s) =>
+            `${getDayLabel(s.dayOfWeek)} (${SHIFT_MAP[s.periodDetails.shift].label} · ${formatPeriodLabel(
+              s.periodDetails.startPeriod,
+              s.periodDetails.endPeriod
+            )}${s.room ? ` · P.${s.room}` : ''})`
+        )
+        .join('; ');
+
   const scheduleType: ScheduleType = args.scheduleType ?? 'fixed';
   const school =
     deps.schools.find((s) => s.id === deps.selectedSchoolId) ?? deps.schools[0];
@@ -577,10 +694,13 @@ export function computeAddClassPreview(
     startDate,
     academicYear,
     semester: term.semester,
-    dayOfWeek,
-    periodDetails,
+    dayOfWeek: primarySlot.dayOfWeek,
+    weekdays,
+    scheduleSlots,
+    weeklyScheduleSummary,
+    periodDetails: primarySlot.periodDetails,
     scheduleType,
-    room: args.room?.trim() || '',
+    room: primarySlot.room,
     school,
   };
 }
@@ -780,6 +900,7 @@ export interface RescheduleSessionPreview {
   resultingSession?: TeachingSession;
   conflicts: ScheduleConflict[];
   alreadyOff: boolean;
+  isNoOp?: boolean;
   error?: string;
 }
 
@@ -829,23 +950,40 @@ export function computeRescheduleSessionPreview(
     : undefined;
   const markOff = Boolean(args.markOff);
 
+  const explicitTargetDow = parseTargetWeekday(
+    args.targetWeekday ?? args.targetWeekdayText
+  );
+  const sameWeekResolvedDate =
+    explicitTargetDow !== undefined
+      ? resolveWeekdayInSameWeek(target.date, explicitTargetDow)
+      : undefined;
+  const effectiveNewDate =
+    sameWeekResolvedDate &&
+    (!args.newDate || args.newDate === target.date || args.sameWeek)
+      ? sameWeekResolvedDate
+      : args.newDate;
+  const resolvedArgs: AiRescheduleSessionArgs =
+    effectiveNewDate && effectiveNewDate !== args.newDate
+      ? { ...args, newDate: effectiveNewDate }
+      : args;
+
   if (markOff) {
     const hasCustomMakeupOverrides = Boolean(
-      args.newDate ||
-        args.newRoom ||
-        args.shift !== undefined ||
-        args.startPeriod !== undefined ||
-        args.endPeriod !== undefined
+      resolvedArgs.newDate ||
+        resolvedArgs.newRoom ||
+        resolvedArgs.shift !== undefined ||
+        resolvedArgs.startPeriod !== undefined ||
+        resolvedArgs.endPeriod !== undefined
     );
 
     const periodBounds =
-      args.shift !== undefined ||
-      args.startPeriod !== undefined ||
-      args.endPeriod !== undefined
+      resolvedArgs.shift !== undefined ||
+      resolvedArgs.startPeriod !== undefined ||
+      resolvedArgs.endPeriod !== undefined
         ? resolveDefaultPeriodBounds(
-            args.shift ?? target.shift,
-            args.startPeriod ?? target.startPeriod,
-            args.endPeriod ?? target.endPeriod
+            resolvedArgs.shift ?? target.shift,
+            resolvedArgs.startPeriod ?? target.startPeriod,
+            resolvedArgs.endPeriod ?? target.endPeriod
           )
         : {
             shift: target.shift,
@@ -867,10 +1005,10 @@ export function computeRescheduleSessionPreview(
 
     const customMakeup: CustomMakeupOption | undefined = hasCustomMakeupOverrides
       ? {
-          date: args.newDate || autoSim.resultingSession?.date || target.date,
+          date: resolvedArgs.newDate || autoSim.resultingSession?.date || target.date,
           room:
-            args.newRoom !== undefined
-              ? args.newRoom.trim()
+            resolvedArgs.newRoom !== undefined
+              ? resolvedArgs.newRoom.trim()
               : autoSim.resultingSession?.room ?? target.room,
           shift: periodBounds.shift,
           startPeriod: periodBounds.startPeriod,
@@ -893,22 +1031,23 @@ export function computeRescheduleSessionPreview(
     return {
       target,
       course,
-      args,
+      args: resolvedArgs,
       markOff: true,
       isAutoMakeup: !customMakeup,
       customMakeup,
       resultingSession: sim.resultingSession,
       conflicts: sim.conflicts,
       alreadyOff: target.status === 'off',
+      isNoOp: false,
       error: sim.error,
     };
   }
 
   const moveRoom =
-    args.newRoom !== undefined
-      ? args.newRoom.trim()
-      : args.room !== undefined
-      ? args.room.trim()
+    resolvedArgs.newRoom !== undefined
+      ? resolvedArgs.newRoom.trim()
+      : resolvedArgs.room !== undefined
+      ? resolvedArgs.room.trim()
       : undefined;
 
   const sim = markSessionOffWithReschedule({
@@ -917,26 +1056,39 @@ export function computeRescheduleSessionPreview(
     sessionId: target.id,
     mode: 'move',
     moveTo: {
-      date: args.newDate || target.date,
+      date: resolvedArgs.newDate || target.date,
       room: moveRoom,
-      shift: args.shift,
-      startPeriod: args.startPeriod,
-      endPeriod: args.endPeriod,
-      note: args.note,
+      shift: resolvedArgs.shift,
+      startPeriod: resolvedArgs.startPeriod,
+      endPeriod: resolvedArgs.endPeriod,
+      note: resolvedArgs.note,
     },
     checkConflicts: true,
   });
 
+  const dest = sim.resultingSession;
+  const isNoOp = Boolean(
+    dest &&
+      dest.date === target.date &&
+      dest.shift === target.shift &&
+      dest.startPeriod === target.startPeriod &&
+      dest.endPeriod === target.endPeriod &&
+      (dest.room ?? '').trim() === (target.room ?? '').trim()
+  );
+
   return {
     target,
     course,
-    args,
+    args: resolvedArgs,
     markOff: false,
     isAutoMakeup: false,
     resultingSession: sim.resultingSession,
-    conflicts: sim.conflicts,
+    conflicts: isNoOp ? [] : sim.conflicts,
     alreadyOff: false,
-    error: sim.error,
+    isNoOp,
+    error: isNoOp
+      ? `Ngày dời lịch mới trùng với ngày cũ (${formatFullDate(target.date)}) và không có thay đổi tiết học hoặc phòng học. Vui lòng nêu rõ ngày hoặc thứ đích cần chuyển sang.`
+      : sim.error,
   };
 }
 
