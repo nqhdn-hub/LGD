@@ -80,6 +80,12 @@ export function inferAcademicTerm(isoDate: string): {
   return { academicYear: `${year - 1}-${year}`, semester: 'hk2' };
 }
 
+export function getCurrentAcademicYear(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  return month >= 8 ? `${year}-${year + 1}` : `${year - 1}-${year}`;
+}
+
 export function getCurrentSystemAcademicTerm(now: Date = new Date()): {
   academicYear: string;
   semester: SemesterType;

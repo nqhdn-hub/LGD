@@ -23,6 +23,7 @@ import type {
   WeeklySlot,
 } from './types/schedule';
 import {
+  getCurrentAcademicYear,
   getCurrentSystemAcademicTerm,
   mergeAcademicYears,
   parseAcademicYearInput,
@@ -233,12 +234,11 @@ export default function App() {
     () => initialUIStateRef.current.courseSemesterFilter ?? currentSystemTerm.semester
   );
   const [statYear, setStatYear] = useState<string>(() => {
-    if (initialUIStateRef.current.statYear) {
-      return initialUIStateRef.current.statYear;
+    const saved = initialUIStateRef.current.statYear;
+    if (saved && saved !== 'all') {
+      return saved;
     }
-    const initialYears = mergeAcademicYears(data.academicYears, data.courses, data.sessions);
-    if (initialYears.includes(currentSystemTerm.academicYear)) return currentSystemTerm.academicYear;
-    return initialYears[0] ?? 'all';
+    return getCurrentAcademicYear();
   });
   const [statSemester, setStatSemester] = useState<'all' | SemesterType>(
     () => initialUIStateRef.current.statSemester ?? currentSystemTerm.semester
@@ -1057,26 +1057,27 @@ export default function App() {
   );
 
   useEffect(() => {
+    const currentAcademicYear = getCurrentAcademicYear();
     if (availableAcademicYears.length === 0) {
       setCourseYearFilter('all');
-      setStatYear('all');
+      setStatYear((prev) => (prev === 'all' ? 'all' : prev || currentAcademicYear));
       return;
     }
     setCourseYearFilter((prev) =>
       prev === 'all' || availableAcademicYears.includes(prev)
         ? prev
-        : availableAcademicYears.includes(currentSystemTerm.academicYear)
-        ? currentSystemTerm.academicYear
+        : availableAcademicYears.includes(currentAcademicYear)
+        ? currentAcademicYear
         : availableAcademicYears[0]
     );
     setStatYear((prev) =>
-      prev === 'all' || availableAcademicYears.includes(prev)
+      prev === 'all' ||
+      prev === currentAcademicYear ||
+      availableAcademicYears.includes(prev)
         ? prev
-        : availableAcademicYears.includes(currentSystemTerm.academicYear)
-        ? currentSystemTerm.academicYear
-        : availableAcademicYears[0]
+        : currentAcademicYear
     );
-  }, [availableAcademicYears, currentSystemTerm.academicYear]);
+  }, [availableAcademicYears]);
 
   const handleOpenSettings = useCallback(() => {
     setActiveTab('settings');
@@ -2927,7 +2928,7 @@ export default function App() {
                   setData(nextData);
                   setSelectedCourseId(null);
                   setCourseYearFilter('all');
-                  setStatYear('all');
+                  setStatYear(getCurrentAcademicYear());
 
                   const uid = authUser?.uid;
                   if (isFirebaseConfigured && uid) {

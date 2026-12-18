@@ -11,6 +11,7 @@ import type {
 import {
   formatTermShort,
   getCourseAcademicTerm,
+  getCurrentAcademicYear,
   getCurrentSystemAcademicTerm,
   getSemesterLabel,
   getSessionAcademicTerm,
@@ -60,39 +61,47 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   const todayISO = getTodayISO();
   const nowMinutes = getCurrentMinutes();
   const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
+  const currentAcademicYear = useMemo(() => getCurrentAcademicYear(), []);
 
   const [perspective, setPerspective] = useState<StatsPerspective>('school');
   const [periodView, setPeriodView] = useState<'month' | 'term'>('term');
   const [statMonth, setStatMonth] = useState(todayISO.slice(0, 7));
   const [countMode, setCountMode] = useState<'taught_only' | 'all_scheduled'>('taught_only');
-  const [yearPerspectiveSelection, setYearPerspectiveSelection] = useState<string>(statYear);
-  const [courseYear, setCourseYear] = useState<string>(statYear);
+  const [yearPerspectiveSelection, setYearPerspectiveSelection] = useState<string>(() =>
+    statYear && statYear !== 'all' ? statYear : currentAcademicYear
+  );
+  const [courseYear, setCourseYear] = useState<string>(() =>
+    statYear && statYear !== 'all' ? statYear : currentAcademicYear
+  );
   const [courseSchoolFilter, setCourseSchoolFilter] = useState<string>('all');
   const [courseTypeFilter, setCourseTypeFilter] = useState<'all' | ScheduleType>('all');
   const [courseStatusFilter, setCourseStatusFilter] = useState<'all' | 'teaching' | 'finished'>('all');
   const [expandedCourseGroups, setExpandedCourseGroups] = useState<Record<string, boolean>>({});
-
-  React.useEffect(() => {
-    setYearPerspectiveSelection((prev) => {
-      if (availableAcademicYears.length === 0) return 'all';
-      return prev === 'all' || availableAcademicYears.includes(prev) ? prev : statYear;
-    });
-  }, [statYear, availableAcademicYears]);
-
-  React.useEffect(() => {
-    setCourseYear((prev) => {
-      if (availableAcademicYears.length === 0) return 'all';
-      return prev === 'all' || availableAcademicYears.includes(prev) ? prev : statYear;
-    });
-  }, [statYear, availableAcademicYears]);
 
   const schoolMap = useMemo(() => new Map(schools.map((s) => [s.id, s])), [schools]);
   const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
   const yearOptions = useMemo(() => {
-    return [...availableAcademicYears].sort((a, b) => b.localeCompare(a));
-  }, [availableAcademicYears]);
+    const set = new Set<string>(availableAcademicYears);
+    set.add(currentAcademicYear);
+    if (statYear && statYear !== 'all') set.add(statYear);
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [availableAcademicYears, currentAcademicYear, statYear]);
+
+  React.useEffect(() => {
+    setYearPerspectiveSelection((prev) => {
+      if (prev === 'all' || yearOptions.includes(prev)) return prev;
+      return statYear && statYear !== 'all' ? statYear : currentAcademicYear;
+    });
+  }, [statYear, yearOptions, currentAcademicYear]);
+
+  React.useEffect(() => {
+    setCourseYear((prev) => {
+      if (prev === 'all' || yearOptions.includes(prev)) return prev;
+      return statYear && statYear !== 'all' ? statYear : currentAcademicYear;
+    });
+  }, [statYear, yearOptions, currentAcademicYear]);
 
   // 1. Perspective: Theo Trường
   const schoolStats = useMemo(() => {
@@ -102,7 +111,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
         return s.date.startsWith(statMonth);
       }
       const term = getSessionAcademicTerm(s, courseMap);
-      if (term.academicYear !== statYear) return false;
+      if (statYear !== 'all' && term.academicYear !== statYear) return false;
       if (statSemester !== 'all' && term.semester !== statSemester) return false;
       return true;
     });
@@ -456,26 +465,30 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-2">
-              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
-                <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+              <div className="glass-panel flex items-center justify-between gap-1 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2 sm:px-2.5 py-1.5 whitespace-nowrap min-w-0">
+                <span className="truncate text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                   {countMode === 'taught_only' ? 'Đã dạy' : 'Tổng tiết'}
-                </p>
-                <p className="mt-0.5 text-lg font-bold leading-tight text-blue-600 dark:text-blue-400 tabular-nums">
+                </span>
+                <span className="shrink-0 text-[13px] sm:text-sm font-bold text-blue-600 dark:text-blue-400 tabular-nums">
                   0
-                </p>
+                </span>
               </div>
-              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
-                <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">Cố định</p>
-                <p className="mt-0.5 text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+              <div className="glass-panel flex items-center justify-between gap-1 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2 sm:px-2.5 py-1.5 whitespace-nowrap min-w-0">
+                <span className="truncate text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
+                  Cố định
+                </span>
+                <span className="shrink-0 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                   0
-                </p>
+                </span>
               </div>
-              <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
-                <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">Thỉnh giảng</p>
-                <p className="mt-0.5 text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+              <div className="glass-panel flex items-center justify-between gap-1 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2 sm:px-2.5 py-1.5 whitespace-nowrap min-w-0">
+                <span className="truncate text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
+                  Thỉnh giảng
+                </span>
+                <span className="shrink-0 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                   0
-                </p>
+                </span>
               </div>
             </div>
           )}
@@ -603,6 +616,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                       Năm học {y}
                     </option>
                   ))}
+                  <option value="all">Tất cả năm học</option>
                 </select>
                 <select
                   value={statSemester}
@@ -621,27 +635,31 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             )}
           </div>
 
-          {/* Summary KPI Strip */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
-              <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">
+          {/* Summary KPI Strip (1-line compact horizontal layout) */}
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+            <div className="glass-panel flex items-center justify-between gap-1 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2 sm:px-2.5 py-1.5 whitespace-nowrap min-w-0">
+              <span className="truncate text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
                 {countMode === 'taught_only' ? 'Đã dạy' : 'Tổng tiết'}
-              </p>
-              <p className="mt-0.5 text-lg font-bold leading-tight text-blue-600 dark:text-blue-400 tabular-nums">
+              </span>
+              <span className="shrink-0 text-[13px] sm:text-sm font-bold text-blue-600 dark:text-blue-400 tabular-nums">
                 {schoolStats.grandTotal}
-              </p>
+              </span>
             </div>
-            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
-              <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">Cố định</p>
-              <p className="mt-0.5 text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+            <div className="glass-panel flex items-center justify-between gap-1 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2 sm:px-2.5 py-1.5 whitespace-nowrap min-w-0">
+              <span className="truncate text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
+                Cố định
+              </span>
+              <span className="shrink-0 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                 {schoolStats.grandFixed}
-              </p>
+              </span>
             </div>
-            <div className="glass-panel rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2">
-              <p className="text-[11px] leading-tight text-slate-500 dark:text-[#A1A1AA]">Thỉnh giảng</p>
-              <p className="mt-0.5 text-lg font-bold leading-tight text-slate-900 dark:text-[#F4F4F5] tabular-nums">
+            <div className="glass-panel flex items-center justify-between gap-1 rounded-xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 px-2 sm:px-2.5 py-1.5 whitespace-nowrap min-w-0">
+              <span className="truncate text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
+                Thỉnh giảng
+              </span>
+              <span className="shrink-0 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-[#F4F4F5] tabular-nums">
                 {schoolStats.grandVisiting}
-              </p>
+              </span>
             </div>
           </div>
 
@@ -696,7 +714,9 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                     {periodView === 'month'
                       ? `Tổng ${formatMonthLabel(statMonth)}`
                       : statSemester === 'all'
-                      ? `Tổng năm ${statYear}`
+                      ? statYear === 'all'
+                        ? 'Tổng tất cả năm học'
+                        : `Tổng năm ${statYear}`
                       : `Tổng ${getSemesterLabel(statSemester)}`}
                     <span className="ml-1.5 text-[11px] font-normal text-slate-500 dark:text-[#A1A1AA] tabular-nums">
                       ({schoolStats.totalSessions} buổi)
