@@ -199,6 +199,17 @@ export function splitRescheduleClauses(rawCommand?: string): {
     const matched = m[0];
     // For "sang|qua|den (?=...)", only consume the preposition word itself so the following token stays in destClause
     const prepOnly = /^(sang|qua|den)\s+/.exec(matched);
+    if (prepOnly) {
+      const before = ascii.slice(0, idx);
+      // "buoi sang ..." is always a morning shift noun ("buổi sáng"), never preposition "sang"
+      if (prepOnly[1] === 'sang' && /\b(?:buoi|ca|nghi|lich)\s+$/i.test(before)) {
+        continue;
+      }
+      // "hom qua ..." is "hôm qua" (yesterday), never preposition "qua"
+      if (prepOnly[1] === 'qua' && /\bhom\s+$/i.test(before)) {
+        continue;
+      }
+    }
     lastConnectorIndex = idx;
     lastDestStart = prepOnly ? idx + prepOnly[1].length : idx + matched.length;
   }
@@ -530,7 +541,7 @@ export function parseStructuredJsonSafe(rawText: string): Record<string, unknown
   throw new Error('Không thể đọc cấu trúc JSON từ phản hồi của Gemini.');
 }
 
-function extractExplicitDateForStatusCommand(
+function extractExplicitDateFromAscii(
   asciiText: string,
   todayIso: string
 ): string | undefined {
@@ -552,8 +563,13 @@ function extractExplicitDateForStatusCommand(
       const diffDays =
         (Date.parse(`${candidate}T12:00:00Z`) - Date.parse(`${todayIso}T12:00:00Z`)) /
         86_400_000;
-      if (Number.isFinite(diffDays) && diffDays > 180) {
-        return `${todayYear - 1}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (Number.isFinite(diffDays)) {
+        if (diffDays < -120) {
+          return `${todayYear + 1}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        }
+        if (diffDays > 180) {
+          return `${todayYear - 1}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        }
       }
       return candidate;
     }
@@ -570,6 +586,32 @@ function doesCommandMentionToken(rawCommand: string | undefined, token?: string)
   return parts.length > 0 && parts.some((p) => cmdAscii.includes(p));
 }
 
+function extractExplicitClassCodeFromCommand(rawCommand?: string): string | undefined {
+  const raw = cleanStr(rawCommand);
+  if (!raw) return undefined;
+  const m =
+    /\b(?:lớp|lop)\s+([0-9A-Za-zÀ-Ỹà-ỹĐđ][0-9A-Za-zÀ-Ỹà-ỹĐđ._-]{1,24})/i.exec(raw);
+  if (!m?.[1]) return undefined;
+  const candidate = m[1].trim();
+  const ascii = normalizeAsciiCommand(candidate);
+  if (
+    /^(?:nay|do|nay|kia|nay|hoc|day|ngay|mai|hom|buoi|sang|chieu|toi|thu|tuan|nao|co|thi|da|chua|nghi)$/.test(
+      ascii
+    )
+  ) {
+    return undefined;
+  }
+  return candidate.toLocaleUpperCase('vi');
+}
+
+export function hasExplicitNoMakeupClause(rawCommand?: string): boolean {
+  const ascii = normalizeAsciiCommand(cleanStr(rawCommand));
+  if (!ascii) return false;
+  return /\b(?:khong\s+(?:day\s+bu|can\s+bu|xep\s+bu|bu)|bo\s+luon|huy\s+luon|nghi\s+han|chi\s+(?:bao\s+nghi|nghi))\b/.test(
+    ascii
+  );
+}
+
 export function detectSessionStatusCommand(
   rawCommand: string | undefined,
   todayIso: string
@@ -583,15 +625,17 @@ export function detectSessionStatusCommand(
 
   const rawLower = raw.toLowerCase();
   const ascii = normalizeAsciiCommand(raw);
+  const noMakeupRequested = hasExplicitNoMakeupClause(raw);
 
   // Never classify reschedule / move / makeup commands as status marking
   if (
-    /\bdời\b|\bđổi\s+sang\s+(?:ngày|thứ|tuần|buổi|phòng)|\bchuyển\s+sang\s+(?:ngày|thứ|tuần|buổi|phòng)|\bdạy\s+bù\b|\bđổi\s+lịch\b|\bchuyển\s+lịch\b|\brời\s+lịch\b/.test(
+    !noMakeupRequested &&
+    (/\bdời\b|\bđổi\s+sang\s+(?:ngày|thứ|tuần|buổi|phòng)|\bchuyển\s+sang\s+(?:ngày|thứ|tuần|buổi|phòng)|\bdạy\s+bù\b|\bđổi\s+lịch\b|\bchuyển\s+lịch\b|\brời\s+lịch\b/.test(
       rawLower
     ) ||
-    /\b(?:doi\s+lich|roi\s+lich|chuyen\s+lich|day\s+bu|buoi\s+bu|doi\s+sang\s+(?:ngay|thu|tuan|buoi|phong)|chuyen\s+sang\s+(?:ngay|thu|tuan|buoi|phong))\b/.test(
-      ascii
-    )
+      /\b(?:doi\s+lich|roi\s+lich|chuyen\s+lich|day\s+bu|buoi\s+bu|doi\s+sang\s+(?:ngay|thu|tuan|buoi|phong)|chuyen\s+sang\s+(?:ngay|thu|tuan|buoi|phong))\b/.test(
+        ascii
+      ))
   ) {
     return null;
   }
@@ -617,10 +661,13 @@ export function detectSessionStatusCommand(
   ) {
     status = 'taught';
   } else if (
-    /\b(?:sang|thanh|la)\s+(?:trang\s+thai\s+)?(?:nghi\s+day|bao\s+nghi|nghi)\b/.test(ascii)
+    noMakeupRequested &&
+    (/\b(?:sang|thanh|la)\s+(?:trang\s+thai\s+)?(?:nghi\s+day|bao\s+nghi|nghi)\b/.test(ascii) ||
+      /\b(?:nghi\s+day|bao\s+nghi|cho\s+nghi|danh\s+dau\s+nghi|huy\s+luon|bo\s+luon|nghi\s+han|nghi)\b/.test(
+        ascii
+      ))
   ) {
-    status = 'off';
-  } else if (/\b(?:nghi\s+day|bao\s+nghi)\b/.test(ascii)) {
+    // Status-only 'off' is used ONLY when the user explicitly opts out of makeup ("nghỉ không dạy bù" / "hủy luôn buổi này")
     status = 'off';
   } else if (
     /\b(?:danh\s+dau|chuyen|bao|cap\s+nhat|sua|xac\s+nhan|ghi\s+nhan|set|dat|huy|bo|ve)\b.*\bchua\s+day\b/.test(
@@ -647,19 +694,80 @@ export function detectSessionStatusCommand(
       ' '
     )
     .replace(
-      /\b(?:la\s+)?(?:sang\s+)?(?:trang\s+thai\s+)?(?:da\s+day\s+xong|da\s+day|da\s+hoan\s+thanh|hoan\s+thanh|chua\s+day|nghi\s+day|bao\s+nghi)\b/g,
+      /\b(?:la\s+)?(?:sang\s+)?(?:trang\s+thai\s+)?(?:da\s+day\s+xong|da\s+day|da\s+hoan\s+thanh|hoan\s+thanh|chua\s+day|nghi\s+day|bao\s+nghi|khong\s+day\s+bu|huy\s+luon|bo\s+luon|nghi\s+han)\b/g,
       ' '
     )
     .replace(/\s+/g, ' ')
     .trim();
 
   const clauseInfo = resolveSourceClauseInfo(cleanedForDateAndShift, todayIso);
-  const explicitDate = extractExplicitDateForStatusCommand(cleanedForDateAndShift, todayIso);
+  const explicitDate = extractExplicitDateFromAscii(cleanedForDateAndShift, todayIso);
 
   return {
     status,
     date: explicitDate ?? clauseInfo.date,
     shift: clauseInfo.sourceShift,
+  };
+}
+
+export function detectAutoOffRescheduleCommand(
+  rawCommand: string | undefined,
+  todayIso: string
+): {
+  date?: string;
+  sourceShift?: ShiftType;
+  classCode?: string;
+  markOff: true;
+  reschedule: true;
+} | null {
+  const raw = cleanStr(rawCommand);
+  if (!raw) return null;
+  if (hasExplicitNoMakeupClause(raw)) return null;
+
+  const ascii = normalizeAsciiCommand(raw);
+  if (
+    /\b(?:thong\s+ke|tong\s+so|bao\s+nhieu|xem\s+lich|tim\s+lich|mo\s+lich|kiem\s+tra\s+lich|lop\s+nao|buoi\s+nao|co\s+day\s+khong|lich\s+nghi\s+le|ngay\s+nghi)\b/.test(
+      ascii
+    )
+  ) {
+    return null;
+  }
+
+  if (detectSessionStatusCommand(raw, todayIso)) {
+    return null;
+  }
+
+  const hasOffIntent =
+    /\b(?:cho\s+nghi|bao\s+nghi|nghi\s+day|danh\s+dau\s+nghi|xin\s+nghi)\b/.test(ascii) ||
+    /\bcho\b[^,.;]{0,45}\bnghi\b/.test(ascii) ||
+    /\b(?:sang|thanh|la)\s+(?:trang\s+thai\s+)?(?:nghi\s+day|bao\s+nghi)\b/.test(ascii) ||
+    /\bnghi\s+(?:buoi|lop|mon|lich|tiet|ngay|hom|sang|chieu|toi|thu\s*[2-7]|t[2-7]|chu\s*nhat|cn)\b/.test(
+      ascii
+    );
+
+  if (!hasOffIntent) return null;
+
+  const clauses = splitRescheduleClauses(raw);
+  const hasExplicitRescheduleClause =
+    clauses.hasConnector &&
+    (/\b(?:doi|chuyen|roi|day\s+bu|bu)\b/.test(ascii) ||
+      extractWeekdaysFromCommand(raw).length >= 2);
+  const cleanedSource = (hasExplicitRescheduleClause ? clauses.sourceClause : ascii)
+    .replace(/\b(?:cho\s+nghi|bao\s+nghi|nghi\s+day|danh\s+dau\s+nghi|xin\s+nghi)\b/g, ' ')
+    .replace(/\bnghi\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const clauseInfo = resolveSourceClauseInfo(cleanedSource, todayIso);
+  const explicitDate = extractExplicitDateFromAscii(cleanedSource, todayIso);
+  const extractedClassCode = extractExplicitClassCodeFromCommand(raw);
+
+  return {
+    date: explicitDate ?? clauseInfo.date,
+    sourceShift: clauseInfo.sourceShift,
+    ...(extractedClassCode ? { classCode: extractedClassCode } : {}),
+    markOff: true,
+    reschedule: true,
   };
 }
 
@@ -670,12 +778,28 @@ export function normalizeSingleActionItem(
   rawCommand?: string
 ): AiParsedAction | null {
   const intent = cleanStr(item.intent);
+  const noMakeupRequested = hasExplicitNoMakeupClause(rawCommand);
 
-  // Explicit or pre-processed session status update (NEVER reschedule_session)
+  // Explicit or pre-processed session status update (NEVER reschedule_session unless off with default autoReschedule)
   const detectedStatusCmd = detectSessionStatusCommand(rawCommand, todayIso);
+  const detectedAutoOffCmd = detectAutoOffRescheduleCommand(rawCommand, todayIso);
+
+  const rawSessionArgs =
+    item.session && typeof item.session === 'object'
+      ? (item.session as Record<string, unknown>)
+      : item;
+  const rawItemStatus = normalizeAiSessionTargetStatus(
+    rawSessionArgs.status ?? item.status ?? (rawSessionArgs.markOff === true ? 'off' : undefined)
+  );
+  const isAiOffViaStatusIntent =
+    (intent === 'mark_session_status' || intent === 'update_session_status') &&
+    rawItemStatus === 'off' &&
+    !noMakeupRequested &&
+    !detectedStatusCmd;
+
   const isStatusActionOverride =
-    intent === 'mark_session_status' ||
-    intent === 'update_session_status' ||
+    (!isAiOffViaStatusIntent &&
+      (intent === 'mark_session_status' || intent === 'update_session_status')) ||
     (Boolean(detectedStatusCmd) &&
       (intent === 'reschedule_session' ||
         intent === 'update_session' ||
@@ -686,10 +810,7 @@ export function normalizeSingleActionItem(
         !intent));
 
   if (isStatusActionOverride) {
-    const rawArgs =
-      item.session && typeof item.session === 'object'
-        ? (item.session as Record<string, unknown>)
-        : item;
+    const rawArgs = rawSessionArgs;
     let targetId = cleanStr(rawArgs.targetId ?? rawArgs.id ?? item.targetId);
     let courseName = cleanStr(
       rawArgs.courseName ?? rawArgs.subjectName ?? item.courseName ?? item.subjectName
@@ -745,6 +866,70 @@ export function normalizeSingleActionItem(
       status,
     };
     return { type: 'mark_session_status', args: normalized };
+  }
+
+  // Off-marking without explicit no-makeup defaults to auto-reschedule (markOff: true, reschedule: true)
+  if (
+    (detectedAutoOffCmd || isAiOffViaStatusIntent) &&
+    intent !== 'reschedule_session' &&
+    (isAiOffViaStatusIntent ||
+      intent === 'update_session' ||
+      intent === 'navigate_tab' ||
+      intent === 'unknown' ||
+      intent === 'add_session' ||
+      intent === 'delete_session' ||
+      !intent)
+  ) {
+    const rawArgs = rawSessionArgs;
+    let targetId = cleanStr(rawArgs.targetId ?? rawArgs.id ?? item.targetId);
+    let courseName = cleanStr(
+      rawArgs.courseName ?? rawArgs.subjectName ?? item.courseName ?? item.subjectName
+    );
+    let classCode = cleanStr(
+      rawArgs.classCode ?? rawArgs.className ?? item.classCode ?? item.className
+    ).toLocaleUpperCase('vi');
+    if (!classCode && detectedAutoOffCmd?.classCode) {
+      classCode = detectedAutoOffCmd.classCode;
+    }
+    const aiDate = normalizeIsoDate(
+      rawArgs.matchDate ?? rawArgs.date ?? item.matchDate ?? item.date
+    );
+    const matchDate = detectedAutoOffCmd?.date ?? aiDate;
+    if (aiDate && matchDate && aiDate !== matchDate) {
+      targetId = '';
+      if (rawCommand) {
+        if (classCode && !doesCommandMentionToken(rawCommand, classCode)) {
+          classCode = detectedAutoOffCmd?.classCode ?? '';
+        }
+        if (courseName && !doesCommandMentionToken(rawCommand, courseName)) {
+          courseName = '';
+        }
+      }
+    }
+    const sourceShift =
+      detectedAutoOffCmd?.sourceShift ??
+      normalizeShift(
+        rawArgs.sourceShift ?? rawArgs.shift ?? item.sourceShift ?? item.shift
+      );
+    const newRoom = cleanStr(rawArgs.newRoom ?? item.newRoom);
+    const note = cleanStr(rawArgs.note ?? item.note);
+
+    if (!targetId && !courseName && !classCode && !matchDate) {
+      return null;
+    }
+
+    const normalized: AiRescheduleSessionArgs = {
+      ...(targetId ? { targetId } : {}),
+      ...(courseName ? { courseName } : {}),
+      ...(classCode ? { classCode } : {}),
+      ...(matchDate ? { matchDate } : {}),
+      markOff: true,
+      reschedule: true,
+      ...(sourceShift ? { sourceShift } : {}),
+      ...(newRoom ? { newRoom } : {}),
+      ...(note ? { note } : {}),
+    };
+    return { type: 'reschedule_session', args: normalized };
   }
 
   // School CRUD
@@ -1270,16 +1455,20 @@ export function normalizeSingleActionItem(
         ? (item.session as Record<string, unknown>)
         : item;
     let targetId = cleanStr(rawArgs.targetId ?? rawArgs.id ?? item.targetId);
-    const courseName = cleanStr(
+    let courseName = cleanStr(
       rawArgs.courseName ?? rawArgs.subjectName ?? item.courseName ?? item.subjectName
     );
-    const classCode = cleanStr(
+    let classCode = cleanStr(
       rawArgs.classCode ?? rawArgs.className ?? item.classCode ?? item.className
     ).toLocaleUpperCase('vi');
+    if (!classCode && detectedAutoOffCmd?.classCode) {
+      classCode = detectedAutoOffCmd.classCode;
+    }
     const markOff =
       rawArgs.markOff === true ||
       item.markOff === true ||
-      normalizeSessionStatus(rawArgs.status) === 'off';
+      normalizeSessionStatus(rawArgs.status) === 'off' ||
+      Boolean(detectedAutoOffCmd);
     const rawTargetWeekday = rawArgs.targetWeekday ?? item.targetWeekday;
     const rawTargetWeekdayText = cleanStr(
       rawArgs.targetWeekdayText ?? item.targetWeekdayText
@@ -1308,28 +1497,74 @@ export function normalizeSingleActionItem(
     const sourceInfo = rawCommand
       ? resolveSourceClauseInfo(clauses.sourceClause, todayIso)
       : { hasExplicitWeekModifier: false };
-    const sourceShift = sourceInfo.sourceShift;
+    const explicitSourceDate = clauses.sourceClause
+      ? extractExplicitDateFromAscii(clauses.sourceClause, todayIso)
+      : undefined;
+    const resolvedSourceDate = explicitSourceDate ?? sourceInfo.date ?? detectedAutoOffCmd?.date;
+    const sourceShift =
+      sourceInfo.sourceShift ??
+      detectedAutoOffCmd?.sourceShift ??
+      normalizeShift(rawArgs.sourceShift ?? item.sourceShift);
 
-    if (sourceInfo.date) {
+    if (resolvedSourceDate) {
       const matchDow = matchDate ? new Date(`${matchDate}T12:00:00Z`).getUTCDay() : undefined;
       const srcClauseDow = parseTargetWeekday(clauses.sourceClause);
       if (
+        Boolean(explicitSourceDate) ||
         sourceInfo.hasExplicitWeekModifier ||
         !matchDate ||
         (srcClauseDow !== undefined && matchDow !== srcClauseDow)
       ) {
-        if (matchDate && matchDate !== sourceInfo.date) {
-          // Clear stale targetId that belonged to the wrong week/date (e.g. 19/12 instead of 26/12)
+        if (matchDate && matchDate !== resolvedSourceDate) {
+          // Clear stale targetId / unmentioned classCode or courseName that belonged to the wrong week/date
           targetId = '';
+          if (rawCommand) {
+            if (classCode && !doesCommandMentionToken(rawCommand, classCode)) {
+              classCode = detectedAutoOffCmd?.classCode ?? '';
+            }
+            if (courseName && !doesCommandMentionToken(rawCommand, courseName)) {
+              courseName = '';
+            }
+          }
         }
-        matchDate = sourceInfo.date;
+        matchDate = resolvedSourceDate;
       }
+    }
+
+    // Check if the user actually specified a destination clause/phrase (vs single-clause "cho nghỉ buổi chiều thứ 7")
+    const asciiCmd = normalizeAsciiCommand(rawCommand || '');
+    const hasExplicitMakeupDestination =
+      !rawCommand ||
+      !markOff ||
+      clauses.hasConnector ||
+      /\b(?:bu\s+(?:vao|ngay|thu|tuan)|day\s+bu\s+(?:vao|ngay|thu|tuan)|doi\s+sang|chuyen\s+sang|sang\s+(?:phong|tiet)|phong\s+[a-z0-9]|p\.[a-z0-9])\b/.test(
+        asciiCmd
+      );
+
+    if (markOff && noMakeupRequested && !clauses.hasConnector) {
+      const statusDate = matchDate || rawDate;
+      if (!targetId && !courseName && !classCode && !statusDate) {
+        return null;
+      }
+      return {
+        type: 'mark_session_status',
+        args: {
+          ...(targetId ? { targetId } : {}),
+          ...(courseName ? { courseName } : {}),
+          ...(classCode ? { classCode } : {}),
+          ...(statusDate ? { date: statusDate, matchDate: statusDate } : {}),
+          ...(sourceShift ? { shift: sourceShift } : {}),
+          status: 'off',
+        },
+      };
     }
 
     const rawRelativeWeek = cleanStr(rawArgs.relativeWeek ?? item.relativeWeek).toLowerCase();
     const destClauseText = clauses.hasConnector
       ? clauses.destClause
-      : normalizeAsciiCommand(rawCommand || '');
+      : hasExplicitMakeupDestination
+      ? asciiCmd
+      : '';
     const hasNextWeekInCommand =
       Boolean(destClauseText) &&
       /\b(?:tuan\s+(?:sau|toi|ke(?:\s+tiep)?)|next\s+week)\b/i.test(destClauseText);
@@ -1343,11 +1578,12 @@ export function normalizeSingleActionItem(
         : undefined;
 
     let relativeWeek: 'same' | 'next' | undefined =
-      cmdNextWeek || rawRelativeWeek === 'next' || hasNextWeekInCommand
+      cmdNextWeek || (hasExplicitMakeupDestination && rawRelativeWeek === 'next') || hasNextWeekInCommand
         ? 'next'
-        : rawRelativeWeek === 'same' ||
-          rawArgs.sameWeek === true ||
-          item.sameWeek === true ||
+        : (hasExplicitMakeupDestination &&
+            (rawRelativeWeek === 'same' ||
+              rawArgs.sameWeek === true ||
+              item.sameWeek === true)) ||
           cmdSameWeek?.explicitSameWeek
         ? 'same'
         : undefined;
@@ -1372,7 +1608,13 @@ export function normalizeSingleActionItem(
       }
     }
 
-    if (relativeWeek === 'next') {
+    if (markOff && !hasExplicitMakeupDestination) {
+      newDate = undefined;
+      targetWeekday = undefined;
+      targetWeekdayText = undefined;
+      relativeWeek = undefined;
+      sameWeek = false;
+    } else if (relativeWeek === 'next') {
       sameWeek = false;
       if (targetWeekday !== undefined) {
         const refDate = matchDate || todayIso;
@@ -1401,10 +1643,12 @@ export function normalizeSingleActionItem(
     const newRoom = cleanStr(rawArgs.newRoom ?? item.newRoom);
     const room = cleanStr(rawArgs.room ?? item.room);
     const note = cleanStr(rawArgs.note ?? item.note);
-    const reschedule =
-      rawArgs.reschedule === undefined && item.reschedule === undefined
-        ? true
-        : Boolean(rawArgs.reschedule ?? item.reschedule);
+    // For off-marking commands, always default reschedule = true unless user explicitly said "nghỉ không dạy bù" / "hủy luôn buổi này"
+    const reschedule = markOff
+      ? !noMakeupRequested
+      : rawArgs.reschedule === undefined && item.reschedule === undefined
+      ? true
+      : Boolean(rawArgs.reschedule ?? item.reschedule);
 
     if (
       !targetId &&
@@ -1464,6 +1708,42 @@ export function normalizeSingleActionItem(
       parseTargetWeekday(rawArgs.targetWeekdayText as string | undefined);
     let targetWeekdayText = cleanStr(rawArgs.targetWeekdayText) || undefined;
 
+    // Off-marking without explicit "nghỉ không dạy bù" defaults to reschedule_session (autoReschedule = true)
+    if (status === 'off' || rawArgs.markOff === true) {
+      const srcDate = matchDate || date || detectedAutoOffCmd?.date;
+      if (noMakeupRequested) {
+        if (!targetId && !courseName && !classCode && !srcDate && !room) return null;
+        return {
+          type: 'mark_session_status',
+          args: {
+            ...(targetId ? { targetId } : {}),
+            ...(courseName ? { courseName } : {}),
+            ...(classCode ? { classCode } : {}),
+            ...(srcDate ? { date: srcDate, matchDate: srcDate } : {}),
+            ...(shift ? { shift } : {}),
+            ...(room ? { room } : {}),
+            status: 'off',
+          },
+        };
+      }
+      if (!targetId && !courseName && !classCode && !srcDate) return null;
+      return {
+        type: 'reschedule_session',
+        args: {
+          ...(targetId ? { targetId } : {}),
+          ...(courseName ? { courseName } : {}),
+          ...(classCode ? { classCode } : {}),
+          ...(srcDate ? { matchDate: srcDate } : {}),
+          markOff: true,
+          reschedule: true,
+          ...(newDate ? { newDate } : {}),
+          ...(shift ? { sourceShift: shift } : {}),
+          ...(newRoom || room ? { newRoom: newRoom || room } : {}),
+          ...(note ? { note } : {}),
+        },
+      };
+    }
+
     const rawRelativeWeek = cleanStr(rawArgs.relativeWeek ?? item.relativeWeek).toLowerCase();
     const clauses = splitRescheduleClauses(rawCommand);
     const destClauseText = clauses.hasConnector
@@ -1480,8 +1760,7 @@ export function normalizeSingleActionItem(
     const hasReschedulePayload =
       rescheduleFlag ||
       Boolean(newDate || targetWeekday !== undefined || rawRelativeWeek || rawArgs.sameWeek === true) ||
-      hasRescheduleLanguage ||
-      (status === 'off' && Boolean(newRoom));
+      hasRescheduleLanguage;
 
     const sourceInfo =
       hasReschedulePayload && rawCommand
@@ -1490,7 +1769,7 @@ export function normalizeSingleActionItem(
     const sourceShift = sourceInfo.sourceShift;
 
     if (hasReschedulePayload && sourceInfo.date) {
-      const baseSrc = matchDate || (status === 'off' ? date : undefined);
+      const baseSrc = matchDate;
       const matchDow = baseSrc ? new Date(`${baseSrc}T12:00:00Z`).getUTCDay() : undefined;
       const srcClauseDow = parseTargetWeekday(clauses.sourceClause);
       if (
@@ -1537,9 +1816,9 @@ export function normalizeSingleActionItem(
       }
     }
 
-    if (hasReschedulePayload && (rescheduleFlag || Boolean(newDate || targetWeekday !== undefined || relativeWeek) || (status === 'off' && Boolean(newRoom)))) {
-      const sourceMatch = matchDate || (status === 'off' ? date : undefined);
-      let resolvedDestDate = newDate || (matchDate && status !== 'off' ? date : undefined);
+    if (hasReschedulePayload && (rescheduleFlag || Boolean(newDate || targetWeekday !== undefined || relativeWeek))) {
+      const sourceMatch = matchDate;
+      let resolvedDestDate = newDate || (matchDate ? date : undefined);
       if (relativeWeek === 'next') {
         sameWeek = false;
         if (targetWeekday !== undefined) {
@@ -1565,7 +1844,7 @@ export function normalizeSingleActionItem(
         ...(courseName ? { courseName } : {}),
         ...(classCode ? { classCode } : {}),
         ...(sourceMatch ? { matchDate: sourceMatch } : {}),
-        markOff: status === 'off' || Boolean(rawArgs.markOff),
+        markOff: false,
         reschedule: true,
         ...(resolvedDestDate ? { newDate: resolvedDestDate } : {}),
         ...(targetWeekday !== undefined ? { targetWeekday } : {}),
@@ -2048,10 +2327,10 @@ export function buildGeminiCommandSystemInstruction(
     '- **Trường dạy**: `add_school` (name, shortName?, address?), `update_school` (targetId/targetName, name?, shortName?, address?), `delete_school` (targetId/targetName). Không yêu cầu môn học/lớp học khi thêm/sửa/xóa trường.',
     '- **Môn học**: `add_subject` (BẮT BUỘC điền đủ 3 trường trong `subject`: `name` [tên môn học], `code` [mã môn học viết hoa, ví dụ "LTW", "CSDL" — nếu người dùng nói rõ mã như "mã LTW" phải giữ đúng `"LTW"`, nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn], và `totalPeriods` [số tiết, mặc định 45 nếu không nêu]), `update_subject` (targetId/targetName, name?, code?, totalPeriods? — VÍ DỤ: khi người dùng nói "thêm mã môn TKMH cho môn thiết kế illustrator", "đặt mã môn...", "sửa mã môn...", BẮT BUỘC trả về action `update_subject` với `targetId` khớp môn đó trong ngữ cảnh, `targetName`, và `code: "TKMH"` viết hoa; giữ nguyên `name` và `totalPeriods` cũ nếu người dùng không đổi, tuyệt đối không trả `totalPeriods: 0`), `delete_subject` (targetId/targetName).',
     '- **Lớp học**: `add_class` (subjectName, subjectCode?, className, schoolName?, scheduleType?, totalPeriods?, startDate?, dayOfWeek?, weekdays?, schedules?, shift?, startPeriod?, endPeriod?, room? — QUY TẮC BẮT BUỘC: (1) Nếu câu lệnh có nhiều thứ học trong tuần hoặc dùng viết tắt `"t2"`, `"t3"`, `"t4"`, `"t5"`, `"t6"`, `"t7"`, `"cn"` (ví dụ `"vào sáng t4 t6"`, `"t2, t4, t6"`, `"thứ 3 và thứ 5"`), BẮT BUỘC bóc tách ĐẦY ĐỦ tất cả các thứ vào `weekdays` và `schedules` với quy ước `1=Thứ 2(t2), 2=Thứ 3(t3), 3=Thứ 4(t4), 4=Thứ 5(t5), 5=Thứ 6(t6), 6=Thứ 7(t7), 0=Chủ nhật(cn)`, tuyệt đối không bỏ sót khi có 2–3 thứ! VD `"tạo lớp 26ĐH học môn xử lý âm thanh học vào sáng t4 t6 từ ngày 15/2"` -> `weekdays: [3, 5]`, `schedules: [{ dayOfWeek: 3, shift: "morning" }, { dayOfWeek: 5, shift: "morning" }]`, `shift: "morning"`; (2) Nếu `startDate` người dùng chỉ ghi `"DD/MM"` không có năm như `"từ ngày 15/2"` mà ngày đó trong năm hiện tại đã qua so với ngày hôm nay, BẮT BUỘC cộng sang năm sau, VD hôm nay `' + todayIso + '` + `"15/2"` -> `startDate: "' + (Number(todayIso.slice(0, 4)) + 1) + '-02-15"`, tuyệt đối không trả về ngày hôm nay), `update_class` (targetId/targetClassCode/targetClassName và các trường cần sửa như room, className, totalPeriods, schedule...), `delete_class` (targetId/targetClassCode/targetClassName).',
-    '- **Cập nhật trạng thái buổi dạy (`mark_session_status`)**: QUY TẮC BẮT BUỘC: Khi câu lệnh chứa các từ khóa `"đánh dấu ... đã dạy"`, `"chuyển ... sang đã dạy"`, `"báo đã dạy"`, `"đã hoàn thành"`, `"chưa dạy"`, `"nghỉ dạy"` (và KHÔNG có từ `"dời"`, `"đổi sang ngày"`, `"chuyển sang ngày"`, `"dạy bù"`), BẮT BUỘC phân loại là `intent: "mark_session_status"`, TUYỆT ĐỐI KHÔNG gọi `reschedule_session`. Trả về `session: { targetId?, courseName?, classCode?, date: "YYYY-MM-DD", shift: "morning"|"afternoon"|"evening", status: "taught"|"untaught"|"off" }`. Ví dụ với hôm nay `' +
+    '- **Cập nhật trạng thái buổi dạy (`mark_session_status`)**: QUY TẮC BẮT BUỘC: Khi câu lệnh chứa các từ khóa `"đánh dấu ... đã dạy"`, `"chuyển ... sang đã dạy"`, `"báo đã dạy"`, `"đã hoàn thành"`, `"chưa dạy"` (và KHÔNG có từ `"dời"`, `"đổi sang ngày"`, `"chuyển sang ngày"`, `"dạy bù"`), BẮT BUỘC phân loại là `intent: "mark_session_status"`, TUYỆT ĐỐI KHÔNG gọi `reschedule_session`. Trả về `session: { targetId?, courseName?, classCode?, date: "YYYY-MM-DD", shift: "morning"|"afternoon"|"evening", status: "taught"|"untaught" }`. Ví dụ với hôm nay `' +
       todayIso +
-      '` (Thứ 6 `2026-12-18`): `"đánh dấu lịch sáng thứ 5 tuần này là đã dạy"` → `intent: "mark_session_status"`, `session: { date: "2026-12-17", shift: "morning", status: "taught" }` (tìm đúng buổi Thứ 5 Ca Sáng tiết 1–5, KHÔNG dời lịch buổi Thứ 6 sang Thứ 5).',
-    '- **Buổi dạy (Thêm / Dời lịch / Sửa / Xóa)**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `reschedule_session` (CHỈ DÙNG KHI người dùng yêu cầu **nghỉ dạy và dời lịch / dạy bù** HOẶC **dời buổi dạy sang ngày/thứ/phòng/tiết mới**: ví dụ 1 `"đánh dấu nghỉ buổi dạy ngày 21/12/2026 môn Lập trình web và dời lịch"` hoặc `"cho lớp 25ĐH7B nghỉ thứ 2 tới, dời sang buổi sau"` → trả `intent: "reschedule_session"`, `session: { targetId?, courseName?, classCode?, matchDate: "2026-12-21", markOff: true, reschedule: true }` [để `newDate: null` nếu tự dời buổi kế tiếp, hoặc điền `newDate`/`newRoom` nếu có]; ví dụ 2 `"dời buổi dạy ngày 21/12/2026 sang ngày 24/12/2026 phòng B102"` → trả `intent: "reschedule_session"`, `session: { targetId?, matchDate: "2026-12-21", newDate: "2026-12-24", newRoom: "B102", markOff: false, reschedule: true }`). QUY TẮC TÁCH 2 VẾ NGUỒN / ĐÍCH: (1) Vế nguồn (trước `"sang"` / `"qua"` / `"đến"`) xác định `matchDate` theo ngày hôm nay (`"thứ 7"` / `"thứ 7 tuần này"` → Thứ 7 tuần hiện tại; `"thứ 7 tuần sau"` / `"thứ 7 tuần tới"` → Thứ 2 tuần sau + 5). (2) Vế đích (sau `"sang"` / `"qua"` / `"đến"`) luôn tính `newDate` theo **tuần chứa `matchDate`**: (a) Nếu vế đích có `"tuần đó"` / `"cùng tuần"` / `"tuần này"`: lấy Thứ 2 đầu tuần chứa `matchDate` + offset thứ (`1=Thứ 2..6=Thứ 7, 0=Chủ nhật`) + `sameWeek: true`, `relativeWeek: "same"` (vd `"đổi lịch dạy chiều thứ 7 ngày 2/1/2027 sang thứ 3 của tuần đó"` -> `matchDate: "2027-01-02"`, `newDate: "2026-12-29"`, `targetWeekday: 2`, `sameWeek: true`). (b) Nếu vế đích có `"tuần kế tiếp"` / `"tuần sau"` / `"tuần tới"`: TUYỆT ĐỐI KHÔNG đặt `sameWeek: true`! BẮT BUỘC lấy Thứ 2 đầu tuần chứa `matchDate` + 7 ngày + offset thứ + `relativeWeek: "next"`, `sameWeek: false`, `targetWeekday`. Ví dụ hôm nay `2026-12-18`: `"Dời lịch chiều thứ 7 sang thứ 3 tuần sau"` -> `matchDate: "2026-12-19"`, `newDate: "2026-12-22"`; `"đổi lịch chiều thứ 7 tuần sau sang thứ 3 tuần kế tiếp"` -> vế nguồn Thứ 7 tuần sau là `matchDate: "2026-12-26"` (tuần `2026-12-21..2026-12-27`), vế đích Thứ 3 tuần kế tiếp là `2026-12-28` + 1 = `newDate: "2026-12-29"`, `targetWeekday: 2`, `relativeWeek: "next"`, `sameWeek: false`. `update_session` (chỉ sửa phòng, giờ/tiết hoặc ghi chú đơn lẻ khi KHÔNG dời lịch), `delete_session` (targetId/classCode/courseName/date/startPeriod/room — ví dụ "xóa buổi dạy bù ngày mai phòng B102" truyền date ngày mai + room: "B102").',
+      '` (Thứ 6 `2026-12-18`): `"đánh dấu lịch sáng thứ 5 tuần này là đã dạy"` → `intent: "mark_session_status"`, `session: { date: "2026-12-17", shift: "morning", status: "taught" }` (tìm đúng buổi Thứ 5 Ca Sáng tiết 1–5, KHÔNG dời lịch buổi Thứ 6 sang Thứ 5). Riêng `"nghỉ không dạy bù"` / `"hủy luôn buổi này"` (khi người dùng từ chối dạy bù rõ ràng) mới đặt `mark_session_status` với `status: "off"` (`reschedule: false`).',
+    '- **Buổi dạy (Thêm / Nghỉ dạy & Dời lịch / Sửa / Xóa)**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `reschedule_session`: MẶC ĐỊNH KHI NGƯỜI DÙNG NÓI `"cho nghỉ..."`, `"báo nghỉ..."`, `"nghỉ dạy..."` (dù KHÔNG nhắc chữ `"dời lịch"`, ví dụ `"cho nghỉ buổi chiều thứ 7"`, `"báo nghỉ lớp T12-GDMN ngày 19/12"`, `"cho nghỉ buổi sáng thứ 5 tuần này"`), BẮT BUỘC trả `intent: "reschedule_session"` với `markOff: true`, `reschedule: true` (`newDate: null` để hệ thống tự động xếp buổi dạy bù kế tiếp khớp thứ/ca/phòng của lớp, chỉ đặt `reschedule = false` / `mark_session_status` `status: "off"` khi người dùng nói rõ `"nghỉ không dạy bù"` hoặc `"hủy luôn buổi này"`). Ví dụ 1 `"cho nghỉ buổi sáng thứ 5 tuần này"` hoặc `"đánh dấu nghỉ buổi dạy ngày 21/12/2026 môn Lập trình web và dời lịch"` → `intent: "reschedule_session"`, `session: { targetId?, courseName?, classCode?, matchDate: "...", markOff: true, reschedule: true }`; ví dụ 2 `"dời buổi dạy ngày 21/12/2026 sang ngày 24/12/2026 phòng B102"` → trả `intent: "reschedule_session"`, `session: { targetId?, matchDate: "2026-12-21", newDate: "2026-12-24", newRoom: "B102", markOff: false, reschedule: true }`. QUY TẮC TÁCH 2 VẾ NGUỒN / ĐÍCH: (1) Vế nguồn (trước `"sang"` / `"qua"` / `"đến"`) xác định `matchDate` theo ngày hôm nay (`"thứ 7"` / `"thứ 7 tuần này"` → Thứ 7 tuần hiện tại; `"thứ 7 tuần sau"` / `"thứ 7 tuần tới"` → Thứ 2 tuần sau + 5). (2) Vế đích (sau `"sang"` / `"qua"` / `"đến"`) luôn tính `newDate` theo **tuần chứa `matchDate`**: (a) Nếu vế đích có `"tuần đó"` / `"cùng tuần"` / `"tuần này"`: lấy Thứ 2 đầu tuần chứa `matchDate` + offset thứ (`1=Thứ 2..6=Thứ 7, 0=Chủ nhật`) + `sameWeek: true`, `relativeWeek: "same"` (vd `"đổi lịch dạy chiều thứ 7 ngày 2/1/2027 sang thứ 3 của tuần đó"` -> `matchDate: "2027-01-02"`, `newDate: "2026-12-29"`, `targetWeekday: 2`, `sameWeek: true`). (b) Nếu vế đích có `"tuần kế tiếp"` / `"tuần sau"` / `"tuần tới"`: TUYỆT ĐỐI KHÔNG đặt `sameWeek: true`! BẮT BUỘC lấy Thứ 2 đầu tuần chứa `matchDate` + 7 ngày + offset thứ + `relativeWeek: "next"`, `sameWeek: false`, `targetWeekday`. Ví dụ hôm nay `2026-12-18`: `"Dời lịch chiều thứ 7 sang thứ 3 tuần sau"` -> `matchDate: "2026-12-19"`, `newDate: "2026-12-22"`; `"đổi lịch chiều thứ 7 tuần sau sang thứ 3 tuần kế tiếp"` -> vế nguồn Thứ 7 tuần sau là `matchDate: "2026-12-26"` (tuần `2026-12-21..2026-12-27`), vế đích Thứ 3 tuần kế tiếp là `2026-12-28` + 1 = `newDate: "2026-12-29"`, `targetWeekday: 2`, `relativeWeek: "next"`, `sameWeek: false`. `update_session` (chỉ sửa phòng, giờ/tiết hoặc ghi chú đơn lẻ khi KHÔNG dời lịch), `delete_session` (targetId/classCode/courseName/date/startPeriod/room — ví dụ "xóa buổi dạy bù ngày mai phòng B102" truyền date ngày mai + room: "B102").',
     '- Hệ thống tiết chuẩn: Sáng = tiết 1-5 (`morning`), Chiều = tiết 6-10 (`afternoon`), Tối = tiết 11-14 (`evening`). Thứ trong tuần: 1=Thứ 2..6=Thứ 7, 0=Chủ nhật.',
     '',
     '### 2. Nhóm Điều hướng & Thao tác giao diện (`navigate_tab`):',

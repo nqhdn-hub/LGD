@@ -43,11 +43,13 @@ import {
 import {
   buildGeminiCommandSystemInstruction,
   describeSingleActionPreview,
+  detectAutoOffRescheduleCommand,
   detectSessionStatusCommand,
   extractNextWeekDestinationWeekday,
   extractWeekdaysFromCommand,
   GEMINI_FALLBACK_MODELS,
   GEMINI_RETRY_DELAYS_MS,
+  hasExplicitNoMakeupClause,
   normalizeParsedActions,
   parseCommandWithGeminiRest,
   resolveSourceClauseInfo,
@@ -3094,7 +3096,9 @@ test('Case 41: "đánh dấu lịch sáng thứ 5 tuần này là đã dạy" (t
   assert.equal(detectSessionStatusCommand('báo đã dạy sáng thứ 5', todayDec18)?.status, 'taught');
   assert.equal(detectSessionStatusCommand('đã hoàn thành buổi sáng thứ 5', todayDec18)?.status, 'taught');
   assert.equal(detectSessionStatusCommand('đánh dấu sáng thứ 5 chưa dạy', todayDec18)?.status, 'untaught');
-  assert.equal(detectSessionStatusCommand('nghỉ dạy sáng thứ 5', todayDec18)?.status, 'off');
+  assert.equal(detectSessionStatusCommand('nghỉ dạy sáng thứ 5 không dạy bù', todayDec18)?.status, 'off');
+  assert.equal(detectSessionStatusCommand('hủy luôn buổi sáng thứ 5', todayDec18)?.status, 'off');
+  assert.equal(detectSessionStatusCommand('nghỉ dạy sáng thứ 5', todayDec18), null);
 
   // Commands containing "dời", "đổi sang ngày", "chuyển sang ngày" must NOT become mark_session_status
   assert.equal(
@@ -3184,6 +3188,235 @@ test('Case 41: "đánh dấu lịch sáng thứ 5 tuần này là đã dạy" (t
   assert.match(appSrc, /const handleUpdateSessionStatus = useCallback/);
   assert.match(appSrc, /onUpdateSessionStatus=\{handleUpdateSessionStatus\}/);
 });
+
+test('Case 42: AI Bot off-marking defaults to autoReschedule = true and skips conflicted makeup dates unless user explicitly cancels makeup', () => {
+  const todayDec18 = '2026-12-18'; // Friday
+
+  // 1. Pre-processor detects default auto-reschedule for all common off phrasings
+  assert.deepEqual(
+    detectAutoOffRescheduleCommand('cho nghỉ buổi sáng thứ 5 tuần này', todayDec18),
+    {
+      date: '2026-12-17',
+      sourceShift: 'morning',
+      markOff: true,
+      reschedule: true,
+    }
+  );
+  assert.deepEqual(
+    detectAutoOffRescheduleCommand('cho nghỉ buổi chiều thứ 7', todayDec18),
+    {
+      date: '2026-12-19',
+      sourceShift: 'afternoon',
+      markOff: true,
+      reschedule: true,
+    }
+  );
+  assert.deepEqual(
+    detectAutoOffRescheduleCommand('báo nghỉ lớp T12-GDMN ngày 19/12', todayDec18),
+    {
+      date: '2026-12-19',
+      sourceShift: undefined,
+      classCode: 'T12-GDMN',
+      markOff: true,
+      reschedule: true,
+    }
+  );
+
+  // 2. Explicit opt-out phrases disable auto-reschedule and stay status-only ('off')
+  for (const noMakeupCmd of [
+    'cho nghỉ buổi sáng thứ 5 tuần này không dạy bù',
+    'nghỉ không dạy bù buổi sáng thứ 5',
+    'hủy luôn buổi sáng thứ 5',
+  ]) {
+    assert.equal(hasExplicitNoMakeupClause(noMakeupCmd), true);
+    assert.equal(detectAutoOffRescheduleCommand(noMakeupCmd, todayDec18), null);
+    const statusParsed = normalizeParsedActions(
+      {
+        actions: [
+          {
+            intent: 'reschedule_session',
+            session: { matchDate: '2026-12-17', markOff: true, reschedule: false },
+          },
+        ],
+      },
+      todayDec18,
+      undefined,
+      noMakeupCmd
+    );
+    assert.equal(statusParsed.length, 1);
+    assert.equal(statusParsed[0].type, 'mark_session_status');
+    assert.equal(statusParsed[0].args.status, 'off');
+  }
+
+  // 3. Even if Gemini returns update_session / mark_session_status / reschedule_session(reschedule: false) / unknown,
+  //    normalization forces reschedule_session with markOff: true, reschedule: true & no hallucinated newDate
+  const cmdThuMorningOff = 'cho nghỉ buổi sáng thứ 5 tuần này';
+  for (const rawPayload of [
+    {
+      intent: 'mark_session_status',
+      session: { date: '2026-12-18', shift: 'morning', status: 'off', classCode: '26ĐH1A-TKMH' },
+    },
+    {
+      intent: 'update_session',
+      session: { date: '2026-12-17', shift: 'morning', status: 'off' },
+    },
+    {
+      intent: 'reschedule_session',
+      session: {
+        matchDate: '2026-12-17',
+        markOff: true,
+        reschedule: false,
+        newDate: '2026-12-20',
+      },
+    },
+    { intent: 'unknown' },
+  ]) {
+    const normalized = normalizeParsedActions(
+      { actions: [rawPayload] },
+      todayDec18,
+      undefined,
+      cmdThuMorningOff
+    );
+    assert.equal(normalized.length, 1);
+    assert.equal(normalized[0].type, 'reschedule_session');
+    assert.equal(normalized[0].args.markOff, true);
+    assert.equal(normalized[0].args.reschedule, true);
+    assert.equal(normalized[0].args.matchDate, '2026-12-17');
+    assert.equal(normalized[0].args.sourceShift, 'morning');
+    assert.equal(normalized[0].args.newDate, undefined);
+    assert.equal(normalized[0].args.classCode, undefined);
+  }
+
+  // 4. End-to-end auto-makeup calculation: Thursday 2026-12-17 -> off, auto-makeup added next week (2026-12-24)
+  const courseThuMorning: Course = {
+    id: 'crs_thu_morn',
+    schoolId: 'sch_cd_dn',
+    name: 'Thiết kế đồ họa',
+    className: '26ĐH1A',
+    classCode: '26ĐH1A-TKDH',
+    academicYear: '2026-2027',
+    semester: 'hk1',
+    scheduleType: 'fixed',
+    totalPeriods: 10,
+    startDate: '2026-12-10',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    weeklySlots: [
+      {
+        id: 'slot_thu_morn',
+        dayOfWeek: 4, // Thursday
+        shift: 'morning',
+        startPeriod: 1,
+        endPeriod: 5,
+        periodCount: 5,
+        startTime: '07:00',
+        endTime: '11:15',
+        room: 'B302',
+      },
+    ],
+  };
+
+  const baseSessions = generateSessions(
+    courseThuMorning,
+    courseThuMorning.startDate,
+    courseThuMorning.totalPeriods,
+    courseThuMorning.weeklySlots
+  );
+  assert.deepEqual(
+    baseSessions.map((s) => s.date),
+    ['2026-12-10', '2026-12-17']
+  );
+
+  const offAction = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'update_session',
+          session: { date: '2026-12-17', shift: 'morning', status: 'off' },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    cmdThuMorningOff
+  )[0];
+  assert.equal(offAction.type, 'reschedule_session');
+
+  const preview = computeRescheduleSessionPreview(
+    offAction.args,
+    [courseThuMorning],
+    baseSessions,
+    todayDec18
+  );
+  assert.equal(preview.target?.id, baseSessions[1].id);
+  assert.equal(preview.target?.date, '2026-12-17');
+  assert.equal(preview.markOff, true);
+  assert.equal(preview.isAutoMakeup, true);
+  assert.equal(preview.resultingSession?.date, '2026-12-24');
+  assert.equal(preview.resultingSession?.shift, 'morning');
+  assert.equal(preview.resultingSession?.startPeriod, 1);
+  assert.equal(preview.resultingSession?.endPeriod, 5);
+  assert.equal(preview.resultingSession?.room, 'B302');
+
+  const execRes = markSessionOffWithReschedule({
+    courses: [courseThuMorning],
+    sessions: baseSessions,
+    sessionId: preview.target!.id,
+    mode: 'off_and_makeup',
+    customMakeup: preview.customMakeup,
+    checkConflicts: true,
+  });
+  assert.equal(execRes.ok, true);
+  assert.equal(execRes.targetAfter?.status, 'off');
+  assert.equal(execRes.targetAfter?.sessionNumber, undefined);
+  assert.equal(execRes.resultingSession?.date, '2026-12-24');
+  assert.equal(execRes.resultingSession?.isMakeup, true);
+  assert.equal(execRes.resultingSession?.makeupForSessionId, preview.target!.id);
+
+  // 5. Conflict skipping: if 2026-12-24 morning is occupied by another class, auto-makeup advances to 2026-12-31
+  const blockerDec24: TeachingSession = {
+    id: 'ses_blocker_dec24',
+    courseId: 'crs_other',
+    schoolId: 'sch_cd_dn',
+    scheduleType: 'fixed',
+    courseName: 'Môn khác',
+    classCode: '26KH-MK',
+    date: '2026-12-24',
+    room: 'A105',
+    shift: 'morning',
+    startPeriod: 1,
+    endPeriod: 5,
+    periodCount: 5,
+    startTime: '07:00',
+    endTime: '11:15',
+    status: 'scheduled',
+    isStandalone: false,
+  };
+  const conflictSkipRes = markSessionOffWithReschedule({
+    courses: [courseThuMorning],
+    sessions: [...baseSessions, blockerDec24],
+    sessionId: preview.target!.id,
+    mode: 'off_and_makeup',
+    checkConflicts: true,
+  });
+  assert.equal(conflictSkipRes.ok, true);
+  assert.equal(conflictSkipRes.resultingSession?.date, '2026-12-31');
+  assert.equal(conflictSkipRes.conflicts.length, 0);
+
+  // 6. Verify confirmation card copy & atomic persistence + Cloud Sync wiring
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /Nghỉ dạy · Buổi dạy/);
+  assert.match(aiSheetSrc, /Buổi nghỉ:/);
+  assert.match(aiSheetSrc, /→[\s\S]{0,150}Nghỉ dạy \(off\)/);
+  assert.match(aiSheetSrc, /Lịch bù dự kiến:/);
+  assert.match(aiSheetSrc, /Tự động xếp bù vào/);
+
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(
+    appSrc,
+    /const commitMarkOffWithMakeup = useCallback[\s\S]*markSessionOffWithReschedule[\s\S]*applyAtomicStateMutation\([\s\S]*,\s*true\s*\)/
+  );
+});
+
 
 
 

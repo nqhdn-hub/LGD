@@ -1014,29 +1014,17 @@ export function computeRescheduleSessionPreview(
 ): RescheduleSessionPreview {
   const activeFirst = sessions.filter((s) => s.status !== 'off');
   const lookupPool = activeFirst.length > 0 ? activeFirst : sessions;
+  const lookupOpts = {
+    targetId: args.targetId,
+    courseName: args.courseName,
+    classCode: args.classCode,
+    date: args.matchDate,
+    sourceShift: args.sourceShift,
+    strictShift: Boolean(args.sourceShift),
+  };
   const target =
-    resolveTargetSession(
-      lookupPool,
-      {
-        targetId: args.targetId,
-        courseName: args.courseName,
-        classCode: args.classCode,
-        date: args.matchDate,
-        sourceShift: args.sourceShift,
-      },
-      todayISO
-    ) ??
-    resolveTargetSession(
-      sessions,
-      {
-        targetId: args.targetId,
-        courseName: args.courseName,
-        classCode: args.classCode,
-        date: args.matchDate,
-        sourceShift: args.sourceShift,
-      },
-      todayISO
-    );
+    resolveTargetSession(lookupPool, lookupOpts, todayISO) ??
+    resolveTargetSession(sessions, lookupOpts, todayISO);
 
   if (!target) {
     return {
@@ -1740,6 +1728,7 @@ export function findMissingDeleteActionMessage(
       classCode: action.args.classCode,
       date: action.args.matchDate,
       sourceShift: action.args.sourceShift,
+      strictShift: Boolean(action.args.sourceShift),
     };
     const target =
       resolveTargetSession(lookupPool, lookupOpts, todayISO) ??

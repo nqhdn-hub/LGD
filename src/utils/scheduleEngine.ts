@@ -310,18 +310,46 @@ export function getProjectedAutoMakeup(
   if (!target) return null;
 
   let latestDate = target.date;
-  if (course) {
-    const courseDates = allSessions
-      .filter((s) => s.courseId === course.id)
-      .map((s) => s.date)
-      .sort();
-    if (courseDates.length > 0) latestDate = courseDates[courseDates.length - 1];
+  const siblingDates = allSessions
+    .filter((s) =>
+      course
+        ? s.courseId === course.id
+        : target.courseId
+        ? s.courseId === target.courseId
+        : Boolean(target.classCode) && s.classCode === target.classCode
+    )
+    .map((s) => s.date)
+    .sort();
+  if (siblingDates.length > 0) {
+    latestDate = siblingDates[siblingDates.length - 1];
   }
 
-  const next = findNextSlotAfterDate(latestDate, course?.weeklySlots ?? []);
+  const slots = course?.weeklySlots ?? [];
+  let cursor = latestDate;
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const next = findNextSlotAfterDate(cursor, slots);
+    const candidateRoom = (next.room || target.room).trim();
+    const probe: TeachingSession = {
+      ...target,
+      id: '__makeup_probe__',
+      date: next.date,
+      room: candidateRoom,
+      status: 'scheduled',
+    };
+    const conflicts = detectConflicts([probe], allSessions, new Set([sessionId]));
+    if (conflicts.length === 0) {
+      return {
+        date: next.date,
+        room: candidateRoom,
+      };
+    }
+    cursor = next.date;
+  }
+
+  const fallback = findNextSlotAfterDate(latestDate, slots);
   return {
-    date: next.date,
-    room: next.room || target.room,
+    date: fallback.date,
+    room: (fallback.room || target.room).trim(),
   };
 }
 

@@ -3473,7 +3473,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
                     <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     {rescheduleSessionPreview.markOff
-                      ? 'Nghỉ dạy & Dời lịch · Buổi dạy'
+                      ? 'Nghỉ dạy · Buổi dạy'
                       : 'Dời lịch · Buổi dạy'}
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -3513,53 +3513,50 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                     {rescheduleSessionPreview.markOff ? (
                       <>
                         <div className="rounded-lg border border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/80 dark:bg-[#3A3A3C]/50 px-2.5 py-2 space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold text-slate-600 dark:text-[#A1A1AA]">
-                              Buổi báo nghỉ:
+                          <div className="font-medium tabular-nums text-slate-800 dark:text-[#F4F4F5]">
+                            <span className="font-semibold text-slate-600 dark:text-[#A1A1AA]">
+                              Buổi nghỉ:{' '}
                             </span>
-                            <span className="rounded bg-rose-100 dark:bg-rose-950/60 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                              Đánh dấu Nghỉ (off)
+                            {getDayLabel(getDayOfWeek(rescheduleSessionPreview.target.date))},{' '}
+                            {formatDateVi(rescheduleSessionPreview.target.date)} →{' '}
+                            <span className="font-bold text-rose-700 dark:text-rose-300">
+                              Nghỉ dạy (off)
                             </span>
                           </div>
-                          <div className="font-medium tabular-nums text-slate-800 dark:text-[#F4F4F5]">
-                            {getDayLabel(getDayOfWeek(rescheduleSessionPreview.target.date))},{' '}
-                            {formatDateVi(rescheduleSessionPreview.target.date)} ·{' '}
+                          <div className="text-[11px] tabular-nums text-slate-600 dark:text-[#A1A1AA]">
                             {SHIFT_MAP[rescheduleSessionPreview.target.shift].label} ·{' '}
                             {formatPeriodLabel(
                               rescheduleSessionPreview.target.startPeriod,
                               rescheduleSessionPreview.target.endPeriod
                             )}
                             {rescheduleSessionPreview.target.room
-                              ? ` · P.${rescheduleSessionPreview.target.room}`
+                              ? ` · Phòng ${rescheduleSessionPreview.target.room}`
                               : ''}
                           </div>
                         </div>
 
                         {rescheduleSessionPreview.resultingSession && (
                           <div className="rounded-lg border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-2.5 py-2 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                                Buổi dạy bù dự kiến:
+                            <div className="font-semibold tabular-nums text-emerald-900 dark:text-emerald-100 leading-snug">
+                              <span className="text-emerald-800 dark:text-emerald-300">
+                                Lịch bù dự kiến:{' '}
                               </span>
-                              <span className="rounded bg-emerald-100 dark:bg-emerald-900/50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">
-                                {rescheduleSessionPreview.isAutoMakeup
-                                  ? 'Tự động xếp buổi sau'
-                                  : 'Theo ngày chỉ định'}
-                              </span>
-                            </div>
-                            <div className="font-semibold tabular-nums text-emerald-900 dark:text-emerald-100">
+                              {rescheduleSessionPreview.isAutoMakeup
+                                ? 'Tự động xếp bù vào '
+                                : 'Xếp bù vào '}
                               {getDayLabel(
                                 getDayOfWeek(rescheduleSessionPreview.resultingSession.date)
                               )}
-                              , {formatDateVi(rescheduleSessionPreview.resultingSession.date)} ·{' '}
-                              {SHIFT_MAP[rescheduleSessionPreview.resultingSession.shift].label} ·{' '}
+                              , {formatDateVi(rescheduleSessionPreview.resultingSession.date)} (
+                              {SHIFT_MAP[rescheduleSessionPreview.resultingSession.shift].label},{' '}
                               {formatPeriodLabel(
                                 rescheduleSessionPreview.resultingSession.startPeriod,
                                 rescheduleSessionPreview.resultingSession.endPeriod
                               )}
                               {rescheduleSessionPreview.resultingSession.room
-                                ? ` · P.${rescheduleSessionPreview.resultingSession.room}`
+                                ? `, Phòng ${rescheduleSessionPreview.resultingSession.room}`
                                 : ''}
+                              )
                             </div>
                           </div>
                         )}
