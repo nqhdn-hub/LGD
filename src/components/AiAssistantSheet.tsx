@@ -6,6 +6,7 @@ import {
   BookOpen,
   Building2,
   CalendarCog,
+  CalendarDays,
   CalendarPlus,
   Check,
   GraduationCap,
@@ -31,37 +32,52 @@ import type {
 } from '../types/ai';
 import type {
   Course,
-  ScheduleType,
   School,
   SessionStatus,
-  ShiftType,
   Subject,
   TeachingSession,
   WeeklySlot,
 } from '../types/schedule';
 import {
+  getCourseAcademicTerm,
   getCurrentAcademicYear,
   getSemesterLabel,
   inferAcademicTerm,
+  parseAcademicYearInput,
 } from '../utils/academic';
 import { getDayOfWeek, getTodayISO } from '../utils/date';
 import {
   formatPeriodLabel,
   getDayLabel,
-  getPeriodRangeDetails,
   SCHOOL_COLOR_PALETTE,
   SHIFT_MAP,
 } from '../utils/periods';
 import { createId } from '../utils/scheduleEngine';
 import {
   composeClassCode,
-  DEFAULT_SUBJECT_PERIODS,
   formatClassName,
   formatSubjectCode,
   formatSubjectName,
   normalizeSubjectKey,
-  suggestSubjectCode,
 } from '../utils/subjects';
+import {
+  buildCompactSessionsContext,
+  buildScheduleDateNavigationReply,
+  computeAddClassPreview,
+  computeAddSessionPreview,
+  computeAddSubjectDraft,
+  computeDeleteSessionPreview,
+  computeUpdateClassPreview,
+  computeUpdateSessionPreview,
+  computeUpdateSubjectDraft,
+  formatDateVi,
+  formatStatusLabel,
+  matchSchoolByName,
+  normalizeTextKey,
+  resolveTargetCourse,
+  resolveTargetSchool,
+  resolveTargetSubject,
+} from '../utils/aiHelpers';
 import { BottomSheet } from './BottomSheet';
 
 interface SpeechRecognitionAlternativeLike {
@@ -111,6 +127,10 @@ interface ChatEntry {
   text: string;
   isError?: boolean;
   retryCommand?: string;
+  actionNav?: {
+    label: string;
+    nav: AiNavigateTabArgs;
+  };
 }
 
 interface AiAssistantSheetProps {
@@ -123,6 +143,8 @@ interface AiAssistantSheetProps {
   courses: Course[];
   sessions: TeachingSession[];
   availableAcademicYears: string[];
+  onAddAcademicYear: (year: string) => boolean;
+  onDeleteAcademicYear?: (year: string) => void;
   onCreateSchool: (name: string, color: string) => School | null;
   onUpdateSchool: (id: string, name: string, color: string) => boolean;
   onDeleteSchool: (id: string) => boolean;
@@ -144,7 +166,7 @@ interface AiAssistantSheetProps {
   onCreateStandalone: (session: TeachingSession) => boolean;
   onUpdateSession: (updated: TeachingSession, rebalanceCourse: boolean) => boolean;
   onDeleteSession: (sessionId: string) => void;
-  onNavigateAction: (nav: AiNavigateTabArgs) => void;
+  onNavigateAction: (nav: AiNavigateTabArgs, options?: { keepOpen?: boolean }) => void;
   onJumpToApiKeySettings: () => void;
   onJumpToSchoolSettings: () => void;
   onRefreshApiKey?: () => Promise<string | null>;
@@ -158,272 +180,7 @@ const EXAMPLE_PROMPTS = [
   'Chuyển sang tab thống kê, lọc theo năm học',
 ];
 
-function normalizeTextKey(val?: string): string {
-  return (val ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi');
-}
 
-function formatDateVi(iso?: string): string {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '—';
-  const [y, m, d] = iso.split('-');
-  return `${d}/${m}/${y}`;
-}
-
-function formatStatusLabel(status?: SessionStatus): string {
-  if (status === 'completed') return 'Đã dạy';
-  if (status === 'off') return 'Báo nghỉ';
-  return 'Chưa dạy';
-}
-
-function matchSchoolByName(schools: School[], name?: string): School | undefined {
-  if (schools.length === 0) return undefined;
-  const clean = normalizeTextKey(name);
-  if (!clean) return schools[0];
-  return (
-    schools.find((s) => normalizeTextKey(s.name) === clean) ||
-    schools.find(
-      (s) =>
-        normalizeTextKey(s.name).includes(clean) ||
-        clean.includes(normalizeTextKey(s.name))
-    ) ||
-    schools[0]
-  );
-}
-
-function resolveTargetSchool(
-  schools: School[],
-  targetId?: string,
-  targetName?: string
-): School | undefined {
-  if (targetId) {
-    const byId = schools.find((s) => s.id === targetId);
-    if (byId) return byId;
-  }
-  const clean = normalizeTextKey(targetName);
-  if (!clean) return undefined;
-  return (
-    schools.find((s) => normalizeTextKey(s.name) === clean) ||
-    schools.find(
-      (s) =>
-        normalizeTextKey(s.name).includes(clean) ||
-        clean.includes(normalizeTextKey(s.name))
-    )
-  );
-}
-
-function resolveTargetSubject(
-  subjects: Subject[],
-  targetId?: string,
-  targetName?: string
-): Subject | undefined {
-  if (targetId) {
-    const byId = subjects.find((s) => s.id === targetId);
-    if (byId) return byId;
-  }
-  const key = normalizeSubjectKey(targetName ?? '');
-  const code = formatSubjectCode(targetName);
-  if (!key && !code) return undefined;
-  return (
-    subjects.find((s) => key && normalizeSubjectKey(s.name) === key) ||
-    subjects.find((s) => code && formatSubjectCode(s.code) === code) ||
-    subjects.find((s) => {
-      const sKey = normalizeSubjectKey(s.name);
-      return Boolean(key && sKey && (sKey.includes(key) || key.includes(sKey)));
-    })
-  );
-}
-
-function resolveTargetCourse(
-  courses: Course[],
-  targetId?: string,
-  targetClassCode?: string,
-  targetClassName?: string,
-  fallbackSubjectName?: string
-): Course | undefined {
-  if (targetId) {
-    const byId = courses.find((c) => c.id === targetId);
-    if (byId) return byId;
-  }
-  const codeKey = normalizeTextKey(targetClassCode);
-  const nameKey = normalizeTextKey(targetClassName);
-  const subjKey = normalizeSubjectKey(fallbackSubjectName ?? '');
-
-  if (codeKey) {
-    const exactCode = courses.find((c) => normalizeTextKey(c.classCode) === codeKey);
-    if (exactCode) return exactCode;
-  }
-  if (nameKey) {
-    const exactName = courses.find(
-      (c) =>
-        normalizeTextKey(c.className) === nameKey ||
-        normalizeTextKey(c.classCode) === nameKey
-    );
-    if (exactName) return exactName;
-  }
-  const searchKey = codeKey || nameKey;
-  if (searchKey) {
-    const partial = courses.find(
-      (c) =>
-        normalizeTextKey(c.classCode).includes(searchKey) ||
-        normalizeTextKey(c.className).includes(searchKey) ||
-        searchKey.includes(normalizeTextKey(c.classCode)) ||
-        (normalizeTextKey(c.className) &&
-          searchKey.includes(normalizeTextKey(c.className)))
-    );
-    if (partial) return partial;
-  }
-  if (subjKey) {
-    return courses.find((c) => normalizeSubjectKey(c.name) === subjKey);
-  }
-  return undefined;
-}
-
-function resolveTargetSession(
-  sessions: TeachingSession[],
-  opts: {
-    targetId?: string;
-    courseName?: string;
-    classCode?: string;
-    date?: string;
-    startPeriod?: number;
-  },
-  todayISO: string
-): TeachingSession | undefined {
-  if (opts.targetId) {
-    const byId = sessions.find((s) => s.id === opts.targetId);
-    if (byId) return byId;
-  }
-
-  const codeKey = normalizeTextKey(opts.classCode);
-  const nameKey = normalizeSubjectKey(opts.courseName ?? '');
-
-  const scoreSession = (s: TeachingSession): number => {
-    let score = 0;
-    if (opts.date && s.date === opts.date) score += 100;
-    if (typeof opts.startPeriod === 'number' && s.startPeriod === opts.startPeriod) {
-      score += 40;
-    }
-    if (codeKey) {
-      const sCode = normalizeTextKey(s.classCode);
-      if (sCode === codeKey) score += 80;
-      else if (sCode.includes(codeKey) || codeKey.includes(sCode)) score += 50;
-    }
-    if (nameKey) {
-      const sName = normalizeSubjectKey(s.courseName);
-      if (sName === nameKey) score += 60;
-      else if (sName.includes(nameKey) || nameKey.includes(sName)) score += 35;
-    }
-    return score;
-  };
-
-  let candidates = sessions.filter((s) => {
-    if (opts.date && s.date !== opts.date) return false;
-    if (typeof opts.startPeriod === 'number' && s.startPeriod !== opts.startPeriod) {
-      return false;
-    }
-    if (codeKey || nameKey) {
-      const sCode = normalizeTextKey(s.classCode);
-      const sName = normalizeSubjectKey(s.courseName);
-      const codeHit = Boolean(
-        codeKey && (sCode === codeKey || sCode.includes(codeKey) || codeKey.includes(sCode))
-      );
-      const nameHit = Boolean(
-        nameKey && (sName === nameKey || sName.includes(nameKey) || nameKey.includes(sName))
-      );
-      return codeHit || nameHit;
-    }
-    return true;
-  });
-
-  if (candidates.length === 0 && opts.date) {
-    // Relax period constraint if date matched
-    candidates = sessions.filter((s) => s.date === opts.date);
-  }
-
-  if (candidates.length === 0 && (codeKey || nameKey)) {
-    candidates = sessions.filter((s) => {
-      const sCode = normalizeTextKey(s.classCode);
-      const sName = normalizeSubjectKey(s.courseName);
-      return (
-        (codeKey && (sCode.includes(codeKey) || codeKey.includes(sCode))) ||
-        (nameKey && (sName.includes(nameKey) || nameKey.includes(sName)))
-      );
-    });
-  }
-
-  if (candidates.length === 0) return undefined;
-
-  return [...candidates].sort((a, b) => {
-    const scoreDiff = scoreSession(b) - scoreSession(a);
-    if (scoreDiff !== 0) return scoreDiff;
-    const aUpcoming = a.date >= todayISO ? 0 : 1;
-    const bUpcoming = b.date >= todayISO ? 0 : 1;
-    if (aUpcoming !== bUpcoming) return aUpcoming - bUpcoming;
-    return a.date.localeCompare(b.date) || a.startPeriod - b.startPeriod;
-  })[0];
-}
-
-function matchSubjectForClass(
-  subjects: Subject[],
-  subjectName: string,
-  subjectCode?: string
-): Subject | undefined {
-  const key = normalizeSubjectKey(subjectName);
-  const code = formatSubjectCode(subjectCode);
-  return (
-    subjects.find((s) => key && normalizeSubjectKey(s.name) === key) ||
-    subjects.find((s) => code && formatSubjectCode(s.code) === code) ||
-    subjects.find((s) => {
-      const sKey = normalizeSubjectKey(s.name);
-      return Boolean(key && sKey && (sKey.includes(key) || key.includes(sKey)));
-    })
-  );
-}
-
-function resolveDefaultPeriodBounds(
-  shift?: ShiftType,
-  startPeriod?: number,
-  endPeriod?: number
-) {
-  if (typeof startPeriod === 'number' && Number.isFinite(startPeriod)) {
-    const safeStart = Math.max(1, Math.min(14, Math.round(startPeriod)));
-    const safeEnd =
-      typeof endPeriod === 'number' && Number.isFinite(endPeriod)
-        ? Math.max(safeStart, Math.min(14, Math.round(endPeriod)))
-        : Math.min(14, safeStart + 2);
-    return getPeriodRangeDetails(safeStart, safeEnd);
-  }
-  const shiftCfg = SHIFT_MAP[shift ?? 'morning'];
-  return getPeriodRangeDetails(shiftCfg.startPeriod, shiftCfg.endPeriod);
-}
-
-function buildCompactSessionsContext(
-  sessions: TeachingSession[],
-  todayISO: string
-): AiCommandRequestContext['sessions'] {
-  if (sessions.length === 0) return [];
-  const upcoming = sessions
-    .filter((s) => s.date >= todayISO)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.startPeriod - b.startPeriod)
-    .slice(0, 35);
-  const past = sessions
-    .filter((s) => s.date < todayISO)
-    .sort((a, b) => b.date.localeCompare(a.date) || b.startPeriod - a.startPeriod)
-    .slice(0, 20);
-  const combined = [...upcoming, ...past].sort(
-    (a, b) => a.date.localeCompare(b.date) || a.startPeriod - b.startPeriod
-  );
-  return combined.map((s) => ({
-    id: s.id,
-    courseId: s.courseId,
-    courseName: s.courseName,
-    classCode: s.classCode,
-    date: s.date,
-    startPeriod: s.startPeriod,
-    endPeriod: s.endPeriod,
-    room: s.room,
-    status: s.status,
-  }));
-}
 
 interface DiffRowProps {
   label: string;
@@ -467,6 +224,8 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   courses,
   sessions,
   availableAcademicYears,
+  onAddAcademicYear,
+  onDeleteAcademicYear,
   onCreateSchool,
   onUpdateSchool,
   onDeleteSchool,
@@ -510,6 +269,8 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   const [draftSubjName, setDraftSubjName] = useState('');
   const [draftSubjCode, setDraftSubjCode] = useState('');
   const [draftSubjPeriods, setDraftSubjPeriods] = useState('45');
+  const [draftSchoolYear, setDraftSchoolYear] = useState('');
+  const [draftTargetSchoolYear, setDraftTargetSchoolYear] = useState('');
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const baseInputBeforeVoiceRef = useRef<string>('');
@@ -599,12 +360,55 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
     };
   }, [pendingAction, schools, courses, sessions]);
 
+  const schoolYearPreview = useMemo(() => {
+    if (
+      !pendingAction ||
+      (pendingAction.type !== 'add_school_year' &&
+        pendingAction.type !== 'update_school_year' &&
+        pendingAction.type !== 'delete_school_year')
+    ) {
+      return null;
+    }
+    const parsedYear = parseAcademicYearInput(draftSchoolYear);
+    const alreadyExists = Boolean(parsedYear && availableAcademicYears.includes(parsedYear));
+
+    const targetYear =
+      pendingAction.type === 'update_school_year'
+        ? parseAcademicYearInput(draftTargetSchoolYear) || pendingAction.args.targetYear || ''
+        : pendingAction.type === 'delete_school_year'
+        ? parsedYear || pendingAction.args.year
+        : '';
+
+    const targetExists = Boolean(targetYear && availableAcademicYears.includes(targetYear));
+    const linkedCoursesCount = targetYear
+      ? courses.filter((c) => getCourseAcademicTerm(c).academicYear === targetYear).length
+      : 0;
+    const linkedSessionsCount = targetYear
+      ? sessions.filter(
+          (s) =>
+            !s.courseId &&
+            (s.academicYear?.trim() || inferAcademicTerm(s.date).academicYear) === targetYear
+        ).length
+      : 0;
+
+    return {
+      parsedYear,
+      alreadyExists,
+      targetYear,
+      targetExists,
+      linkedCoursesCount,
+      linkedSessionsCount,
+      inUse: linkedCoursesCount > 0 || linkedSessionsCount > 0,
+    };
+  }, [pendingAction, draftSchoolYear, draftTargetSchoolYear, availableAcademicYears, courses, sessions]);
+
   const updateSubjectPreview = useMemo(() => {
     if (!pendingAction || pendingAction.type !== 'update_subject') return null;
     const target = resolveTargetSubject(
       subjects,
       pendingAction.args.targetId,
-      pendingAction.args.targetName
+      pendingAction.args.targetName,
+      pendingAction.args.name
     );
     const linkedClassesCount = target
       ? courses.filter((c) => c.subjectId === target.id).length
@@ -627,87 +431,11 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
 
   const updateClassPreview = useMemo(() => {
     if (!pendingAction || pendingAction.type !== 'update_class') return null;
-    const args = pendingAction.args;
-    const target = resolveTargetCourse(
+    return computeUpdateClassPreview(pendingAction.args, {
       courses,
-      args.targetId,
-      args.targetClassCode,
-      args.targetClassName,
-      args.subjectName
-    );
-    if (!target) {
-      return { target: undefined, args };
-    }
-
-    const oldSubject = subjects.find((s) => s.id === target.subjectId);
-    const newSubject = args.subjectName
-      ? matchSubjectForClass(subjects, args.subjectName, args.subjectCode)
-      : oldSubject;
-
-    const nextSubjectName = newSubject?.name ?? (args.subjectName ? formatSubjectName(args.subjectName) : target.name);
-    const nextSubjectCode =
-      newSubject?.code ??
-      (args.subjectCode !== undefined
-        ? formatSubjectCode(args.subjectCode)
-        : oldSubject?.code);
-
-    const nextClassName = args.className
-      ? formatClassName(args.className)
-      : target.className || target.classCode;
-    const nextClassCode =
-      composeClassCode(nextClassName, nextSubjectCode) || nextClassName || target.classCode;
-
-    const oldSchool = schools.find((s) => s.id === target.schoolId);
-    const nextSchool = args.schoolName
-      ? resolveTargetSchool(schools, undefined, args.schoolName) ?? oldSchool
-      : oldSchool;
-
-    const nextTotalPeriods =
-      typeof args.totalPeriods === 'number' && args.totalPeriods > 0
-        ? Math.round(args.totalPeriods)
-        : target.totalPeriods;
-
-    const nextScheduleType: ScheduleType = args.scheduleType ?? target.scheduleType;
-
-    const baseSlot = target.weeklySlots[0];
-    const hasScheduleChange =
-      args.room !== undefined ||
-      args.dayOfWeek !== undefined ||
-      args.shift !== undefined ||
-      args.startPeriod !== undefined ||
-      args.endPeriod !== undefined;
-
-    const nextDayOfWeek =
-      typeof args.dayOfWeek === 'number'
-        ? args.dayOfWeek
-        : baseSlot?.dayOfWeek ?? getDayOfWeek(target.startDate);
-    const nextRoom =
-      args.room !== undefined ? args.room.trim() : baseSlot?.room ?? '';
-    const nextPeriodDetails = resolveDefaultPeriodBounds(
-      args.shift ?? baseSlot?.shift,
-      args.startPeriod ?? baseSlot?.startPeriod,
-      args.endPeriod ?? baseSlot?.endPeriod
-    );
-
-    return {
-      target,
-      args,
-      oldSubject,
-      newSubject,
-      oldSchool,
-      nextSchool,
-      nextSubjectName,
-      nextSubjectCode,
-      nextClassName,
-      nextClassCode,
-      nextTotalPeriods,
-      nextScheduleType,
-      hasScheduleChange,
-      baseSlot,
-      nextDayOfWeek,
-      nextRoom,
-      nextPeriodDetails,
-    };
+      subjects,
+      schools,
+    });
   }, [pendingAction, courses, subjects, schools]);
 
   const deleteClassPreview = useMemo(() => {
@@ -727,71 +455,12 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
 
   const updateSessionPreview = useMemo(() => {
     if (!pendingAction || pendingAction.type !== 'update_session') return null;
-    const args = pendingAction.args;
-    const target = resolveTargetSession(
-      sessions,
-      {
-        targetId: args.targetId,
-        courseName: args.courseName,
-        classCode: args.classCode,
-        date: args.matchDate,
-      },
-      todayISO
-    );
-    if (!target) {
-      return { target: undefined, args };
-    }
-
-    const nextDate = args.date || target.date;
-    const nextRoom = args.room !== undefined ? args.room.trim() : target.room;
-    const nextNote = args.note !== undefined ? args.note.trim() : target.note ?? '';
-    const nextStatus: SessionStatus = args.status ?? target.status;
-
-    const hasPeriodChange =
-      args.shift !== undefined ||
-      args.startPeriod !== undefined ||
-      args.endPeriod !== undefined;
-    const nextPeriodDetails = hasPeriodChange
-      ? resolveDefaultPeriodBounds(
-          args.shift ?? target.shift,
-          args.startPeriod ?? target.startPeriod,
-          args.endPeriod ?? target.endPeriod
-        )
-      : {
-          shift: target.shift,
-          startPeriod: target.startPeriod,
-          endPeriod: target.endPeriod,
-          startTime: target.startTime,
-          endTime: target.endTime,
-          periodCount: target.periodCount,
-        };
-
-    return {
-      target,
-      args,
-      nextDate,
-      nextRoom,
-      nextNote,
-      nextStatus,
-      nextPeriodDetails,
-    };
+    return computeUpdateSessionPreview(pendingAction.args, sessions, todayISO);
   }, [pendingAction, sessions, todayISO]);
 
   const deleteSessionPreview = useMemo(() => {
     if (!pendingAction || pendingAction.type !== 'delete_session') return null;
-    const args = pendingAction.args;
-    const target = resolveTargetSession(
-      sessions,
-      {
-        targetId: args.targetId,
-        courseName: args.courseName,
-        classCode: args.classCode,
-        date: args.date,
-        startPeriod: args.startPeriod,
-      },
-      todayISO
-    );
-    return { target, args };
+    return computeDeleteSessionPreview(pendingAction.args, sessions, todayISO);
   }, [pendingAction, sessions, todayISO]);
 
   // Sync editable draft states whenever active pendingAction changes
@@ -812,48 +481,25 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
         pendingAction.args.name ?? target?.name ?? pendingAction.args.targetName ?? ''
       );
       setDraftSchoolColor(target?.color ?? SCHOOL_COLOR_PALETTE[0].hex);
+    } else if (pendingAction.type === 'add_school_year') {
+      setDraftSchoolYear(pendingAction.args.year);
+      setDraftTargetSchoolYear('');
+    } else if (pendingAction.type === 'update_school_year') {
+      setDraftTargetSchoolYear(pendingAction.args.targetYear ?? '');
+      setDraftSchoolYear(pendingAction.args.year);
+    } else if (pendingAction.type === 'delete_school_year') {
+      setDraftSchoolYear(pendingAction.args.year);
+      setDraftTargetSchoolYear(pendingAction.args.year);
     } else if (pendingAction.type === 'add_subject') {
-      const resolvedName = formatSubjectName(pendingAction.args.name);
-      const rawCode =
-        pendingAction.args.code ||
-        pendingAction.args.subjectCode ||
-        pendingAction.args.maMon ||
-        '';
-      const resolvedCode =
-        formatSubjectCode(rawCode).trim().toUpperCase() || suggestSubjectCode(resolvedName);
-      const resolvedPeriods =
-        pendingAction.args.totalPeriods ??
-        pendingAction.args.defaultPeriods ??
-        DEFAULT_SUBJECT_PERIODS;
-      setDraftSubjName(resolvedName);
-      setDraftSubjCode(resolvedCode);
-      setDraftSubjPeriods(String(resolvedPeriods || DEFAULT_SUBJECT_PERIODS));
+      const draft = computeAddSubjectDraft(pendingAction.args);
+      setDraftSubjName(draft.name);
+      setDraftSubjCode(draft.code);
+      setDraftSubjPeriods(draft.periods);
     } else if (pendingAction.type === 'update_subject') {
-      const target = resolveTargetSubject(
-        subjects,
-        pendingAction.args.targetId,
-        pendingAction.args.targetName
-      );
-      const rawCode =
-        pendingAction.args.code ||
-        pendingAction.args.subjectCode ||
-        pendingAction.args.maMon;
-      setDraftSubjName(
-        pendingAction.args.name ?? target?.name ?? pendingAction.args.targetName ?? ''
-      );
-      setDraftSubjCode(
-        rawCode !== undefined
-          ? formatSubjectCode(rawCode).trim().toUpperCase()
-          : (target?.code ?? '')
-      );
-      setDraftSubjPeriods(
-        String(
-          pendingAction.args.totalPeriods ??
-            pendingAction.args.defaultPeriods ??
-            target?.defaultPeriods ??
-            DEFAULT_SUBJECT_PERIODS
-        )
-      );
+      const draft = computeUpdateSubjectDraft(pendingAction.args, subjects);
+      setDraftSubjName(draft.name);
+      setDraftSubjCode(draft.code);
+      setDraftSubjPeriods(draft.periods);
     } else if (pendingAction.type === 'add_class') {
       const matched = matchSchoolByName(schools, pendingAction.args.schoolName);
       setSelectedSchoolId(matched?.id ?? schools[0]?.id ?? '');
@@ -980,6 +626,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
     const requestContext: AiCommandRequestContext = {
       today: currentToday,
       currentAcademicYear: getCurrentAcademicYear(),
+      academicYears: availableAcademicYears,
       schools: schools.map((s) => ({ id: s.id, name: s.name })),
       subjects: subjects.map((s) => ({
         id: s.id,
@@ -1081,7 +728,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
       );
       const crudActions = rawActions.filter((a) => a.type !== 'navigate_tab');
 
-      // Pure UI navigation command -> execute immediately and close cleanly
+      // Pure UI navigation command -> execute immediately
       if (crudActions.length === 0 && navActions.length > 0) {
         const mergedNav: AiNavigateTabArgs = navActions.reduce<AiNavigateTabArgs>(
           (acc, item) => ({
@@ -1090,6 +737,28 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
           }),
           navActions[0].args
         );
+
+        if (mergedNav.tab === 'schedule' && mergedNav.targetDate) {
+          const targetDate = mergedNav.targetDate;
+          const formattedDate = formatDateVi(targetDate);
+          const replyText = buildScheduleDateNavigationReply(targetDate, sessions, courses);
+
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: createId('msg'),
+              role: 'assistant',
+              text: replyText,
+              actionNav: {
+                label: `Xem tuần chứa ngày ${formattedDate}`,
+                nav: mergedNav,
+              },
+            },
+          ]);
+          onNavigateAction(mergedNav, { keepOpen: true });
+          return;
+        }
+
         const replyText =
           mergedNav.tab === 'courses' && mergedNav.searchQuery !== undefined
             ? mergedNav.searchQuery.trim()
@@ -1161,86 +830,25 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   // Resolved class preview metadata (add_class)
   const classPreview = useMemo(() => {
     if (!pendingAction || pendingAction.type !== 'add_class') return null;
-    const args = pendingAction.args;
-    const matchedSubject = matchSubjectForClass(
+    return computeAddClassPreview(pendingAction.args, {
       subjects,
-      args.subjectName,
-      args.subjectCode
-    );
-    const resolvedSubjName = matchedSubject?.name ?? formatSubjectName(args.subjectName);
-    const resolvedSubjCode =
-      matchedSubject?.code ?? formatSubjectCode(args.subjectCode);
-    const resolvedClassName = formatClassName(args.className);
-    const composedCode = composeClassCode(resolvedClassName, resolvedSubjCode);
-    const totalPeriods =
-      args.totalPeriods && args.totalPeriods > 0
-        ? args.totalPeriods
-        : matchedSubject?.defaultPeriods ?? DEFAULT_SUBJECT_PERIODS;
-    const startDate = args.startDate || getTodayISO();
-    const term = inferAcademicTerm(startDate);
-    const academicYear = availableAcademicYears.includes(term.academicYear)
-      ? term.academicYear
-      : availableAcademicYears[0] || term.academicYear;
-    const dayOfWeek =
-      typeof args.dayOfWeek === 'number' ? args.dayOfWeek : getDayOfWeek(startDate);
-    const periodDetails = resolveDefaultPeriodBounds(
-      args.shift,
-      args.startPeriod,
-      args.endPeriod
-    );
-    const scheduleType: ScheduleType = args.scheduleType ?? 'fixed';
-    const school = schools.find((s) => s.id === selectedSchoolId) ?? schools[0];
-
-    return {
-      matchedSubject,
-      resolvedSubjName,
-      resolvedSubjCode,
-      resolvedClassName,
-      composedCode,
-      totalPeriods,
-      startDate,
-      academicYear,
-      semester: term.semester,
-      dayOfWeek,
-      periodDetails,
-      scheduleType,
-      room: args.room?.trim() || '',
-      school,
-    };
-  }, [pendingAction, subjects, schools, selectedSchoolId, availableAcademicYears]);
+      schools,
+      selectedSchoolId,
+      availableAcademicYears,
+      todayISO,
+    });
+  }, [pendingAction, subjects, schools, selectedSchoolId, availableAcademicYears, todayISO]);
 
   // Resolved standalone session preview metadata (add_session)
   const sessionPreview = useMemo(() => {
     if (!pendingAction || pendingAction.type !== 'add_session') return null;
-    const args = pendingAction.args;
-    const date = args.date || getTodayISO();
-    const term = inferAcademicTerm(date);
-    const academicYear = availableAcademicYears.includes(term.academicYear)
-      ? term.academicYear
-      : availableAcademicYears[0] || term.academicYear;
-    const periodDetails = resolveDefaultPeriodBounds(
-      args.shift ?? 'afternoon',
-      args.startPeriod,
-      args.endPeriod
-    );
-    const school = schools.find((s) => s.id === selectedSchoolId) ?? schools[0];
-    const courseName = formatSubjectName(args.courseName);
-    const classCode = (args.classCode || courseName).trim().toUpperCase();
-
-    return {
-      courseName,
-      classCode,
-      date,
-      academicYear,
-      semester: term.semester,
-      scheduleType: (args.scheduleType ?? 'visiting') as ScheduleType,
-      periodDetails,
-      room: args.room?.trim() || '',
-      note: args.note?.trim() || undefined,
-      status: (args.status ?? 'scheduled') as SessionStatus,
-      school,
-    };
-  }, [pendingAction, schools, selectedSchoolId, availableAcademicYears]);
+    return computeAddSessionPreview(pendingAction.args, {
+      schools,
+      selectedSchoolId,
+      availableAcademicYears,
+      todayISO,
+    });
+  }, [pendingAction, schools, selectedSchoolId, availableAcademicYears, todayISO]);
 
   const duplicateSubjectMatch = useMemo(() => {
     if (!pendingAction) return undefined;
@@ -1351,6 +959,72 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
       return;
     }
 
+    // 1b. ACADEMIC YEAR CRUD (Tab 4 - Quản lý năm học)
+    if (pendingAction.type === 'add_school_year') {
+      const parsed = parseAcademicYearInput(draftSchoolYear);
+      if (!parsed) {
+        onNotify('Năm học chưa đúng định dạng (VD: 2029-2030).');
+        return;
+      }
+      if (availableAcademicYears.includes(parsed)) {
+        onNotify(`Năm học ${parsed} đã có trong danh sách Quản lý năm học.`);
+        return;
+      }
+      const ok = onAddAcademicYear(parsed);
+      if (!ok) return;
+      onNotify(`Đã thêm năm học ${parsed} vào Tab 4.`);
+      advanceActionQueue(
+        `Đã thêm năm học ${parsed} vào Quản lý năm học (Tab 4) và đồng bộ sẵn sang bộ lọc năm học (Tab 3).`
+      );
+      return;
+    }
+
+    if (pendingAction.type === 'update_school_year' && schoolYearPreview) {
+      const nextYear = parseAcademicYearInput(draftSchoolYear);
+      if (!nextYear) {
+        onNotify('Năm học mới chưa đúng định dạng (VD: 2029-2030).');
+        return;
+      }
+      if (availableAcademicYears.includes(nextYear)) {
+        onNotify(`Năm học ${nextYear} đã tồn tại.`);
+        return;
+      }
+      const oldYear = schoolYearPreview.targetYear;
+      if (oldYear && schoolYearPreview.targetExists) {
+        if (schoolYearPreview.inUse) {
+          onNotify(`Không thể đổi năm học ${oldYear} vì đang có môn học hoặc buổi dạy.`);
+          return;
+        }
+        onDeleteAcademicYear?.(oldYear);
+      }
+      const ok = onAddAcademicYear(nextYear);
+      if (!ok) return;
+      onNotify(`Đã cập nhật năm học thành ${nextYear}.`);
+      advanceActionQueue(
+        oldYear
+          ? `Đã cập nhật năm học ${oldYear} → ${nextYear} trong Quản lý năm học (Tab 4).`
+          : `Đã thêm năm học ${nextYear} vào Quản lý năm học (Tab 4).`
+      );
+      return;
+    }
+
+    if (pendingAction.type === 'delete_school_year' && schoolYearPreview) {
+      const targetYear = schoolYearPreview.parsedYear || pendingAction.args.year;
+      if (!availableAcademicYears.includes(targetYear)) {
+        onNotify(`Không tìm thấy năm học ${targetYear}.`);
+        return;
+      }
+      if (schoolYearPreview.inUse) {
+        onNotify(`Không thể xóa năm học ${targetYear} vì đang có dữ liệu giảng dạy.`);
+        return;
+      }
+      if (!onDeleteAcademicYear) return;
+      onDeleteAcademicYear(targetYear);
+      onNotify(`Đã xóa năm học ${targetYear}.`);
+      advanceActionQueue(`Đã xóa năm học ${targetYear} khỏi Quản lý năm học (Tab 4).`);
+      return;
+    }
+
     // 2. SUBJECT CRUD
     if (pendingAction.type === 'add_subject') {
       const cleanName = formatSubjectName(draftSubjName);
@@ -1378,14 +1052,14 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
 
     if (pendingAction.type === 'update_subject' && updateSubjectPreview?.target) {
       const cleanName = formatSubjectName(draftSubjName);
-      const cleanCode = formatSubjectCode(draftSubjCode);
+      const cleanCode = formatSubjectCode(draftSubjCode).trim().toUpperCase();
       const parsedPeriods = Number(draftSubjPeriods);
       if (!cleanName) {
         onNotify('Tên môn học không được để trống.');
         return;
       }
-      if (!Number.isFinite(parsedPeriods) || parsedPeriods < 1) {
-        onNotify('Số tiết phải lớn hơn 0.');
+      if (!Number.isFinite(parsedPeriods) || parsedPeriods < 1 || parsedPeriods > 500) {
+        onNotify('Số tiết phải từ 1 đến 500.');
         return;
       }
       const target = updateSubjectPreview.target;
@@ -1797,7 +1471,19 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                       Trợ lý AI
                     </span>
                   )}
-                  <p>{msg.text}</p>
+                  <p className="whitespace-pre-line">{msg.text}</p>
+                  {msg.actionNav && (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateAction(msg.actionNav!.nav)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-[11px] font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors cursor-pointer"
+                      >
+                        <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {msg.actionNav.label}
+                      </button>
+                    </div>
+                  )}
                   {msg.isError && msg.retryCommand && (
                     <div className="mt-2 flex items-center gap-2">
                       <button
@@ -2096,6 +1782,209 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
               </div>
             )}
 
+            {/* 3b. ADD SCHOOL YEAR */}
+            {pendingAction?.type === 'add_school_year' && schoolYearPreview && (
+              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/30 p-3 space-y-2.5 animate-fade-in">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                    <CalendarPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Thêm mới · Năm học
+                  </span>
+                  {stepBadge}
+                </div>
+
+                <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-500/30 bg-white/95 dark:bg-[#2C2C2E] px-2.5 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
+                    Lưu vào Tab 4 · Quản lý năm học
+                  </span>
+                  <span className="inline-flex items-center rounded-md bg-emerald-100 dark:bg-emerald-500/20 px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-emerald-800 dark:text-emerald-200">
+                    {schoolYearPreview.parsedYear || draftSchoolYear || 'Chưa hợp lệ'}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5 rounded-xl border border-white/80 dark:border-white/10 bg-white/90 dark:bg-[#2C2C2E]/90 p-2.5">
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
+                    Năm học (YYYY-YYYY) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={draftSchoolYear}
+                    onChange={(e) => setDraftSchoolYear(e.target.value)}
+                    placeholder="VD: 2029-2030"
+                    className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 text-xs font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-emerald-500 focus:outline-none"
+                  />
+                  {!schoolYearPreview.parsedYear && draftSchoolYear.trim() && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                      Định dạng chưa hợp lệ. Hãy nhập dạng 2029-2030 hoặc 2029.
+                    </p>
+                  )}
+                </div>
+
+                {schoolYearPreview.alreadyExists && schoolYearPreview.parsedYear && (
+                  <div className="flex items-start gap-1.5 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/90 dark:bg-amber-950/35 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Năm học <strong>{schoolYearPreview.parsedYear}</strong> đã tồn tại trong Quản lý năm học (Tab 4).
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={handleCancelPendingAction}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!schoolYearPreview.parsedYear || schoolYearPreview.alreadyExists}
+                    onClick={handleConfirmPendingAction}
+                    className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Xác nhận thực hiện
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 3c. UPDATE SCHOOL YEAR */}
+            {pendingAction?.type === 'update_school_year' && schoolYearPreview && (
+              <div className="rounded-2xl border border-amber-200 dark:border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/25 p-3 space-y-2.5 animate-fade-in">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                    <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Cập nhật · Năm học
+                  </span>
+                  {stepBadge}
+                </div>
+
+                <div className="space-y-2 rounded-xl border border-white/80 dark:border-white/10 bg-white/90 dark:bg-[#2C2C2E]/90 p-2.5">
+                  {schoolYearPreview.targetYear && (
+                    <DiffRow
+                      label="Năm học"
+                      before={schoolYearPreview.targetYear}
+                      after={schoolYearPreview.parsedYear || draftSchoolYear || 'Chưa hợp lệ'}
+                    />
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] mb-1">
+                      Năm học mới (YYYY-YYYY)
+                    </label>
+                    <input
+                      type="text"
+                      value={draftSchoolYear}
+                      onChange={(e) => setDraftSchoolYear(e.target.value)}
+                      placeholder="VD: 2029-2030"
+                      className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 text-xs font-semibold tabular-nums text-slate-900 dark:text-[#F4F4F5] focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {(schoolYearPreview.alreadyExists || (schoolYearPreview.targetExists && schoolYearPreview.inUse)) && (
+                  <div className="flex items-start gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/90 dark:bg-rose-950/35 px-2.5 py-2 text-[11px] text-rose-700 dark:text-rose-200">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {schoolYearPreview.alreadyExists
+                        ? `Năm học ${schoolYearPreview.parsedYear} đã tồn tại.`
+                        : `Năm học ${schoolYearPreview.targetYear} đang có dữ liệu giảng dạy nên không thể sửa.`}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={handleCancelPendingAction}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      !schoolYearPreview.parsedYear ||
+                      schoolYearPreview.alreadyExists ||
+                      (schoolYearPreview.targetExists && schoolYearPreview.inUse)
+                    }
+                    onClick={handleConfirmPendingAction}
+                    className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-amber-600 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Xác nhận thực hiện
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 3d. DELETE SCHOOL YEAR */}
+            {pendingAction?.type === 'delete_school_year' && schoolYearPreview && (
+              <div className="rounded-2xl border border-rose-300 dark:border-rose-500/45 bg-rose-50/85 dark:bg-rose-950/30 p-3 space-y-2.5 animate-fade-in">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Cảnh báo · Xóa năm học
+                  </span>
+                  {stepBadge}
+                </div>
+
+                {!schoolYearPreview.targetExists ? (
+                  <div className="flex items-start gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-white/85 dark:bg-[#2C2C2E]/90 px-2.5 py-2 text-[11px] text-rose-700 dark:text-rose-200">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Không tìm thấy năm học {schoolYearPreview.targetYear || pendingAction.args.year} trong danh sách.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2 rounded-xl border border-white/80 dark:border-white/10 bg-white/90 dark:bg-[#2C2C2E]/90 p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 dark:text-[#A1A1AA]">Năm học cần xóa:</span>
+                      <span className="font-bold tabular-nums text-rose-700 dark:text-rose-300">
+                        Năm học {schoolYearPreview.targetYear}
+                      </span>
+                    </div>
+                    {schoolYearPreview.inUse ? (
+                      <div className="flex items-start gap-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          Năm học đang có {schoolYearPreview.linkedCoursesCount} môn học và{' '}
+                          {schoolYearPreview.linkedSessionsCount} buổi lẻ nên không thể xóa.
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-rose-700/90 dark:text-rose-300/90">
+                        Hành động này sẽ xóa năm học khỏi Quản lý năm học (Tab 4).
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={handleCancelPendingAction}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!schoolYearPreview.targetExists || schoolYearPreview.inUse}
+                    onClick={handleConfirmPendingAction}
+                    className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-rose-600 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Xác nhận xóa
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* 4. ADD SUBJECT */}
             {pendingAction?.type === 'add_subject' && (
               <div className="rounded-2xl border border-blue-200 dark:border-blue-500/35 bg-blue-50/75 dark:bg-blue-950/30 p-3 space-y-2.5 animate-fade-in">
@@ -2220,7 +2109,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                   <div className="flex items-start gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/90 dark:bg-rose-950/35 px-2.5 py-2 text-[11px] text-rose-700 dark:text-rose-200">
                     <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                     <span>
-                      Không tìm thấy môn học &ldquo;{updateSubjectPreview.args.targetName || updateSubjectPreview.args.targetId || 'cần sửa'}&rdquo; trong danh mục.
+                      Không tìm thấy môn học &ldquo;{updateSubjectPreview.args.targetName || updateSubjectPreview.args.name || updateSubjectPreview.args.targetId || 'cần sửa'}&rdquo; trong danh mục.
                     </span>
                   </div>
                 ) : (
@@ -2233,7 +2122,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                     <DiffRow
                       label="Mã môn"
                       before={updateSubjectPreview.target.code || 'Chưa có'}
-                      after={formatSubjectCode(draftSubjCode) || 'Chưa có'}
+                      after={formatSubjectCode(draftSubjCode).trim().toUpperCase() || 'Chưa có'}
                     />
                     <DiffRow
                       label="Số tiết"
@@ -2264,6 +2153,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                             onChange={(e) =>
                               setDraftSubjCode(e.target.value.toLocaleUpperCase('vi'))
                             }
+                            placeholder="VD: TKMH"
                             className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 text-xs font-semibold uppercase text-blue-700 dark:text-blue-300 focus:border-amber-500 focus:outline-none"
                           />
                         </div>
@@ -2283,7 +2173,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                       </div>
                     </div>
 
-                    {formatSubjectCode(draftSubjCode) !==
+                    {formatSubjectCode(draftSubjCode).trim().toUpperCase() !==
                       formatSubjectCode(updateSubjectPreview.target.code) &&
                       updateSubjectPreview.linkedClassesCount > 0 && (
                         <p className="text-[11px] text-amber-700 dark:text-amber-300">
@@ -2918,6 +2808,9 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                         ''}
                       {deleteSessionPreview.args.date
                         ? ` · ${formatDateVi(deleteSessionPreview.args.date)}`
+                        : ''}
+                      {deleteSessionPreview.args.room
+                        ? ` · P.${deleteSessionPreview.args.room}`
                         : ''}
                       ).
                     </span>

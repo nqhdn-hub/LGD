@@ -29,7 +29,12 @@ export function getSemesterShortLabel(semester?: SemesterType): string {
 }
 
 export function normalizeAcademicYear(raw: string): string {
-  return raw.trim().replace(/\s*[–—-]\s*/g, '-').replace(/\s+/g, '');
+  const trimmed = raw.trim();
+  const rangeMatch = /(\d{4})\s*[-–—/_.\s]+\s*(\d{4})/.exec(trimmed);
+  if (rangeMatch) {
+    return `${rangeMatch[1]}-${rangeMatch[2]}`;
+  }
+  return trimmed.replace(/\s*[–—/_-]\s*/g, '-').replace(/\s+/g, '');
 }
 
 /**

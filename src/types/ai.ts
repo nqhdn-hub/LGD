@@ -19,6 +19,19 @@ export interface AiDeleteSchoolArgs {
   targetName: string;
 }
 
+export interface AiAddSchoolYearArgs {
+  year: string;
+}
+
+export interface AiUpdateSchoolYearArgs {
+  targetYear?: string;
+  year: string;
+}
+
+export interface AiDeleteSchoolYearArgs {
+  year: string;
+}
+
 export interface AiAddSubjectArgs {
   name: string;
   code?: string;
@@ -116,6 +129,7 @@ export interface AiDeleteSessionArgs {
   classCode?: string;
   date?: string;
   startPeriod?: number;
+  room?: string;
 }
 
 export type AiStatsFilterType = 'school' | 'year' | 'month' | 'subject';
@@ -131,6 +145,7 @@ export type AiSettingsSection =
 
 export interface AiNavigateTabArgs {
   tab: AppTab;
+  targetDate?: string;
   filterType?: AiStatsFilterType;
   schoolYear?: string;
   month?: string;
@@ -142,6 +157,9 @@ export type AiParsedAction =
   | { type: 'add_school'; args: AiAddSchoolArgs }
   | { type: 'update_school'; args: AiUpdateSchoolArgs }
   | { type: 'delete_school'; args: AiDeleteSchoolArgs }
+  | { type: 'add_school_year'; args: AiAddSchoolYearArgs }
+  | { type: 'update_school_year'; args: AiUpdateSchoolYearArgs }
+  | { type: 'delete_school_year'; args: AiDeleteSchoolYearArgs }
   | { type: 'add_subject'; args: AiAddSubjectArgs }
   | { type: 'update_subject'; args: AiUpdateSubjectArgs }
   | { type: 'delete_subject'; args: AiDeleteSubjectArgs }
@@ -156,6 +174,7 @@ export type AiParsedAction =
 export interface AiCommandRequestContext {
   today: string;
   currentAcademicYear?: string;
+  academicYears?: string[];
   schools: { id: string; name: string }[];
   subjects: { id: string; name: string; code?: string; defaultPeriods: number }[];
   courses: {

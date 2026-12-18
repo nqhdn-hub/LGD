@@ -1,12 +1,14 @@
 import type {
   AiAddClassArgs,
   AiAddSchoolArgs,
+  AiAddSchoolYearArgs,
   AiAddSessionArgs,
   AiAddSubjectArgs,
   AiCommandRequestContext,
   AiCommandResponse,
   AiDeleteClassArgs,
   AiDeleteSchoolArgs,
+  AiDeleteSchoolYearArgs,
   AiDeleteSessionArgs,
   AiDeleteSubjectArgs,
   AiNavigateTabArgs,
@@ -15,10 +17,12 @@ import type {
   AiStatsFilterType,
   AiUpdateClassArgs,
   AiUpdateSchoolArgs,
+  AiUpdateSchoolYearArgs,
   AiUpdateSessionArgs,
   AiUpdateSubjectArgs,
 } from '../types/ai';
 import type { AppTab, ScheduleType, SessionStatus, ShiftType } from '../types/schedule';
+import { parseAcademicYearInput } from './academic';
 import { suggestSubjectCode } from './subjects';
 
 export const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite';
@@ -78,12 +82,46 @@ function normalizeSessionStatus(val: unknown): SessionStatus | undefined {
 
 function normalizeIsoDate(val: unknown): string | undefined {
   const s = cleanStr(val);
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 1990 && year <= 2100) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return undefined;
+}
+
+function addIsoDaysUtc(iso: string, days: number): string {
+  const dt = new Date(`${iso}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+function getMondayIsoUtc(iso: string): string {
+  const dt = new Date(`${iso}T12:00:00Z`);
+  const dow = dt.getUTCDay();
+  const diff = dow === 0 ? -6 : 1 - dow;
+  dt.setUTCDate(dt.getUTCDate() + diff);
+  return dt.toISOString().slice(0, 10);
 }
 
 function normalizeSubjectCode(val: unknown): string | undefined {
   const s = cleanStr(val).toLocaleUpperCase('vi').replace(/\s+/g, '');
   return s || undefined;
+}
+
+function normalizeSchoolYearValue(val: unknown): string | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return parseAcademicYearInput(String(Math.round(val))) ?? undefined;
+  }
+  if (typeof val === 'string') {
+    return parseAcademicYearInput(val) ?? undefined;
+  }
+  return undefined;
 }
 
 function normalizeAppTab(val: unknown): AppTab | undefined {
@@ -162,7 +200,7 @@ export function parseStructuredJsonSafe(rawText: string): Record<string, unknown
   throw new Error('Không thể đọc cấu trúc JSON từ phản hồi của Gemini.');
 }
 
-function normalizeSingleActionItem(
+export function normalizeSingleActionItem(
   item: Record<string, unknown>,
   todayIso: string,
   defaultAcademicYear?: string
@@ -223,6 +261,75 @@ function normalizeSingleActionItem(
     return { type: 'delete_school', args: normalized };
   }
 
+  // Academic Year CRUD (Tab 4 - Quản lý năm học)
+  if (intent === 'add_school_year') {
+    const rawArgs =
+      item.schoolYear && typeof item.schoolYear === 'object'
+        ? (item.schoolYear as Record<string, unknown>)
+        : item.data && typeof item.data === 'object'
+        ? (item.data as Record<string, unknown>)
+        : item;
+    const year = normalizeSchoolYearValue(
+      rawArgs.year ??
+        rawArgs.schoolYear ??
+        rawArgs.academicYear ??
+        rawArgs.name ??
+        rawArgs.targetYear ??
+        (typeof item.schoolYear === 'string' ? item.schoolYear : undefined) ??
+        item.year ??
+        item.academicYear
+    );
+    if (!year) return null;
+    return { type: 'add_school_year', args: { year } };
+  }
+
+  if (intent === 'update_school_year') {
+    const rawArgs =
+      item.schoolYear && typeof item.schoolYear === 'object'
+        ? (item.schoolYear as Record<string, unknown>)
+        : item.data && typeof item.data === 'object'
+        ? (item.data as Record<string, unknown>)
+        : item;
+    const targetYear = normalizeSchoolYearValue(
+      rawArgs.targetYear ?? rawArgs.oldYear ?? item.targetYear ?? item.oldYear
+    );
+    const year = normalizeSchoolYearValue(
+      rawArgs.year ??
+        rawArgs.newYear ??
+        rawArgs.academicYear ??
+        (typeof item.schoolYear === 'string' ? item.schoolYear : undefined) ??
+        item.year ??
+        item.newYear
+    );
+    if (!year) return null;
+    return {
+      type: 'update_school_year',
+      args: {
+        ...(targetYear ? { targetYear } : {}),
+        year,
+      },
+    };
+  }
+
+  if (intent === 'delete_school_year') {
+    const rawArgs =
+      item.schoolYear && typeof item.schoolYear === 'object'
+        ? (item.schoolYear as Record<string, unknown>)
+        : item.data && typeof item.data === 'object'
+        ? (item.data as Record<string, unknown>)
+        : item;
+    const year = normalizeSchoolYearValue(
+      rawArgs.year ??
+        rawArgs.targetYear ??
+        rawArgs.academicYear ??
+        (typeof item.schoolYear === 'string' ? item.schoolYear : undefined) ??
+        item.year ??
+        item.targetYear
+    );
+    if (!year) return null;
+    return { type: 'delete_school_year', args: { year } };
+  }
+
   // Subject CRUD
   if (intent === 'add_subject') {
     const rawArgs =
@@ -264,26 +371,46 @@ function normalizeSingleActionItem(
     const rawArgs =
       item.subject && typeof item.subject === 'object'
         ? (item.subject as Record<string, unknown>)
+        : item.data && typeof item.data === 'object'
+        ? (item.data as Record<string, unknown>)
         : item;
-    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
-    const targetName = cleanStr(rawArgs.targetName ?? rawArgs.oldName);
-    const name = cleanStr(rawArgs.name ?? rawArgs.newName);
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id ?? item.targetId ?? item.id);
+    const targetName = cleanStr(
+      rawArgs.targetName ??
+        rawArgs.oldName ??
+        rawArgs.subjectName ??
+        item.targetName ??
+        item.oldName ??
+        item.subjectName
+    );
+    const name = cleanStr(rawArgs.name ?? rawArgs.newName ?? item.name ?? item.newName);
     const code = normalizeSubjectCode(
       rawArgs.code ??
         rawArgs.subjectCode ??
         rawArgs.maMon ??
+        rawArgs.newCode ??
+        rawArgs.newSubjectCode ??
         item.code ??
         item.subjectCode ??
-        item.maMon
+        item.maMon ??
+        item.newCode ??
+        item.newSubjectCode
     );
-    const defaultPeriods = clampInt(
+    const rawPeriods =
       rawArgs.totalPeriods ??
-        rawArgs.defaultPeriods ??
-        item.totalPeriods ??
-        item.defaultPeriods,
-      1,
-      500
-    );
+      rawArgs.defaultPeriods ??
+      item.totalPeriods ??
+      item.defaultPeriods;
+    const numericPeriods =
+      typeof rawPeriods === 'number'
+        ? rawPeriods
+        : typeof rawPeriods === 'string' && rawPeriods.trim() !== ''
+        ? Number(rawPeriods)
+        : NaN;
+    const defaultPeriods =
+      Number.isFinite(numericPeriods) && numericPeriods > 0
+        ? clampInt(numericPeriods, 1, 500)
+        : undefined;
     if (!targetId && !targetName && !name && !code && defaultPeriods === undefined) return null;
     const normalized: AiUpdateSubjectArgs = {
       ...(targetId ? { targetId } : {}),
@@ -479,11 +606,12 @@ function normalizeSingleActionItem(
         ? (item.session as Record<string, unknown>)
         : item;
     const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
-    const courseName = cleanStr(rawArgs.courseName ?? rawArgs.subjectName);
-    const classCode = cleanStr(rawArgs.classCode ?? rawArgs.className).toLocaleUpperCase('vi');
-    const date = normalizeIsoDate(rawArgs.date ?? rawArgs.matchDate);
-    const startPeriod = clampInt(rawArgs.startPeriod, 1, 14);
-    if (!targetId && !courseName && !classCode && !date) return null;
+    const courseName = cleanStr(rawArgs.courseName ?? rawArgs.subjectName ?? item.courseName);
+    const classCode = cleanStr(rawArgs.classCode ?? rawArgs.className ?? item.classCode).toLocaleUpperCase('vi');
+    const date = normalizeIsoDate(rawArgs.date ?? rawArgs.matchDate ?? item.date ?? item.matchDate);
+    const startPeriod = clampInt(rawArgs.startPeriod ?? item.startPeriod, 1, 14);
+    const room = cleanStr(rawArgs.room ?? item.room);
+    if (!targetId && !courseName && !classCode && !date && !room) return null;
 
     const normalized: AiDeleteSessionArgs = {
       ...(targetId ? { targetId } : {}),
@@ -491,6 +619,7 @@ function normalizeSingleActionItem(
       ...(classCode ? { classCode } : {}),
       ...(date ? { date } : {}),
       ...(startPeriod !== undefined ? { startPeriod } : {}),
+      ...(room ? { room } : {}),
     };
     return { type: 'delete_session', args: normalized };
   }
@@ -504,11 +633,14 @@ function normalizeSingleActionItem(
     const settingsSection = normalizeSettingsSection(rawArgs.settingsSection);
     const filterType = normalizeStatsFilterType(rawArgs.filterType);
     const rawSchoolYear = cleanStr(rawArgs.schoolYear);
-    const schoolYear = /^\d{4}-\d{4}$/.test(rawSchoolYear)
-      ? rawSchoolYear
-      : filterType === 'year'
-      ? defaultAcademicYear
-      : undefined;
+    const parsedSchoolYear = rawSchoolYear ? parseAcademicYearInput(rawSchoolYear) : null;
+    const schoolYear =
+      parsedSchoolYear ??
+      (/^\d{4}-\d{4}$/.test(rawSchoolYear)
+        ? rawSchoolYear
+        : filterType === 'year'
+        ? defaultAcademicYear
+        : undefined);
     const rawMonth = cleanStr(rawArgs.month);
     const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : undefined;
 
@@ -521,16 +653,25 @@ function normalizeSingleActionItem(
     const hasSearchQuery = rawSearchVal !== undefined && rawSearchVal !== null;
     const searchQuery = hasSearchQuery ? cleanStr(rawSearchVal) : undefined;
 
+    const targetDate = normalizeIsoDate(
+      rawArgs.targetDate ??
+        rawArgs.date ??
+        item.targetDate ??
+        item.date
+    );
+
     let tab = normalizeAppTab(rawArgs.tab ?? item.tab);
     if (!tab) {
       if (settingsSection) tab = 'settings';
       else if (filterType || schoolYear || month) tab = 'stats';
       else if (searchQuery !== undefined) tab = 'courses';
+      else if (targetDate) tab = 'schedule';
     }
     if (!tab) return null;
 
     const normalized: AiNavigateTabArgs = {
       tab,
+      ...(targetDate ? { targetDate } : {}),
       ...(filterType ? { filterType } : {}),
       ...(schoolYear ? { schoolYear } : {}),
       ...(month ? { month } : {}),
@@ -543,7 +684,7 @@ function normalizeSingleActionItem(
   return null;
 }
 
-function normalizeParsedActions(
+export function normalizeParsedActions(
   payload: Record<string, unknown>,
   todayIso: string,
   defaultAcademicYear?: string
@@ -577,6 +718,9 @@ const ACTION_ITEM_SCHEMA = {
         'add_school',
         'update_school',
         'delete_school',
+        'add_school_year',
+        'update_school_year',
+        'delete_school_year',
         'add_subject',
         'update_subject',
         'delete_subject',
@@ -603,24 +747,49 @@ const ACTION_ITEM_SCHEMA = {
         address: { type: 'STRING', nullable: true, description: 'Địa chỉ cơ sở nếu có.' },
       },
     },
+    schoolYear: {
+      type: 'OBJECT',
+      nullable: true,
+      description:
+        'Dùng cho add_school_year / update_school_year / delete_school_year (Quản lý năm học ở Tab 4). Khi người dùng nói "tạo năm học ...", "thêm năm học ...", "mở năm học mới ..." BẮT BUỘC dùng add_school_year (KHÔNG dùng navigate_tab).',
+      properties: {
+        targetYear: {
+          type: 'STRING',
+          nullable: true,
+          description: 'Năm học cũ cần sửa (định dạng YYYY-YYYY, vd "2028-2029").',
+        },
+        year: {
+          type: 'STRING',
+          nullable: true,
+          description:
+            'Năm học chuẩn dạng "YYYY-YYYY", ví dụ "2029-2030". Phải chuẩn hóa các cách viết như "2029 2030", "2029/2030" hoặc "2029" thành "2029-2030".',
+        },
+      },
+    },
     subject: {
       type: 'OBJECT',
       nullable: true,
       description:
-        'Dùng cho add_subject / update_subject / delete_subject. Với add_subject BẮT BUỘC điền đủ 3 trường: name (tên môn học), code (mã môn học viết hoa, vd "LTW", "CSDL"), và totalPeriods (số tiết).',
+        'Dùng cho add_subject / update_subject / delete_subject. Với add_subject BẮT BUỘC điền đủ 3 trường: name, code (viết hoa), totalPeriods. Với update_subject, điền targetId (khớp từ danh sách ngữ cảnh) + targetName, và CHỈ cập nhật các trường người dùng yêu cầu (ví dụ thêm/sửa mã môn -> điền code viết hoa như "TKMH", giữ nguyên name và totalPeriods cũ nếu người dùng không đổi).',
       properties: {
         targetId: { type: 'STRING', nullable: true, description: 'ID môn học cũ cần sửa/xóa (khớp từ ngữ cảnh).' },
         targetName: { type: 'STRING', nullable: true, description: 'Tên môn cũ cần sửa/xóa.' },
-        name: { type: 'STRING', description: 'Tên môn học mới hoặc cần thêm (bắt buộc với add_subject).' },
+        name: {
+          type: 'STRING',
+          nullable: true,
+          description: 'Tên môn học mới hoặc cần thêm (bắt buộc với add_subject; với update_subject chỉ điền nếu đổi tên hoặc giữ nguyên tên cũ).',
+        },
         code: {
           type: 'STRING',
+          nullable: true,
           description:
-            'Mã môn học viết hoa, ví dụ "LTW", "CSDL" (bắt buộc với add_subject). Nếu người dùng nói rõ mã (vd "mã LTW") phải giữ đúng "LTW"; nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn.',
+            'Mã môn học viết hoa, ví dụ "LTW", "CSDL", "TKMH". Bắt buộc với add_subject (giữ đúng mã nếu người dùng nêu, hoặc tự gợi ý viết tắt in hoa). Với update_subject, khi người dùng nói "thêm mã môn TKMH...", "đặt mã môn...", "sửa mã môn...", BẮT BUỘC trả về code đúng mã viết hoa (vd "TKMH").',
         },
         totalPeriods: {
           type: 'INTEGER',
+          nullable: true,
           description:
-            'Tổng số tiết của môn học, ví dụ 45, 60 (bắt buộc với add_subject, mặc định 45 nếu người dùng không nêu).',
+            'Tổng số tiết của môn học, ví dụ 45, 60 (bắt buộc với add_subject, mặc định 45 nếu người dùng không nêu; với update_subject giữ nguyên số tiết cũ hoặc để null nếu không đổi).',
         },
         defaultPeriods: {
           type: 'INTEGER',
@@ -666,7 +835,7 @@ const ACTION_ITEM_SCHEMA = {
         shift: { type: 'STRING', enum: ['morning', 'afternoon', 'evening'], nullable: true },
         startPeriod: { type: 'INTEGER', nullable: true },
         endPeriod: { type: 'INTEGER', nullable: true },
-        room: { type: 'STRING', nullable: true },
+        room: { type: 'STRING', nullable: true, description: 'Phòng học (dùng khi thêm/sửa hoặc khớp phòng của buổi dạy cần xóa).' },
         note: { type: 'STRING', nullable: true },
         status: { type: 'STRING', enum: ['scheduled', 'completed', 'off'], nullable: true },
       },
@@ -674,9 +843,16 @@ const ACTION_ITEM_SCHEMA = {
     navigation: {
       type: 'OBJECT',
       nullable: true,
-      description: 'Dùng cho navigate_tab (chuyển tab, tìm/lọc ở Tab 2, đặt bộ lọc thống kê hoặc mở mục cài đặt).',
+      description:
+        'Dùng cho navigate_tab (chuyển tab, tìm/lọc ở Tab 2, xem/lọc thống kê ở Tab 3 hoặc mở mục cài đặt). KHÔNG dùng cho lệnh "tạo năm học" / "thêm năm học" / "mở năm học mới".',
       properties: {
         tab: { type: 'STRING', enum: ['schedule', 'courses', 'stats', 'settings'] },
+        targetDate: {
+          type: 'STRING',
+          nullable: true,
+          description:
+            'Ngày cụ thể muốn xem/mở lịch dạy ở Tab 1 ("schedule"), chuẩn định dạng "YYYY-MM-DD". Dựa vào ngày hôm nay trong hệ thống để tự tính đúng ngày tương đối ("hôm nay", "ngày mai", "thứ 4 tuần sau"...).',
+        },
         searchQuery: {
           type: 'STRING',
           nullable: true,
@@ -684,7 +860,7 @@ const ACTION_ITEM_SCHEMA = {
             'Từ khóa tìm kiếm/lọc cho Tab 2 (courses), vd "Lập trình", "CSDL". Nếu người dùng nói "bỏ lọc" hoặc "hiện tất cả", trả về chuỗi rỗng "".',
         },
         filterType: { type: 'STRING', enum: ['school', 'year', 'month', 'subject'], nullable: true },
-        schoolYear: { type: 'STRING', nullable: true, description: 'Năm học dạng YYYY-YYYY, vd 2026-2027.' },
+        schoolYear: { type: 'STRING', nullable: true, description: 'Năm học dạng YYYY-YYYY để lọc ở Tab 3 Thống kê, vd 2026-2027.' },
         month: { type: 'STRING', nullable: true, description: 'Tháng dạng YYYY-MM.' },
         settingsSection: {
           type: 'STRING',
@@ -727,6 +903,7 @@ export function buildGeminiCommandSystemInstruction(
 ): { systemInstruction: string; todayIso: string } {
   const todayIso = normalizeIsoDate(context.today) || new Date().toISOString().slice(0, 10);
   const currentAcademicYear = cleanStr(context.currentAcademicYear);
+  const academicYears = Array.isArray(context.academicYears) ? context.academicYears.slice(0, 20) : [];
   const schools = Array.isArray(context.schools) ? context.schools.slice(0, 25) : [];
   const subjects = Array.isArray(context.subjects) ? context.subjects.slice(0, 60) : [];
   const courses = Array.isArray(context.courses) ? context.courses.slice(0, 60) : [];
@@ -735,28 +912,36 @@ export function buildGeminiCommandSystemInstruction(
   const weekdayVi = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][
     new Date(`${todayIso}T12:00:00Z`).getUTCDay()
   ];
+  const tomorrowIso = addIsoDaysUtc(todayIso, 1);
+  const thisMondayIso = getMondayIsoUtc(todayIso);
+  const nextMondayIso = addIsoDaysUtc(thisMondayIso, 7);
 
   const systemInstruction = [
     'Bạn là Trợ lý AI thông minh của ứng dụng quản lý lịch giảng dạy LGD HUNG.',
-    `Hôm nay là ${weekdayVi}, ngày ${todayIso}${currentAcademicYear ? ` (Năm học hiện hành: ${currentAcademicYear})` : ''}.`,
+    `Hôm nay là ${weekdayVi}, ngày ${todayIso}${currentAcademicYear ? ` (Năm học hiện hành: ${currentAcademicYear})` : ''}. (Ngày mai: ${tomorrowIso}; Thứ 2 tuần này: ${thisMondayIso}; Thứ 2 tuần sau: ${nextMondayIso}).`,
     'Nhiệm vụ: Phân tích câu lệnh tiếng Việt của giảng viên và TRẢ VỀ DUY NHẤT JSON object theo schema gồm mảng `actions` và `message`.',
     'Nếu người dùng gộp nhiều yêu cầu trong 1 câu (vd "chuyển sang tab thống kê và lọc năm học 2026-2027" hoặc "thêm môn X và mở lớp Y"), hãy trả về nhiều phần tử trong `actions` (hoặc gộp lọc vào cùng action `navigate_tab`).',
     '',
     '### 1. Nhóm CRUD dữ liệu (khớp `targetId` từ danh sách ngữ cảnh bên dưới khi sửa/xóa!):',
+    '- **Năm học (Tab 4 Quản lý năm học)**: `add_school_year` (`schoolYear.year`), `update_school_year` (`schoolYear.targetYear`, `schoolYear.year`), `delete_school_year` (`schoolYear.year`). QUY TẮC BẮT BUỘC: Khi người dùng dùng động từ tạo/thêm như `"tạo năm học 2029 2030"`, `"thêm năm học 2029-2030"`, `"mở năm học mới 2029/2030"`, BẮT BUỘC trả về `intent: "add_school_year"` với `schoolYear: { year: "2029-2030" }` (chuẩn hóa dấu cách hoặc `/` về `"YYYY-YYYY"`). TUYỆT ĐỐI KHÔNG trả về `navigate_tab` sang Tab 3 Thống kê.',
     '- **Trường dạy**: `add_school` (name, shortName?, address?), `update_school` (targetId/targetName, name?, shortName?, address?), `delete_school` (targetId/targetName). Không yêu cầu môn học/lớp học khi thêm/sửa/xóa trường.',
-    '- **Môn học**: `add_subject` (BẮT BUỘC điền đủ 3 trường trong `subject`: `name` [tên môn học], `code` [mã môn học viết hoa, ví dụ "LTW", "CSDL" — nếu người dùng nói rõ mã như "mã LTW" phải giữ đúng `"LTW"`, nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn], và `totalPeriods` [số tiết, mặc định 45 nếu không nêu]), `update_subject` (targetId/targetName, name?, code?, totalPeriods?), `delete_subject` (targetId/targetName).',
+    '- **Môn học**: `add_subject` (BẮT BUỘC điền đủ 3 trường trong `subject`: `name` [tên môn học], `code` [mã môn học viết hoa, ví dụ "LTW", "CSDL" — nếu người dùng nói rõ mã như "mã LTW" phải giữ đúng `"LTW"`, nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn], và `totalPeriods` [số tiết, mặc định 45 nếu không nêu]), `update_subject` (targetId/targetName, name?, code?, totalPeriods? — VÍ DỤ: khi người dùng nói "thêm mã môn TKMH cho môn thiết kế illustrator", "đặt mã môn...", "sửa mã môn...", BẮT BUỘC trả về action `update_subject` với `targetId` khớp môn đó trong ngữ cảnh, `targetName`, và `code: "TKMH"` viết hoa; giữ nguyên `name` và `totalPeriods` cũ nếu người dùng không đổi, tuyệt đối không trả `totalPeriods: 0`), `delete_subject` (targetId/targetName).',
     '- **Lớp học**: `add_class` (subjectName, subjectCode?, className, schoolName?, scheduleType?, totalPeriods?, startDate?, dayOfWeek?, shift?, startPeriod?, endPeriod?, room?), `update_class` (targetId/targetClassCode/targetClassName và các trường cần sửa như room, className, totalPeriods, schedule...), `delete_class` (targetId/targetClassCode/targetClassName).',
-    '- **Buổi dạy**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `update_session` (targetId/classCode/courseName/matchDate và các trường mới như date, startPeriod, endPeriod, room, note, status: "scheduled"|"completed"|"off"), `delete_session` (targetId/classCode/courseName/date/startPeriod).',
+    '- **Buổi dạy**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `update_session` (targetId/classCode/courseName/matchDate và các trường mới như date, startPeriod, endPeriod, room, note, status: "scheduled"|"completed"|"off"), `delete_session` (targetId/classCode/courseName/date/startPeriod/room — ví dụ "xóa buổi dạy bù ngày mai phòng B102" truyền date ngày mai + room: "B102").',
     '- Hệ thống tiết chuẩn: Sáng = tiết 1-5 (`morning`), Chiều = tiết 6-10 (`afternoon`), Tối = tiết 11-14 (`evening`). Thứ trong tuần: 1=Thứ 2..6=Thứ 7, 0=Chủ nhật.',
     '',
     '### 2. Nhóm Điều hướng & Thao tác giao diện (`navigate_tab`):',
     '- `tab`: `"schedule"` (Tab 1 Lịch dạy), `"courses"` (Tab 2 Lớp & Môn), `"stats"` (Tab 3 Thống kê), `"settings"` (Tab 4 Cài đặt).',
+    `- Với Tab 1 (\`schedule\`): Khi người dùng hỏi hoặc yêu cầu mở/xem lịch dạy của một ngày cụ thể (vd "mở lịch dạy ngày 25/12/2026", "xem lịch dạy thứ 4 tuần sau", "lịch dạy hôm nay", "ngày mai dạy mấy giờ"), BẮT BUỘC trả về \`tab: "schedule"\` kèm \`targetDate\` theo chuẩn "YYYY-MM-DD" (dựa vào ngày hôm nay ${todayIso} và mốc Thứ 2 tuần sau ${nextMondayIso}, trong đó tuần tính từ Thứ 2 đến Chủ nhật; ví dụ Thứ 4 tuần sau là ${addIsoDaysUtc(nextMondayIso, 2)}).`,
     '- Với Tab 2 (`courses`): khi người dùng ra lệnh tìm/lọc môn học, lớp học hoặc trường học (vd: "tìm những môn học có tên Lập trình", "lọc môn Cơ sở dữ liệu", "tìm lớp 25ĐH7B"), BẮT BUỘC trả về `tab: "courses"` và `searchQuery` chứa đúng từ khóa cần tìm (vd `"Lập trình"`, `"Cơ sở dữ liệu"`, `"25ĐH7B"`). Nếu người dùng nói "bỏ lọc", "xóa tìm kiếm" hoặc "hiện tất cả", trả về `tab: "courses"` và `searchQuery: ""` (chuỗi rỗng).',
-    '- Với Tab 3 (`stats`): hỗ trợ `filterType`: `"year"` (Theo Năm học), `"month"` (Theo Tháng), `"subject"` (Theo Môn học), `"school"` (Theo Trường); kèm `schoolYear` ("YYYY-YYYY") hoặc `month` ("YYYY-MM").',
+    '- Với Tab 3 (`stats`): CHỈ dùng khi người dùng muốn XEM/LỌC thống kê, ví dụ `"thống kê năm học 2029-2030"`, `"xem thống kê theo năm học"` → `navigate_tab` với `tab: "stats"`, `filterType: "year"`, `schoolYear: "2029-2030"`. Các giá trị `filterType`: `"year"` (Theo Năm học), `"month"` (Theo Tháng), `"subject"` (Theo Môn học), `"school"` (Theo Trường); kèm `schoolYear` ("YYYY-YYYY") hoặc `month` ("YYYY-MM"). Lưu ý phân biệt: `"tạo năm học 2029 2030"` / `"thêm năm học 2029-2030"` → `add_school_year`, KHÔNG phải `navigate_tab`.',
     '- Với Tab 4 (`settings`): hỗ trợ `settingsSection`: `"manage_subjects"` (mở modal Quản lý môn học), `"manage_schools"` (mục Trường dạy), `"export_json"` (Xuất JSON), `"import_json"` (Nhập JSON), `"api_key"` (cấu hình Gemini API Key), `"security_pin"` (bảo mật PIN), `"delete_all_data"` (mở modal Xóa hết dữ liệu có xác nhận bảo mật).',
     '- Nếu câu lệnh quá mơ hồ/thiếu thông tin bắt buộc tương ứng, trả `actions: [{ intent: "unknown" }]` và `message` tiếng Việt hướng dẫn ngắn gọn.',
     '',
     '### Ngữ cảnh dữ liệu hiện có trên máy:',
+    academicYears.length > 0
+      ? `- Năm học (${academicYears.length}): ${academicYears.join(', ')}`
+      : '- Năm học: (chưa có)',
     schools.length > 0
       ? `- Trường (${schools.length}): ${schools.map((sc) => `[id:${sc.id}] ${sc.name}`).join('; ')}`
       : '- Trường: (chưa có)',
@@ -785,7 +970,7 @@ export function buildGeminiCommandSystemInstruction(
   return { systemInstruction, todayIso };
 }
 
-function describeSingleActionPreview(action: AiParsedAction): string {
+export function describeSingleActionPreview(action: AiParsedAction): string {
   switch (action.type) {
     case 'add_school':
       return `Thêm trường "${action.args.name}"`;
@@ -793,10 +978,16 @@ function describeSingleActionPreview(action: AiParsedAction): string {
       return `Cập nhật trường "${action.args.targetName || action.args.name || ''}"`;
     case 'delete_school':
       return `Xóa trường "${action.args.targetName}"`;
+    case 'add_school_year':
+      return `Thêm năm học ${action.args.year}`;
+    case 'update_school_year':
+      return `Cập nhật năm học ${action.args.targetYear ? `${action.args.targetYear} → ` : ''}${action.args.year}`;
+    case 'delete_school_year':
+      return `Xóa năm học ${action.args.year}`;
     case 'add_subject':
       return `Thêm môn "${action.args.name}"${action.args.code ? ` [${action.args.code}]` : ''} (${action.args.totalPeriods ?? action.args.defaultPeriods} tiết)`;
     case 'update_subject':
-      return `Cập nhật môn "${action.args.targetName || action.args.name || ''}"`;
+      return `Cập nhật môn "${action.args.targetName || action.args.name || ''}"${action.args.code ? ` [${action.args.code}]` : ''}`;
     case 'delete_subject':
       return `Xóa môn "${action.args.targetName}"`;
     case 'add_class':
@@ -810,8 +1001,16 @@ function describeSingleActionPreview(action: AiParsedAction): string {
     case 'update_session':
       return `Cập nhật buổi dạy ${action.args.classCode || action.args.courseName || ''}`;
     case 'delete_session':
-      return `Xóa buổi dạy ${action.args.classCode || action.args.courseName || ''}`;
+      return `Xóa buổi dạy ${[
+        action.args.classCode || action.args.courseName || '',
+        action.args.room ? `P.${action.args.room}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')}`.trim();
     case 'navigate_tab':
+      if (action.args.tab === 'schedule' && action.args.targetDate) {
+        return `Mở lịch dạy ngày ${action.args.targetDate.split('-').reverse().join('/')}`;
+      }
       return action.args.searchQuery !== undefined
         ? action.args.searchQuery.trim()
           ? `Chuyển Tab 2 và lọc "${action.args.searchQuery.trim()}"`
@@ -1135,6 +1334,7 @@ export async function parseCommandWithGeminiRest(options: {
   context: Partial<AiCommandRequestContext>;
   timeoutMs?: number;
   externalSignal?: AbortSignal;
+  retryDelaysMs?: readonly number[];
 }): Promise<{ statusCode: number; payload: AiCommandResponse }> {
   const cleanKey = options.apiKey.trim();
   const cleanCommand = cleanStr(options.command);
@@ -1185,9 +1385,10 @@ export async function parseCommandWithGeminiRest(options: {
   let lastFailure: { statusCode: number; payload: AiCommandResponse } | null = null;
 
   try {
+    const retryDelays = options.retryDelaysMs ?? GEMINI_RETRY_DELAYS_MS;
     for (let modelIdx = 0; modelIdx < GEMINI_FALLBACK_MODELS.length; modelIdx++) {
       const model = GEMINI_FALLBACK_MODELS[modelIdx];
-      const maxRetriesForModel = GEMINI_RETRY_DELAYS_MS.length;
+      const maxRetriesForModel = retryDelays.length;
 
       for (let attempt = 0; attempt <= maxRetriesForModel; attempt++) {
         if (controller.signal.aborted) {
@@ -1234,9 +1435,9 @@ export async function parseCommandWithGeminiRest(options: {
           (outcome.statusCode === 503 || outcome.statusCode === 429);
 
         if (canRetrySameModel) {
-          const delayMs = GEMINI_RETRY_DELAYS_MS[attempt];
+          const delayMs = retryDelays[attempt];
           const remainingForWait = timeoutMs - (Date.now() - startedAt);
-          if (remainingForWait > delayMs + 800) {
+          if (remainingForWait > delayMs + 800 || delayMs <= 50) {
             await sleepWithAbort(delayMs, controller.signal);
             continue;
           }

@@ -19,6 +19,7 @@ interface SessionTableProps {
   onSelectSession: (session: TeachingSession) => void;
   onToggleSessionStatus?: (session: TeachingSession) => void;
   showEmptyRowLabel?: string; // e.g., "Trống" for empty days in Week View
+  highlightedDate?: string | null;
   readOnly?: boolean;
 }
 
@@ -31,6 +32,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
   onSelectSession,
   onToggleSessionStatus,
   showEmptyRowLabel = '',
+  highlightedDate = null,
   readOnly = false,
 }) => {
   const todayISO = getTodayISO();
@@ -70,6 +72,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
         <tbody>
           {groups.map((group, groupIdx) => {
             const isToday = group.date === todayISO;
+            const isHighlighted = Boolean(highlightedDate && group.date === highlightedDate);
             const isTodayActive = isToday && group.sessions.some((s) => s.status !== 'off');
             const isAltGroup = groupIdx % 2 === 1;
             const dow = new Date(`${group.date}T12:00:00`).getDay();
@@ -91,13 +94,17 @@ export const SessionTable: React.FC<SessionTableProps> = ({
 
             const dayBgClass = hasGroupConflict
               ? 'bg-red-200/80 dark:bg-red-950/80'
+              : isHighlighted
+              ? 'bg-blue-50/90 dark:bg-blue-500/20'
               : isTodayActive
               ? 'bg-red-50/85 dark:bg-red-500/15'
               : isAltGroup
               ? 'bg-slate-100/75 dark:bg-[#3A3A3C]/85'
               : 'bg-white/85 dark:bg-[#2C2C2E]/85';
 
-            const rowHoverClass = isTodayActive
+            const rowHoverClass = isHighlighted
+              ? 'hover:bg-blue-100/75 active:bg-blue-100/90 dark:hover:bg-blue-500/25 dark:active:bg-blue-500/30'
+              : isTodayActive
               ? 'hover:bg-red-100/70 active:bg-red-100/85 dark:hover:bg-red-500/20 dark:active:bg-red-500/25'
               : isAltGroup
               ? 'hover:bg-slate-200/65 active:bg-blue-50/75 dark:hover:bg-[#48484A]/85 dark:active:bg-blue-950/40'
@@ -112,7 +119,11 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     : undefined
                 }
                 className={`py-2.5 pl-2.5 pr-1 align-top border-r border-slate-200/70 dark:border-[#3F3F42] ${
-                  isTodayActive ? 'border-l-2 border-l-red-400 dark:border-l-red-400/80' : ''
+                  isHighlighted && !hasGroupConflict
+                    ? 'border-l-4 border-l-blue-600 dark:border-l-blue-400'
+                    : isTodayActive
+                    ? 'border-l-2 border-l-red-400 dark:border-l-red-400/80'
+                    : ''
                 } ${dayBorderClass} ${dayBgClass} ${
                   showStatusColumn && firstSession ? 'cursor-pointer' : ''
                 }`}
@@ -121,7 +132,9 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                   className={`${
                     showCourseInfo ? 'text-[12px] sm:text-[13px]' : 'text-[11px]'
                   } leading-tight whitespace-nowrap ${
-                    isTodayActive
+                    isHighlighted && !hasGroupConflict
+                      ? 'font-bold text-blue-700 dark:text-blue-300'
+                      : isTodayActive
                       ? 'font-bold text-red-600 dark:text-red-400'
                       : isToday
                       ? 'font-semibold text-slate-600 dark:text-[#A1A1AA]'
@@ -132,7 +145,9 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                 </div>
                 <div
                   className={`mt-0.5 text-[12px] sm:text-[13px] font-bold leading-tight tabular-nums whitespace-nowrap ${
-                    isTodayActive
+                    isHighlighted && !hasGroupConflict
+                      ? 'text-blue-700 dark:text-blue-300'
+                      : isTodayActive
                       ? 'text-red-600 dark:text-red-400'
                       : 'text-slate-900 dark:text-[#F4F4F5]'
                   }`}
@@ -144,13 +159,21 @@ export const SessionTable: React.FC<SessionTableProps> = ({
 
             if (group.sessions.length === 0) {
               return (
-                <tr key={group.date} className={`${dayBorderClass} ${dayBgClass}`}>
+                <tr
+                  key={group.date}
+                  data-schedule-date={group.date}
+                  className={`${dayBorderClass} ${dayBgClass}`}
+                >
                   {dayCell(1)}
                   <td
                     colSpan={showStatusColumn ? 3 : 2}
-                    className="py-3 px-2.5 align-middle text-xs text-slate-400 dark:text-[#A1A1AA]"
+                    className={`py-3 px-2.5 align-middle text-xs ${
+                      isHighlighted
+                        ? 'font-medium text-blue-700/85 dark:text-blue-300/85'
+                        : 'text-slate-400 dark:text-[#A1A1AA]'
+                    }`}
                   >
-                    {showEmptyRowLabel || null}
+                    {showEmptyRowLabel || (isHighlighted ? 'Chưa có lịch dạy trong ngày này' : null)}
                   </td>
                 </tr>
               );
@@ -199,6 +222,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
               return (
                 <tr
                   key={ses.id}
+                  data-schedule-date={isFirst ? group.date : undefined}
                   role={showStatusColumn ? undefined : 'button'}
                   tabIndex={showStatusColumn ? undefined : 0}
                   onClick={showStatusColumn ? undefined : () => onSelectSession(ses)}

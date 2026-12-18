@@ -50,6 +50,7 @@ interface ScheduleTabProps {
   readOnly?: boolean;
   modalOpen?: boolean;
   isActive?: boolean;
+  scheduleCommand?: { seq: number; targetDate: string } | null;
   innerSwipeClaimedRef?: React.MutableRefObject<boolean>;
   externalSwipeBridgeRef?: React.MutableRefObject<ScheduleExternalSwipeBridge | null>;
 }
@@ -77,6 +78,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   readOnly = false,
   modalOpen = false,
   isActive = true,
+  scheduleCommand = null,
   innerSwipeClaimedRef,
   externalSwipeBridgeRef,
 }) => {
@@ -156,10 +158,39 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const weekPaneRef = useRef<HTMLDivElement>(null);
+  const weekScrollRef = useRef<HTMLDivElement>(null);
   const monthPaneRef = useRef<HTMLDivElement>(null);
 
   const [isDragging, setIsDragging] = useState(false);
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
+
+  const activeHighlightedDate = useMemo(() => {
+    if (!scheduleCommand?.targetDate) return null;
+    return weekDays.includes(scheduleCommand.targetDate) ? scheduleCommand.targetDate : null;
+  }, [scheduleCommand, weekDays]);
+
+  useEffect(() => {
+    if (!scheduleCommand?.targetDate || !isActive) return;
+    const targetDate = scheduleCommand.targetDate;
+    const timer = window.setTimeout(() => {
+      if (mode === 'week') {
+        const rowEl = weekScrollRef.current?.querySelector(
+          `[data-schedule-date="${targetDate}"]`
+        );
+        if (rowEl instanceof HTMLElement) {
+          rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      } else {
+        const cellEl = monthPaneRef.current?.querySelector(
+          `[data-month-date="${targetDate}"]`
+        );
+        if (cellEl instanceof HTMLElement) {
+          cellEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+    }, 130);
+    return () => window.clearTimeout(timer);
+  }, [scheduleCommand?.seq, scheduleCommand?.targetDate, isActive, modalOpen, mode, weekStart]);
 
   const gestureRef = useRef<{
     startX: number;
@@ -544,7 +575,10 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               </div>
 
               {/* Scrollable 3-Column Weekly Schedule Table */}
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]">
+              <div
+                ref={weekScrollRef}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain no-scrollbar touch-pan-y pt-2.5 pb-[calc(max(env(safe-area-inset-bottom,0px),10px)_+_76px)]"
+              >
                 <SessionTable
                   groups={weekDays.map((date) => ({
                     date,
@@ -553,6 +587,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   schoolMap={schoolMap}
                   courseMap={courseMap}
                   showCourseInfo
+                  highlightedDate={activeHighlightedDate}
                   onSelectSession={onSelectSession}
                 />
               </div>
@@ -653,6 +688,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   return (
                     <div
                       key={cell.date}
+                      data-month-date={cell.date}
                       role="button"
                       tabIndex={0}
                       title={

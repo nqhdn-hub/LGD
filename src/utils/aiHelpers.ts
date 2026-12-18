@@ -1,0 +1,698 @@
+import type {
+  AiAddClassArgs,
+  AiAddSessionArgs,
+  AiAddSubjectArgs,
+  AiCommandRequestContext,
+  AiDeleteSessionArgs,
+  AiUpdateClassArgs,
+  AiUpdateSessionArgs,
+  AiUpdateSubjectArgs,
+} from '../types/ai';
+import type {
+  Course,
+  ScheduleType,
+  School,
+  SessionStatus,
+  ShiftType,
+  Subject,
+  TeachingSession,
+} from '../types/schedule';
+import { inferAcademicTerm } from './academic';
+import { getDayOfWeek, getTodayISO } from './date';
+import { getPeriodRangeDetails, SHIFT_MAP } from './periods';
+import { normalizeSearchText } from './string';
+import {
+  composeClassCode,
+  DEFAULT_SUBJECT_PERIODS,
+  formatClassName,
+  formatSubjectCode,
+  formatSubjectName,
+  normalizeSubjectKey,
+  suggestSubjectCode,
+} from './subjects';
+
+export function normalizeTextKey(val?: string): string {
+  return (val ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi');
+}
+
+export function normalizeRoomKey(val?: string): string {
+  return (val ?? '')
+    .trim()
+    .replace(/^(phòng|phong|p\.?)\s*/i, '')
+    .replace(/\s+/g, '')
+    .toLocaleLowerCase('vi');
+}
+
+export function formatDateVi(iso?: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '—';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+export function formatStatusLabel(status?: SessionStatus): string {
+  if (status === 'completed') return 'Đã dạy';
+  if (status === 'off') return 'Báo nghỉ';
+  return 'Chưa dạy';
+}
+
+export function matchSchoolByName(schools: School[], name?: string): School | undefined {
+  if (schools.length === 0) return undefined;
+  const clean = normalizeTextKey(name);
+  if (!clean) return schools[0];
+  return (
+    schools.find((s) => normalizeTextKey(s.name) === clean) ||
+    schools.find(
+      (s) =>
+        normalizeTextKey(s.name).includes(clean) ||
+        clean.includes(normalizeTextKey(s.name))
+    ) ||
+    schools[0]
+  );
+}
+
+export function resolveTargetSchool(
+  schools: School[],
+  targetId?: string,
+  targetName?: string
+): School | undefined {
+  if (targetId) {
+    const byId = schools.find((s) => s.id === targetId);
+    if (byId) return byId;
+  }
+  const clean = normalizeTextKey(targetName);
+  if (!clean) return undefined;
+  return (
+    schools.find((s) => normalizeTextKey(s.name) === clean) ||
+    schools.find(
+      (s) =>
+        normalizeTextKey(s.name).includes(clean) ||
+        clean.includes(normalizeTextKey(s.name))
+    )
+  );
+}
+
+export function resolveTargetSubject(
+  subjects: Subject[],
+  targetId?: string,
+  targetName?: string,
+  fallbackName?: string
+): Subject | undefined {
+  if (targetId) {
+    const byId = subjects.find((s) => s.id === targetId);
+    if (byId) return byId;
+  }
+  const lookup = (targetName ?? '').trim() || (fallbackName ?? '').trim();
+  const key = normalizeSubjectKey(lookup);
+  const asciiKey = normalizeSearchText(lookup);
+  const code = formatSubjectCode(lookup);
+  if (!key && !asciiKey && !code) return undefined;
+  return (
+    subjects.find((s) => key && normalizeSubjectKey(s.name) === key) ||
+    subjects.find((s) => code && formatSubjectCode(s.code) === code) ||
+    subjects.find((s) => asciiKey && normalizeSearchText(s.name) === asciiKey) ||
+    subjects.find((s) => {
+      const sKey = normalizeSubjectKey(s.name);
+      const sAscii = normalizeSearchText(s.name);
+      return Boolean(
+        (key && sKey && (sKey.includes(key) || key.includes(sKey))) ||
+          (asciiKey && sAscii && (sAscii.includes(asciiKey) || asciiKey.includes(sAscii)))
+      );
+    })
+  );
+}
+
+export function resolveTargetCourse(
+  courses: Course[],
+  targetId?: string,
+  targetClassCode?: string,
+  targetClassName?: string,
+  fallbackSubjectName?: string
+): Course | undefined {
+  if (targetId) {
+    const byId = courses.find((c) => c.id === targetId);
+    if (byId) return byId;
+  }
+  const codeKey = normalizeTextKey(targetClassCode);
+  const nameKey = normalizeTextKey(targetClassName);
+  const subjKey = normalizeSubjectKey(fallbackSubjectName ?? '');
+
+  if (codeKey) {
+    const exactCode = courses.find((c) => normalizeTextKey(c.classCode) === codeKey);
+    if (exactCode) return exactCode;
+  }
+  if (nameKey) {
+    const exactName = courses.find(
+      (c) =>
+        normalizeTextKey(c.className) === nameKey ||
+        normalizeTextKey(c.classCode) === nameKey
+    );
+    if (exactName) return exactName;
+  }
+  const searchKey = codeKey || nameKey;
+  if (searchKey) {
+    const partial = courses.find(
+      (c) =>
+        normalizeTextKey(c.classCode).includes(searchKey) ||
+        normalizeTextKey(c.className).includes(searchKey) ||
+        searchKey.includes(normalizeTextKey(c.classCode)) ||
+        (normalizeTextKey(c.className) &&
+          searchKey.includes(normalizeTextKey(c.className)))
+    );
+    if (partial) return partial;
+  }
+  if (subjKey) {
+    return courses.find((c) => normalizeSubjectKey(c.name) === subjKey);
+  }
+  return undefined;
+}
+
+export function resolveTargetSession(
+  sessions: TeachingSession[],
+  opts: {
+    targetId?: string;
+    courseName?: string;
+    classCode?: string;
+    date?: string;
+    startPeriod?: number;
+    room?: string;
+  },
+  todayISO: string
+): TeachingSession | undefined {
+  if (opts.targetId) {
+    const byId = sessions.find((s) => s.id === opts.targetId);
+    if (byId) return byId;
+  }
+
+  const codeKey = normalizeTextKey(opts.classCode);
+  const nameKey = normalizeSubjectKey(opts.courseName ?? '');
+  const roomKey = normalizeRoomKey(opts.room);
+
+  const isRoomMatch = (sessionRoom?: string): boolean => {
+    if (!roomKey) return true;
+    const sRoom = normalizeRoomKey(sessionRoom);
+    if (!sRoom) return false;
+    return sRoom === roomKey || sRoom.includes(roomKey) || roomKey.includes(sRoom);
+  };
+
+  const isCodeOrNameMatch = (s: TeachingSession): boolean => {
+    if (!codeKey && !nameKey) return true;
+    const sCode = normalizeTextKey(s.classCode);
+    const sName = normalizeSubjectKey(s.courseName);
+    const codeHit = Boolean(
+      codeKey && (sCode === codeKey || sCode.includes(codeKey) || codeKey.includes(sCode))
+    );
+    const nameHit = Boolean(
+      nameKey && (sName === nameKey || sName.includes(nameKey) || nameKey.includes(sName))
+    );
+    return codeHit || nameHit;
+  };
+
+  const scoreSession = (s: TeachingSession): number => {
+    let score = 0;
+    if (opts.date && s.date === opts.date) score += 100;
+    if (roomKey) {
+      const sRoom = normalizeRoomKey(s.room);
+      if (sRoom && sRoom === roomKey) score += 90;
+      else if (sRoom && (sRoom.includes(roomKey) || roomKey.includes(sRoom))) score += 55;
+    }
+    if (typeof opts.startPeriod === 'number' && s.startPeriod === opts.startPeriod) {
+      score += 40;
+    }
+    if (codeKey) {
+      const sCode = normalizeTextKey(s.classCode);
+      if (sCode === codeKey) score += 80;
+      else if (sCode.includes(codeKey) || codeKey.includes(sCode)) score += 50;
+    }
+    if (nameKey) {
+      const sName = normalizeSubjectKey(s.courseName);
+      if (sName === nameKey) score += 60;
+      else if (sName.includes(nameKey) || nameKey.includes(sName)) score += 35;
+    }
+    return score;
+  };
+
+  // Tier 1: Exact match across all provided filters (date, period, room, code/name)
+  let candidates = sessions.filter((s) => {
+    if (opts.date && s.date !== opts.date) return false;
+    if (typeof opts.startPeriod === 'number' && s.startPeriod !== opts.startPeriod) {
+      return false;
+    }
+    if (roomKey && !isRoomMatch(s.room)) return false;
+    return isCodeOrNameMatch(s);
+  });
+
+  // Tier 2: Date matched, relax startPeriod (or generic courseName like "dạy bù" when room matched)
+  if (candidates.length === 0 && opts.date) {
+    if (roomKey) {
+      candidates = sessions.filter((s) => s.date === opts.date && isRoomMatch(s.room));
+    } else if (codeKey || nameKey) {
+      candidates = sessions.filter(
+        (s) => s.date === opts.date && isCodeOrNameMatch(s)
+      );
+    }
+    if (candidates.length === 0 && !roomKey) {
+      candidates = sessions.filter((s) => s.date === opts.date);
+    }
+  }
+
+  // Tier 3: Match without strict date constraint when code/name/room given
+  if (candidates.length === 0 && (codeKey || nameKey || roomKey)) {
+    candidates = sessions.filter((s) => {
+      if (roomKey && !isRoomMatch(s.room)) return false;
+      return isCodeOrNameMatch(s);
+    });
+  }
+
+  if (candidates.length === 0) return undefined;
+
+  return [...candidates].sort((a, b) => {
+    const scoreDiff = scoreSession(b) - scoreSession(a);
+    if (scoreDiff !== 0) return scoreDiff;
+    const aUpcoming = a.date >= todayISO ? 0 : 1;
+    const bUpcoming = b.date >= todayISO ? 0 : 1;
+    if (aUpcoming !== bUpcoming) return aUpcoming - bUpcoming;
+    return a.date.localeCompare(b.date) || a.startPeriod - b.startPeriod;
+  })[0];
+}
+
+export function matchSubjectForClass(
+  subjects: Subject[],
+  subjectName: string,
+  subjectCode?: string
+): Subject | undefined {
+  const key = normalizeSubjectKey(subjectName);
+  const code = formatSubjectCode(subjectCode);
+  return (
+    subjects.find((s) => key && normalizeSubjectKey(s.name) === key) ||
+    subjects.find((s) => code && formatSubjectCode(s.code) === code) ||
+    subjects.find((s) => {
+      const sKey = normalizeSubjectKey(s.name);
+      return Boolean(key && sKey && (sKey.includes(key) || key.includes(sKey)));
+    })
+  );
+}
+
+export function resolveDefaultPeriodBounds(
+  shift?: ShiftType,
+  startPeriod?: number,
+  endPeriod?: number
+) {
+  if (typeof startPeriod === 'number' && Number.isFinite(startPeriod)) {
+    const safeStart = Math.max(1, Math.min(14, Math.round(startPeriod)));
+    const safeEnd =
+      typeof endPeriod === 'number' && Number.isFinite(endPeriod)
+        ? Math.max(safeStart, Math.min(14, Math.round(endPeriod)))
+        : Math.min(14, safeStart + 2);
+    return getPeriodRangeDetails(safeStart, safeEnd);
+  }
+  const shiftCfg = SHIFT_MAP[shift ?? 'morning'];
+  return getPeriodRangeDetails(shiftCfg.startPeriod, shiftCfg.endPeriod);
+}
+
+export function buildCompactSessionsContext(
+  sessions: TeachingSession[],
+  todayISO: string
+): AiCommandRequestContext['sessions'] {
+  if (sessions.length === 0) return [];
+  const upcoming = sessions
+    .filter((s) => s.date >= todayISO)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startPeriod - b.startPeriod)
+    .slice(0, 35);
+  const past = sessions
+    .filter((s) => s.date < todayISO)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.startPeriod - a.startPeriod)
+    .slice(0, 20);
+  const combined = [...upcoming, ...past].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.startPeriod - b.startPeriod
+  );
+  return combined.map((s) => ({
+    id: s.id,
+    courseId: s.courseId,
+    courseName: s.courseName,
+    classCode: s.classCode,
+    date: s.date,
+    startPeriod: s.startPeriod,
+    endPeriod: s.endPeriod,
+    room: s.room,
+    status: s.status,
+  }));
+}
+
+export function computeAddSubjectDraft(args: AiAddSubjectArgs): {
+  name: string;
+  code: string;
+  periods: string;
+} {
+  const resolvedName = formatSubjectName(args.name);
+  const rawCode = args.code || args.subjectCode || args.maMon || '';
+  const resolvedCode =
+    formatSubjectCode(rawCode).trim().toUpperCase() || suggestSubjectCode(resolvedName);
+  const resolvedPeriods =
+    args.totalPeriods ?? args.defaultPeriods ?? DEFAULT_SUBJECT_PERIODS;
+  return {
+    name: resolvedName,
+    code: resolvedCode,
+    periods: String(resolvedPeriods || DEFAULT_SUBJECT_PERIODS),
+  };
+}
+
+export function computeUpdateSubjectDraft(
+  payload: AiUpdateSubjectArgs,
+  subjects: Subject[]
+): {
+  target: Subject | undefined;
+  name: string;
+  code: string;
+  periods: string;
+} {
+  const target = resolveTargetSubject(
+    subjects,
+    payload.targetId,
+    payload.targetName,
+    payload.name
+  );
+  const aiCodeRaw =
+    (typeof payload.code === 'string' && payload.code.trim() ? payload.code : undefined) ??
+    (typeof payload.subjectCode === 'string' && payload.subjectCode.trim()
+      ? payload.subjectCode
+      : undefined) ??
+    (typeof payload.maMon === 'string' && payload.maMon.trim() ? payload.maMon : undefined);
+  const initialCode = formatSubjectCode((aiCodeRaw ?? target?.code ?? '').toString())
+    .trim()
+    .toUpperCase();
+  const aiName =
+    typeof payload.name === 'string' && payload.name.trim()
+      ? formatSubjectName(payload.name)
+      : '';
+  const rawAiPeriods = payload.totalPeriods ?? payload.defaultPeriods;
+  const validAiPeriods =
+    typeof rawAiPeriods === 'number' &&
+    Number.isFinite(rawAiPeriods) &&
+    rawAiPeriods > 0
+      ? Math.round(rawAiPeriods)
+      : undefined;
+
+  return {
+    target,
+    name: aiName || target?.name || formatSubjectName(payload.targetName ?? ''),
+    code: initialCode,
+    periods: String(validAiPeriods ?? target?.defaultPeriods ?? DEFAULT_SUBJECT_PERIODS),
+  };
+}
+
+export function computeAddClassPreview(
+  args: AiAddClassArgs,
+  deps: {
+    subjects: Subject[];
+    schools: School[];
+    selectedSchoolId: string;
+    availableAcademicYears: string[];
+    todayISO?: string;
+  }
+) {
+  const matchedSubject = matchSubjectForClass(
+    deps.subjects,
+    args.subjectName,
+    args.subjectCode
+  );
+  const resolvedSubjName = matchedSubject?.name ?? formatSubjectName(args.subjectName);
+  const resolvedSubjCode =
+    matchedSubject?.code ?? formatSubjectCode(args.subjectCode);
+  const resolvedClassName = formatClassName(args.className);
+  const composedCode = composeClassCode(resolvedClassName, resolvedSubjCode);
+  const totalPeriods =
+    args.totalPeriods && args.totalPeriods > 0
+      ? args.totalPeriods
+      : matchedSubject?.defaultPeriods ?? DEFAULT_SUBJECT_PERIODS;
+  const startDate = args.startDate || deps.todayISO || getTodayISO();
+  const term = inferAcademicTerm(startDate);
+  const academicYear = deps.availableAcademicYears.includes(term.academicYear)
+    ? term.academicYear
+    : deps.availableAcademicYears[0] || term.academicYear;
+  const dayOfWeek =
+    typeof args.dayOfWeek === 'number' ? args.dayOfWeek : getDayOfWeek(startDate);
+  const periodDetails = resolveDefaultPeriodBounds(
+    args.shift,
+    args.startPeriod,
+    args.endPeriod
+  );
+  const scheduleType: ScheduleType = args.scheduleType ?? 'fixed';
+  const school =
+    deps.schools.find((s) => s.id === deps.selectedSchoolId) ?? deps.schools[0];
+
+  return {
+    matchedSubject,
+    resolvedSubjName,
+    resolvedSubjCode,
+    resolvedClassName,
+    composedCode,
+    totalPeriods,
+    startDate,
+    academicYear,
+    semester: term.semester,
+    dayOfWeek,
+    periodDetails,
+    scheduleType,
+    room: args.room?.trim() || '',
+    school,
+  };
+}
+
+export function computeUpdateClassPreview(
+  args: AiUpdateClassArgs,
+  deps: {
+    courses: Course[];
+    subjects: Subject[];
+    schools: School[];
+  }
+) {
+  const target = resolveTargetCourse(
+    deps.courses,
+    args.targetId,
+    args.targetClassCode,
+    args.targetClassName,
+    args.subjectName
+  );
+  if (!target) {
+    return { target: undefined, args };
+  }
+
+  const oldSubject = deps.subjects.find((s) => s.id === target.subjectId);
+  const newSubject = args.subjectName
+    ? matchSubjectForClass(deps.subjects, args.subjectName, args.subjectCode)
+    : oldSubject;
+
+  const nextSubjectName =
+    newSubject?.name ??
+    (args.subjectName ? formatSubjectName(args.subjectName) : target.name);
+  const nextSubjectCode =
+    newSubject?.code ??
+    (args.subjectCode !== undefined
+      ? formatSubjectCode(args.subjectCode)
+      : oldSubject?.code);
+
+  const nextClassName = args.className
+    ? formatClassName(args.className)
+    : target.className || target.classCode;
+  const nextClassCode =
+    composeClassCode(nextClassName, nextSubjectCode) || nextClassName || target.classCode;
+
+  const oldSchool = deps.schools.find((s) => s.id === target.schoolId);
+  const nextSchool = args.schoolName
+    ? resolveTargetSchool(deps.schools, undefined, args.schoolName) ?? oldSchool
+    : oldSchool;
+
+  const nextTotalPeriods =
+    typeof args.totalPeriods === 'number' && args.totalPeriods > 0
+      ? Math.round(args.totalPeriods)
+      : target.totalPeriods;
+
+  const nextScheduleType: ScheduleType = args.scheduleType ?? target.scheduleType;
+
+  const baseSlot = target.weeklySlots[0];
+  const hasScheduleChange =
+    args.room !== undefined ||
+    args.dayOfWeek !== undefined ||
+    args.shift !== undefined ||
+    args.startPeriod !== undefined ||
+    args.endPeriod !== undefined;
+
+  const nextDayOfWeek =
+    typeof args.dayOfWeek === 'number'
+      ? args.dayOfWeek
+      : baseSlot?.dayOfWeek ?? getDayOfWeek(target.startDate);
+  const nextRoom =
+    args.room !== undefined ? args.room.trim() : baseSlot?.room ?? '';
+  const nextPeriodDetails = resolveDefaultPeriodBounds(
+    args.shift ?? baseSlot?.shift,
+    args.startPeriod ?? baseSlot?.startPeriod,
+    args.endPeriod ?? baseSlot?.endPeriod
+  );
+
+  return {
+    target,
+    args,
+    oldSubject,
+    newSubject,
+    oldSchool,
+    nextSchool,
+    nextSubjectName,
+    nextSubjectCode,
+    nextClassName,
+    nextClassCode,
+    nextTotalPeriods,
+    nextScheduleType,
+    hasScheduleChange,
+    baseSlot,
+    nextDayOfWeek,
+    nextRoom,
+    nextPeriodDetails,
+  };
+}
+
+export function computeAddSessionPreview(
+  args: AiAddSessionArgs,
+  deps: {
+    schools: School[];
+    selectedSchoolId: string;
+    availableAcademicYears: string[];
+    todayISO?: string;
+  }
+) {
+  const date = args.date || deps.todayISO || getTodayISO();
+  const term = inferAcademicTerm(date);
+  const academicYear = deps.availableAcademicYears.includes(term.academicYear)
+    ? term.academicYear
+    : deps.availableAcademicYears[0] || term.academicYear;
+  const periodDetails = resolveDefaultPeriodBounds(
+    args.shift ?? 'afternoon',
+    args.startPeriod,
+    args.endPeriod
+  );
+  const school =
+    deps.schools.find((s) => s.id === deps.selectedSchoolId) ?? deps.schools[0];
+  const courseName = formatSubjectName(args.courseName);
+  const classCode = (args.classCode || courseName).trim().toUpperCase();
+
+  return {
+    courseName,
+    classCode,
+    date,
+    academicYear,
+    semester: term.semester,
+    scheduleType: (args.scheduleType ?? 'visiting') as ScheduleType,
+    periodDetails,
+    room: args.room?.trim() || '',
+    note: args.note?.trim() || undefined,
+    status: (args.status ?? 'scheduled') as SessionStatus,
+    school,
+  };
+}
+
+export function computeUpdateSessionPreview(
+  args: AiUpdateSessionArgs,
+  sessions: TeachingSession[],
+  todayISO: string
+) {
+  const target = resolveTargetSession(
+    sessions,
+    {
+      targetId: args.targetId,
+      courseName: args.courseName,
+      classCode: args.classCode,
+      date: args.matchDate,
+    },
+    todayISO
+  );
+  if (!target) {
+    return { target: undefined, args };
+  }
+
+  const nextDate = args.date || target.date;
+  const nextRoom = args.room !== undefined ? args.room.trim() : target.room;
+  const nextNote = args.note !== undefined ? args.note.trim() : target.note ?? '';
+  const nextStatus: SessionStatus = args.status ?? target.status;
+
+  const hasPeriodChange =
+    args.shift !== undefined ||
+    args.startPeriod !== undefined ||
+    args.endPeriod !== undefined;
+  const nextPeriodDetails = hasPeriodChange
+    ? resolveDefaultPeriodBounds(
+        args.shift ?? target.shift,
+        args.startPeriod ?? target.startPeriod,
+        args.endPeriod ?? target.endPeriod
+      )
+    : {
+        shift: target.shift,
+        startPeriod: target.startPeriod,
+        endPeriod: target.endPeriod,
+        startTime: target.startTime,
+        endTime: target.endTime,
+        periodCount: target.periodCount,
+      };
+
+  return {
+    target,
+    args,
+    nextDate,
+    nextRoom,
+    nextNote,
+    nextStatus,
+    nextPeriodDetails,
+  };
+}
+
+export function computeDeleteSessionPreview(
+  args: AiDeleteSessionArgs,
+  sessions: TeachingSession[],
+  todayISO: string
+) {
+  const target = resolveTargetSession(
+    sessions,
+    {
+      targetId: args.targetId,
+      courseName: args.courseName,
+      classCode: args.classCode,
+      date: args.date,
+      startPeriod: args.startPeriod,
+      room: args.room,
+    },
+    todayISO
+  );
+  return { target, args };
+}
+
+export function buildScheduleDateNavigationReply(
+  targetDate: string,
+  sessions: TeachingSession[],
+  courses: Course[]
+): string {
+  const formattedDate = formatDateVi(targetDate);
+  const daySessions = sessions
+    .filter((s) => s.date === targetDate && s.status !== 'off')
+    .sort((a, b) => a.startPeriod - b.startPeriod);
+
+  if (daySessions.length === 0) {
+    return `Ngày ${formattedDate} hiện chưa có lịch dạy nào. Đã chuyển Tab 1 sang tuần chứa ngày ${formattedDate}.`;
+  }
+
+  return [
+    `Lịch dạy ngày ${formattedDate} (${daySessions.length} buổi):`,
+    ...daySessions.map((ses) => {
+      const linkedCourse = ses.courseId
+        ? courses.find((c) => c.id === ses.courseId)
+        : undefined;
+      const name = linkedCourse?.name || ses.courseName;
+      const classCode = linkedCourse?.classCode || ses.classCode;
+      const roomStr = ses.room
+        ? /^(phòng|p\.?\s*\d|lab)/i.test(ses.room)
+          ? ses.room
+          : `Phòng ${ses.room}`
+        : 'Chưa có phòng';
+      return `• ${name}${classCode ? ` (${classCode})` : ''} — Tiết ${ses.startPeriod}–${ses.endPeriod} (${ses.startTime}–${ses.endTime}) · ${roomStr}`;
+    }),
+    '',
+    `Đã mở lịch dạy tuần chứa ngày ${formattedDate}.`,
+  ].join('\n');
+}

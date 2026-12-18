@@ -30,7 +30,7 @@ import {
   mergeAcademicYears,
   parseAcademicYearInput,
 } from './utils/academic';
-import { getTodayISO, getWeekStartMonday } from './utils/date';
+import { formatFullDate, getTodayISO, getWeekStartMonday } from './utils/date';
 import {
   createId,
   generateSessions,
@@ -1450,10 +1450,10 @@ export default function App() {
   );
 
   const handleAddAcademicYear = useCallback(
-    (rawYear: string) => {
-      if (isReadOnlyViewer) return;
+    (rawYear: string): boolean => {
+      if (isReadOnlyViewer) return false;
       const formatted = parseAcademicYearInput(rawYear);
-      if (!formatted) return;
+      if (!formatted) return false;
       applyAtomicStateMutation((prev) => {
         const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
         if (currentList.includes(formatted)) {
@@ -1463,7 +1463,8 @@ export default function App() {
           ...prev,
           academicYears: [formatted, ...currentList].sort((a, b) => b.localeCompare(a)),
         };
-      });
+      }, true);
+      return true;
     },
     [isReadOnlyViewer, applyAtomicStateMutation]
   );
@@ -1482,7 +1483,7 @@ export default function App() {
           ...prev,
           academicYears: nextYears,
         };
-      });
+      }, true);
       setCourseYearFilter((prev) => (prev === year ? fallbackYear : prev));
       setStatYear((prev) => (prev === year ? fallbackYear : prev));
     },
@@ -2742,6 +2743,10 @@ export default function App() {
     return clean;
   }, []);
 
+  const [scheduleCommand, setScheduleCommand] = useState<{
+    seq: number;
+    targetDate: string;
+  } | null>(null);
   const [statsCommand, setStatsCommand] = useState<StatsExternalCommand | null>(null);
   const [settingsCommand, setSettingsCommand] = useState<{
     seq: number;
@@ -2759,12 +2764,33 @@ export default function App() {
   }, []);
 
   const handleNavigateFromAi = useCallback(
-    (nav: AiNavigateTabArgs) => {
-      setAiAssistantOpen(false);
+    (nav: AiNavigateTabArgs, options?: { keepOpen?: boolean }) => {
+      if (!options?.keepOpen) {
+        setAiAssistantOpen(false);
+      }
       setActiveTab(nav.tab);
 
       if (nav.tab === 'schedule') {
-        notify('Đã chuyển sang Tab 1 — Lịch dạy.');
+        if (nav.targetDate) {
+          const targetMonday = getWeekStartMonday(nav.targetDate);
+          const seq = ++commandSeqRef.current;
+          setCalendarMode('week');
+          setWeekStart(targetMonday);
+          setMonthKey(nav.targetDate.slice(0, 7));
+          setSelectedDate(nav.targetDate);
+          setScheduleCommand({ seq, targetDate: nav.targetDate });
+          const hasActiveOnDay = latestDataRef.current.sessions.some(
+            (s) => s.date === nav.targetDate && s.status !== 'off'
+          );
+          const formattedDate = formatFullDate(nav.targetDate);
+          notify(
+            hasActiveOnDay
+              ? `Đã mở lịch dạy tuần chứa ngày ${formattedDate}.`
+              : `Ngày ${formattedDate} hiện chưa có lịch dạy nào.`
+          );
+        } else {
+          notify('Đã chuyển sang Tab 1 — Lịch dạy.');
+        }
         return;
       }
 
@@ -3375,6 +3401,7 @@ export default function App() {
                   readOnly={isReadOnlyViewer}
                   modalOpen={isAnyModalOpen || globalSearchOpen || isSearchFocused}
                   isActive={activeTab === 'schedule'}
+                  scheduleCommand={scheduleCommand}
                   innerSwipeClaimedRef={innerSwipeClaimedRef}
                   externalSwipeBridgeRef={scheduleSwipeBridgeRef}
                 />
@@ -3971,6 +3998,8 @@ export default function App() {
             courses={data.courses}
             sessions={data.sessions}
             availableAcademicYears={availableAcademicYears}
+            onAddAcademicYear={handleAddAcademicYear}
+            onDeleteAcademicYear={handleDeleteAcademicYear}
             onCreateSchool={handleAddSchool}
             onUpdateSchool={handleUpdateSchool}
             onDeleteSchool={handleDeleteSchool}
