@@ -41,7 +41,7 @@ interface CourseFormSheetProps {
   onQuickAddSubject: (input: {
     name: string;
     code?: string;
-    defaultPeriods?: number;
+    defaultPeriods: number;
   }) => Subject | null;
   onAddAcademicYear?: (year: string) => void;
   onOpenSettings?: () => void;
@@ -106,14 +106,16 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
   const [quickSubjPeriods, setQuickSubjPeriods] = useState('');
   const [quickSubjError, setQuickSubjError] = useState<string | null>(null);
 
+  const safeSubjects = useMemo(() => subjects ?? [], [subjects]);
+
   const sortedSubjects = useMemo(
-    () => [...subjects].sort((a, b) => a.name.localeCompare(b.name, 'vi')),
-    [subjects]
+    () => [...safeSubjects].sort((a, b) => a.name.localeCompare(b.name, 'vi')),
+    [safeSubjects]
   );
 
   const selectedSubject = useMemo(
-    () => subjects.find((s) => s.id === subjectId) ?? null,
-    [subjects, subjectId]
+    () => safeSubjects.find((s) => s.id === subjectId) ?? null,
+    [safeSubjects, subjectId]
   );
 
   useEffect(() => {
@@ -127,11 +129,11 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
 
     const resolveLinkedSubject = (course: Course): Subject | undefined => {
       if (course.subjectId) {
-        const byId = subjects.find((s) => s.id === course.subjectId);
+        const byId = safeSubjects.find((s) => s.id === course.subjectId);
         if (byId) return byId;
       }
       const key = normalizeSubjectKey(course.name);
-      return key ? subjects.find((s) => normalizeSubjectKey(s.name) === key) : undefined;
+      return key ? safeSubjects.find((s) => normalizeSubjectKey(s.name) === key) : undefined;
     };
 
     if (editingCourse) {
@@ -253,20 +255,21 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
       setQuickSubjError('Vui lòng nhập tên môn học.');
       return;
     }
-    const existingMatch = subjects.find((s) => normalizeSubjectKey(s.name) === key);
+    const existingMatch = safeSubjects.find((s) => normalizeSubjectKey(s.name) === key);
     if (existingMatch) {
       setQuickSubjError(`Môn "${existingMatch.name}" đã có trong danh mục.`);
       return;
     }
-    let parsedPeriods: number | undefined;
-    if (quickSubjPeriods.trim()) {
-      const n = Number(quickSubjPeriods.trim());
-      if (!Number.isFinite(n) || n < 1 || n > 500) {
-        setQuickSubjError('Số tiết mặc định phải từ 1 đến 500.');
-        return;
-      }
-      parsedPeriods = Math.round(n);
+    if (!quickSubjPeriods.trim()) {
+      setQuickSubjError('Vui lòng nhập số tiết của môn học.');
+      return;
     }
+    const n = Number(quickSubjPeriods.trim());
+    if (!Number.isFinite(n) || n < 1 || n > 500) {
+      setQuickSubjError('Số tiết phải từ 1 đến 500.');
+      return;
+    }
+    const parsedPeriods = Math.round(n);
 
     const created = onQuickAddSubject({
       name: cleanName,
@@ -562,7 +565,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
               aria-label="Chọn môn học"
               onChange={(e) => {
                 const nextId = e.target.value;
-                const found = subjects.find((s) => s.id === nextId) ?? null;
+                const found = safeSubjects.find((s) => s.id === nextId) ?? null;
                 applySubjectSelection(found);
                 if (error) setError(null);
               }}
@@ -612,12 +615,11 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
             </button>
           </div>
 
-          {selectedSubject && (selectedSubject.code || selectedSubject.defaultPeriods) && !quickAddOpen && (
+          {selectedSubject && !quickAddOpen && (
             <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] tabular-nums">
               Gợi ý môn:
-              {selectedSubject.code ? ` Mã ${selectedSubject.code}` : ''}
-              {selectedSubject.code && selectedSubject.defaultPeriods ? ' ·' : ''}
-              {selectedSubject.defaultPeriods ? ` Mặc định ${selectedSubject.defaultPeriods} tiết` : ''}
+              {selectedSubject.code ? ` Mã ${selectedSubject.code} ·` : ''}
+              {` ${selectedSubject.defaultPeriods} tiết`}
             </p>
           )}
 
@@ -656,7 +658,7 @@ export const CourseFormSheet: React.FC<CourseFormSheetProps> = ({
                   type="number"
                   min={1}
                   max={500}
-                  placeholder="Số tiết mặc định"
+                  placeholder="Số tiết (VD: 45) *"
                   value={quickSubjPeriods}
                   onChange={(e) => {
                     setQuickSubjPeriods(e.target.value);

@@ -1,5 +1,7 @@
 import type { Course, Subject } from '../types/schedule';
 
+export const DEFAULT_SUBJECT_PERIODS = 45;
+
 export function formatSubjectName(raw: string | undefined): string {
   return (raw ?? '').trim().replace(/\s+/g, ' ');
 }
@@ -124,10 +126,11 @@ export function migrateAndNormalizeSubjects(
     for (const item of rawSubjects) {
       if (!item || typeof item !== 'object') continue;
       const obj = item as Record<string, unknown>;
-      const id = typeof obj.id === 'string' ? obj.id.trim() : '';
       const cleanName = formatSubjectName(typeof obj.name === 'string' ? obj.name : '');
       const key = normalizeSubjectKey(cleanName);
-      if (!id || !cleanName || !key) continue;
+      if (!cleanName || !key) continue;
+      const rawId = typeof obj.id === 'string' ? obj.id.trim() : '';
+      const id = rawId || makeDeterministicSubjectId(key);
       if (subjectById.has(id) || subjectByKey.has(key)) continue;
 
       const cleanCode = formatSubjectCode(typeof obj.code === 'string' ? obj.code : '');
@@ -137,12 +140,24 @@ export function migrateAndNormalizeSubjects(
         obj.defaultPeriods > 0
           ? Math.round(obj.defaultPeriods)
           : undefined;
+      const inferredCoursePeriods =
+        rawPeriods ??
+        rawCourses.find(
+          (c) =>
+            (c.subjectId === id || normalizeSubjectKey(c.name) === key) &&
+            typeof c.totalPeriods === 'number' &&
+            Number.isFinite(c.totalPeriods) &&
+            c.totalPeriods > 0
+        )?.totalPeriods;
+      const defaultPeriods =
+        rawPeriods ??
+        (inferredCoursePeriods ? Math.round(inferredCoursePeriods) : DEFAULT_SUBJECT_PERIODS);
 
       const subj: Subject = {
         id,
         name: cleanName,
         ...(cleanCode ? { code: cleanCode } : {}),
-        ...(rawPeriods ? { defaultPeriods: rawPeriods } : {}),
+        defaultPeriods,
         ...(typeof obj.createdAt === 'string' && obj.createdAt ? { createdAt: obj.createdAt } : {}),
       };
       subjects.push(subj);
@@ -180,12 +195,12 @@ export function migrateAndNormalizeSubjects(
         Number.isFinite(course.totalPeriods) &&
         course.totalPeriods > 0
           ? Math.round(course.totalPeriods)
-          : undefined;
+          : DEFAULT_SUBJECT_PERIODS;
 
       matched = {
         id: makeDeterministicSubjectId(nameKey),
         name: cleanCourseName,
-        ...(defaultPeriods ? { defaultPeriods } : {}),
+        defaultPeriods,
         ...(course.createdAt ? { createdAt: course.createdAt } : {}),
       };
       subjects.push(matched);

@@ -42,7 +42,7 @@ import {
   getSuggestedAcademicYears,
   parseAcademicYearInput,
 } from '../utils/academic';
-import { getAppLockModeLabel, loadBiometricCredentialId } from '../utils/appLock';
+import { getAppLockModeLabel, loadBiometricCredentialId, loadStandaloneAppLock } from '../utils/appLock';
 import {
   downloadExcelTemplate,
   type ExcelMergeResult,
@@ -55,10 +55,13 @@ import { SCHOOL_COLOR_PALETTE } from '../utils/periods';
 import {
   downloadBackupJSON,
   formatMergeSummaryMessage,
+  isLocalDataEncrypted,
   mergeBackupData,
   type MergeImportStats,
+  type RamEncryptionSession,
   validateBackupData,
 } from '../utils/storage';
+import { ClearDataConfirmModal } from './ClearDataConfirmModal';
 import { ExcelImportModal } from './ExcelImportModal';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -79,7 +82,7 @@ interface SettingsTabProps {
   onImportExcelRows: (
     rows: ParsedExcelRow[]
   ) => Promise<ExcelMergeResult | null> | ExcelMergeResult | null;
-  onClearAllData: () => Promise<void> | void;
+  onClearAllData: (verifiedRamSession?: RamEncryptionSession | null) => Promise<void> | void;
   authUser: User | null;
   authLoading: boolean;
   authBusy: boolean;
@@ -107,6 +110,7 @@ interface SettingsTabProps {
   onNotify: (msg: string) => void;
   isActive?: boolean;
   onExcelModalOpenChange?: (open: boolean) => void;
+  onClearModalOpenChange?: (open: boolean) => void;
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
@@ -152,6 +156,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onNotify,
   isActive = true,
   onExcelModalOpenChange,
+  onClearModalOpenChange,
 }) => {
   const currentTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
   const [registeringBiometric, setRegisteringBiometric] = useState(false);
@@ -192,24 +197,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [excelError, setExcelError] = useState<string | null>(null);
   const [excelResultMsg, setExcelResultMsg] = useState<string | null>(null);
   const [importingExcel, setImportingExcel] = useState(false);
-  const [clearStep, setClearStep] = useState<0 | 1 | 2>(0);
+  const [clearModalOpen, setClearModalOpen] = useState(false);
+  const [clearModalHasPin, setClearModalHasPin] = useState(false);
   const [clearingData, setClearingData] = useState(false);
 
   React.useEffect(() => {
     onExcelModalOpenChange?.(isActive && Boolean(excelPreview));
   }, [isActive, excelPreview, onExcelModalOpenChange]);
 
+  React.useEffect(() => {
+    onClearModalOpenChange?.(isActive && clearModalOpen);
+  }, [isActive, clearModalOpen, onClearModalOpenChange]);
+
   useHistoryLayer(
     isActive && !readOnly && Boolean(pendingImport),
     () => {
       if (!importingData) setPendingImport(null);
-    },
-    { priority: 10 }
-  );
-  useHistoryLayer(
-    isActive && !readOnly && clearStep > 0,
-    () => {
-      if (!clearingData) setClearStep(0);
     },
     { priority: 10 }
   );
@@ -992,8 +995,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <div className="glass-panel rounded-2xl border border-white/75 dark:border-white/12 bg-white/75 dark:bg-[#2C2C2E]/75 p-2.5 sm:p-3 space-y-2">
             <p className="text-[11px] text-slate-500 dark:text-[#A1A1AA] leading-snug">
               {readOnly
-                ? `Đang hiển thị dữ liệu chia sẻ (${schools.length} trường · ${availableAcademicYears.length} năm học · ${courses.length} môn · ${sessions.length} buổi dạy). Có thể xuất sao lưu JSON hoặc file .ics.`
-                : `Lưu trực tiếp trên thiết bị (${schools.length} trường · ${availableAcademicYears.length} năm học · ${courses.length} môn · ${sessions.length} buổi dạy).`}
+                ? `Đang hiển thị dữ liệu chia sẻ (${schools.length} trường · ${availableAcademicYears.length} năm học · ${subjects.length} môn học · ${courses.length} lớp · ${sessions.length} buổi dạy). Có thể xuất sao lưu JSON hoặc file .ics.`
+                : `Lưu trực tiếp trên thiết bị (${schools.length} trường · ${availableAcademicYears.length} năm học · ${subjects.length} môn học · ${courses.length} lớp · ${sessions.length} buổi dạy).`}
             </p>
 
             <div className="grid grid-cols-2 gap-2">
@@ -1238,71 +1241,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   <button
                     type="button"
                     disabled={clearingData}
-                    onClick={() => setClearStep(1)}
+                    onClick={() => {
+                      const effectiveLock = appLock ?? loadStandaloneAppLock();
+                      const hasPinLock =
+                        Boolean(
+                          effectiveLock?.enabled &&
+                            effectiveLock.credentialHash &&
+                            effectiveLock.credentialSalt
+                        ) || isLocalDataEncrypted();
+                      setClearModalHasPin(hasPinLock);
+                      setClearModalOpen(true);
+                    }}
                     className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100/80 dark:hover:bg-rose-950/50 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                    Xóa dữ liệu
+                    Xóa hết dữ liệu
                   </button>
                 </div>
-
-                {clearStep === 1 && (
-                  <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/75 dark:bg-amber-950/30 p-2.5 space-y-2">
-                    <p className="text-xs font-medium text-amber-900 dark:text-amber-200 leading-snug">
-                      <strong>Bước 1/2:</strong> Xóa toàn bộ Trường dạy, Năm học, Môn học, Lớp học và Buổi dạy hiện có? (Cài đặt giao diện Sáng/Tối, khóa PIN/Vân tay và tài khoản Google vẫn được giữ nguyên).
-                    </p>
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setClearStep(0)}
-                        className="h-8 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-white/60 dark:text-[#A1A1AA] dark:hover:bg-white/10 cursor-pointer"
-                      >
-                        Hủy
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setClearStep(2)}
-                        className="min-h-[36px] rounded-lg bg-amber-600 px-3.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
-                      >
-                        Tiếp tục
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {clearStep === 2 && (
-                  <div className="rounded-xl border border-rose-300 dark:border-rose-800/80 bg-rose-50/85 dark:bg-rose-950/40 p-3.5 space-y-2.5">
-                    <p className="text-xs font-medium text-rose-900 dark:text-rose-200 leading-relaxed">
-                      <strong>Bước 2/2 — Xác nhận lần cuối:</strong> Toàn bộ trường dạy, năm học, môn học, lớp học và buổi dạy sẽ bị xóa sạch khỏi thiết bị và đồng bộ trạng thái rỗng lên Google Cloud nếu đang đăng nhập. Không thể hoàn tác.
-                    </p>
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={clearingData}
-                        onClick={() => setClearStep(1)}
-                        className="min-h-[36px] rounded-lg px-3 text-xs font-medium text-slate-600 hover:bg-white/60 dark:text-[#A1A1AA] dark:hover:bg-white/10 cursor-pointer"
-                      >
-                        Quay lại
-                      </button>
-                      <button
-                        type="button"
-                        disabled={clearingData}
-                        onClick={async () => {
-                          setClearingData(true);
-                          try {
-                            await onClearAllData();
-                            setClearStep(0);
-                          } finally {
-                            setClearingData(false);
-                          }
-                        }}
-                        className="min-h-[36px] rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
-                      >
-                        {clearingData ? 'Đang xóa...' : 'Xác nhận xóa hết'}
-                      </button>
-                    </div>
-                  </div>
-                )}
               </>
             )}
           </div>
@@ -1591,31 +1546,52 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </div>
 
       {!readOnly && (
-        <ExcelImportModal
-          open={Boolean(excelPreview)}
-          summary={excelPreview}
-          busy={importingExcel}
-          onClose={() => {
-            if (!importingExcel) setExcelPreview(null);
-          }}
-          onConfirmImport={async () => {
-            if (!excelPreview || importingExcel) return;
-            setImportingExcel(true);
-            try {
-              const res = await onImportExcelRows(excelPreview.rows);
-              if (res) {
-                const msg =
-                  res.skippedCount > 0
-                    ? `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} lớp mới, bỏ qua ${res.skippedCount} dòng cảnh báo/lỗi).`
-                    : `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} lớp mới).`;
-                setExcelResultMsg(msg);
+        <>
+          <ExcelImportModal
+            open={Boolean(excelPreview)}
+            summary={excelPreview}
+            busy={importingExcel}
+            onClose={() => {
+              if (!importingExcel) setExcelPreview(null);
+            }}
+            onConfirmImport={async () => {
+              if (!excelPreview || importingExcel) return;
+              setImportingExcel(true);
+              try {
+                const res = await onImportExcelRows(excelPreview.rows);
+                if (res) {
+                  const msg =
+                    res.skippedCount > 0
+                      ? `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} lớp mới, bỏ qua ${res.skippedCount} dòng cảnh báo/lỗi).`
+                      : `Đã thêm ${res.importedSessions} buổi dạy hợp lệ (${res.createdCourses} lớp mới).`;
+                  setExcelResultMsg(msg);
+                }
+                setExcelPreview(null);
+              } finally {
+                setImportingExcel(false);
               }
-              setExcelPreview(null);
-            } finally {
-              setImportingExcel(false);
-            }
-          }}
-        />
+            }}
+          />
+
+          <ClearDataConfirmModal
+            open={clearModalOpen}
+            hasPinLock={clearModalHasPin}
+            appLock={appLock}
+            busy={clearingData}
+            onClose={() => {
+              if (!clearingData) setClearModalOpen(false);
+            }}
+            onConfirmClear={async (verifiedRamSession) => {
+              setClearingData(true);
+              try {
+                await onClearAllData(verifiedRamSession);
+                setClearModalOpen(false);
+              } finally {
+                setClearingData(false);
+              }
+            }}
+          />
+        </>
       )}
     </div>
   );

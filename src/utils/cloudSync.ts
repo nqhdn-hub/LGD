@@ -454,7 +454,8 @@ export async function syncUserScheduleNow(
   uid: string,
   localData: AppData,
   lastCloudHash: string | null,
-  clientId: string
+  clientId: string,
+  options?: { hasPendingLocalChanges?: boolean }
 ): Promise<
   | { action: 'pushed'; hash: string; syncedAt: number }
   | { action: 'pulled'; data: AppData; hash: string; syncedAt: number }
@@ -468,8 +469,8 @@ export async function syncUserScheduleNow(
   const docRef = getUserStateDocRef(uid);
   const localHash = computeAppDataHash(localData);
 
-  // If local has unpushed edits (or hasn't established a baseline hash yet), push local first.
-  if (lastCloudHash !== null && localHash !== lastCloudHash) {
+  // If local has unpushed edits (or hasn't pushed pending local edits yet), push local first.
+  if (options?.hasPendingLocalChanges || (lastCloudHash !== null && localHash !== lastCloudHash)) {
     await pushUserScheduleDoc(uid, localData, clientId);
     return { action: 'pushed', hash: localHash, syncedAt: Date.now() };
   }

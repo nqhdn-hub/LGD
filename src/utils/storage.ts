@@ -33,7 +33,34 @@ export const STORAGE_KEY = 'lgd_hung_data_v1';
 export const THEME_KEY = 'lgd_hung_theme';
 export const SYNC_ID_KEY = 'lgd_hung_sync_id';
 export const UI_STATE_KEY = 'lgd_hung_ui_state_v1';
+export const PENDING_CLOUD_SYNC_KEY = 'lgd_hung_pending_sync_uid_v1';
 export const DEFAULT_SYNC_ID = 'lgd-hung-main';
+
+export function loadPendingCloudSyncUid(): string | null {
+  try {
+    const val = localStorage.getItem(PENDING_CLOUD_SYNC_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePendingCloudSyncUid(uid: string): void {
+  try {
+    const clean = uid.trim() || 'local';
+    localStorage.setItem(PENDING_CLOUD_SYNC_KEY, clean);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearPendingCloudSyncUid(): void {
+  try {
+    localStorage.removeItem(PENDING_CLOUD_SYNC_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export interface PersistedUIState {
   activeTab: AppTab;

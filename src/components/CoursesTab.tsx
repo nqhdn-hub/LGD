@@ -51,6 +51,7 @@ interface CoursesTabProps {
   onExternalSearchChange?: (q: string) => void;
   isActive?: boolean;
   onFabOpenChange?: (open: boolean) => void;
+  subjectsCount?: number;
 }
 
 export const CoursesTab: React.FC<CoursesTabProps> = ({
@@ -79,6 +80,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   onExternalSearchChange,
   isActive = true,
   onFabOpenChange,
+  subjectsCount = 0,
 }) => {
   const [schoolFilter, setSchoolFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | ScheduleType>('all');
@@ -759,6 +761,11 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
                   Thêm lớp học để quản lý lịch dạy, theo dõi tiến độ tiết dạy và ngày kết thúc dự kiến.
                 </p>
+                {subjectsCount > 0 && (
+                  <p className="text-xs font-medium text-blue-600 dark:text-blue-400">
+                    Đã có {subjectsCount} môn học trong danh mục — nhấn &ldquo;Thêm lớp học mới&rdquo; để chọn môn và tạo lớp.
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"

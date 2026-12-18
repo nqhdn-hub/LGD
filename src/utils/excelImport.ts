@@ -12,7 +12,7 @@ import { inferAcademicTerm, mergeAcademicYears, parseAcademicYearInput } from '.
 import { timeToMinutes } from './date';
 import { PERIODS, SCHOOL_COLOR_PALETTE } from './periods';
 import { createId, recalculateCourseSessions, sortSessions } from './scheduleEngine';
-import { formatSubjectName, normalizeSubjectKey } from './subjects';
+import { DEFAULT_SUBJECT_PERIODS, formatSubjectName, normalizeSubjectKey } from './subjects';
 
 export type ExcelRowStatus = 'valid' | 'warning' | 'error';
 
@@ -679,7 +679,10 @@ export function mergeValidExcelRows(
     const created: Subject = {
       id: createId('subj'),
       name: cleanName,
-      ...(defaultPeriods && defaultPeriods > 0 ? { defaultPeriods: Math.round(defaultPeriods) } : {}),
+      defaultPeriods:
+        defaultPeriods && Number.isFinite(defaultPeriods) && defaultPeriods > 0
+          ? Math.round(defaultPeriods)
+          : DEFAULT_SUBJECT_PERIODS,
       createdAt: new Date().toISOString(),
     };
     nextSubjects.push(created);

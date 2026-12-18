@@ -15,7 +15,7 @@ interface SubjectManagerSheetProps {
   onClose: () => void;
   subjects: Subject[];
   courses: Course[];
-  onCreateSubject: (input: { name: string; code?: string; defaultPeriods?: number }) => Subject | null;
+  onCreateSubject: (input: { name: string; code?: string; defaultPeriods: number }) => Subject | null;
   onUpdateSubject: (updated: Subject) => boolean;
   onDeleteSubject: (subjectId: string) => void;
 }
@@ -69,10 +69,13 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
     };
   }, [open, onClose, confirmDeleteId]);
 
+  const safeSubjects = useMemo(() => subjects ?? [], [subjects]);
+  const safeCourses = useMemo(() => courses ?? [], [courses]);
+
   const linkedCoursesBySubjectId = useMemo(() => {
     const map = new Map<string, Course[]>();
-    for (const s of subjects) {
-      const matched = courses.filter((c) =>
+    for (const s of safeSubjects) {
+      const matched = safeCourses.filter((c) =>
         doesCourseMatchSubjectForSync(c, {
           subjectId: s.id,
           newSubjectName: s.name,
@@ -84,11 +87,11 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
       }
     }
     return map;
-  }, [courses, subjects]);
+  }, [safeCourses, safeSubjects]);
 
   const sortedSubjects = useMemo(() => {
     const qNorm = normalizeSearchText(searchQuery);
-    return [...subjects]
+    return [...safeSubjects]
       .filter((s) => {
         if (!qNorm) return true;
         return (
@@ -97,7 +100,7 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
         );
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-  }, [subjects, searchQuery]);
+  }, [safeSubjects, searchQuery]);
 
   const resetForm = () => {
     setNameInput('');
@@ -127,7 +130,7 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
       return;
     }
 
-    const duplicate = subjects.find(
+    const duplicate = safeSubjects.find(
       (s) => s.id !== editingSubjectId && normalizeSubjectKey(s.name) === key
     );
     if (duplicate) {
@@ -135,18 +138,19 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
       return;
     }
 
-    let parsedPeriods: number | undefined;
-    if (periodsInput.trim()) {
-      const n = Number(periodsInput.trim());
-      if (!Number.isFinite(n) || n < 1 || n > 500) {
-        setError('Số tiết mặc định phải từ 1 đến 500.');
-        return;
-      }
-      parsedPeriods = Math.round(n);
+    if (!periodsInput.trim()) {
+      setError('Vui lòng nhập số tiết của môn học.');
+      return;
     }
+    const n = Number(periodsInput.trim());
+    if (!Number.isFinite(n) || n < 1 || n > 500) {
+      setError('Số tiết phải từ 1 đến 500.');
+      return;
+    }
+    const parsedPeriods = Math.round(n);
 
     if (editingSubjectId) {
-      const existing = subjects.find((s) => s.id === editingSubjectId);
+      const existing = safeSubjects.find((s) => s.id === editingSubjectId);
       if (!existing) {
         resetForm();
         return;
@@ -191,7 +195,7 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
               Quản lý môn học
             </h2>
             <span className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
-              {subjects.length} môn
+              {safeSubjects.length} môn
             </span>
           </div>
           <button
@@ -268,7 +272,7 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
 
               <label className="block w-[78px] sm:w-[96px] shrink-0">
                 <span className="mb-0.5 block text-[10.5px] font-medium leading-tight text-slate-500 dark:text-[#A1A1AA] whitespace-nowrap">
-                  Số tiết MĐ
+                  Số tiết <span className="text-rose-500">*</span>
                 </span>
                 <input
                   type="number"
@@ -304,7 +308,7 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
           </form>
 
           {/* Pinned Search Bar */}
-          {subjects.length > 0 && (
+          {safeSubjects.length > 0 && (
             <div className="relative flex items-center">
               <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-400 dark:text-[#A1A1AA]" />
               <input
@@ -356,20 +360,16 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
                       <div className="text-[13px] font-semibold text-slate-900 dark:text-[#F4F4F5] leading-snug break-words">
                         {subj.name}
                       </div>
-                      {(subj.code || subj.defaultPeriods) && (
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-[#A1A1AA] tabular-nums">
-                          {subj.code && (
-                            <span className="inline-flex items-center rounded-md bg-blue-100/75 dark:bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-blue-700 dark:text-blue-300">
-                              {subj.code}
-                            </span>
-                          )}
-                          {subj.defaultPeriods && (
-                            <span className="font-medium text-slate-600 dark:text-[#D4D4D8]">
-                              Mặc định {subj.defaultPeriods} tiết
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+                        {subj.code && (
+                          <span className="inline-flex items-center rounded-md bg-blue-100/75 dark:bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-blue-700 dark:text-blue-300">
+                            {subj.code}
+                          </span>
+                        )}
+                        <span className="font-medium text-slate-600 dark:text-[#D4D4D8]">
+                          {subj.defaultPeriods} tiết
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
@@ -457,10 +457,10 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
           <div className="rounded-xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white dark:bg-[#2C2C2E] px-4 py-8 text-center space-y-1.5">
             <BookOpen className="mx-auto h-6 w-6 text-slate-300 dark:text-[#A1A1AA]/60" />
             <p className="text-xs font-semibold text-slate-600 dark:text-[#F4F4F5]">
-              {subjects.length === 0 ? 'Chưa có môn học nào trong danh mục' : 'Không tìm thấy môn học phù hợp'}
+              {safeSubjects.length === 0 ? 'Chưa có môn học nào trong danh mục' : 'Không tìm thấy môn học phù hợp'}
             </p>
             <p className="text-[11px] text-slate-400 dark:text-[#A1A1AA]">
-              {subjects.length === 0
+              {safeSubjects.length === 0
                 ? 'Hãy thêm môn học ở biểu mẫu phía trên để dùng chung khi tạo lớp học.'
                 : 'Thử nhập từ khóa khác.'}
             </p>

@@ -30,7 +30,7 @@ export interface Subject {
   id: string;
   name: string;
   code?: string; // Mã môn viết tắt
-  defaultPeriods?: number; // Số tiết mặc định
+  defaultPeriods: number; // Số tiết bắt buộc
   createdAt?: string;
 }
 

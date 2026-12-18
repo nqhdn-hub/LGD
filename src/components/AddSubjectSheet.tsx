@@ -11,7 +11,7 @@ interface AddSubjectSheetProps {
   onCreateSubject: (input: {
     name: string;
     code?: string;
-    defaultPeriods?: number;
+    defaultPeriods: number;
   }) => Subject | null;
 }
 
@@ -50,21 +50,22 @@ export const AddSubjectSheet: React.FC<AddSubjectSheetProps> = ({
       return;
     }
 
-    const duplicate = subjects.find((s) => normalizeSubjectKey(s.name) === key);
+    const duplicate = (subjects ?? []).find((s) => normalizeSubjectKey(s.name) === key);
     if (duplicate) {
       setError(`Môn học "${duplicate.name}" đã tồn tại trong danh mục.`);
       return;
     }
 
-    let parsedPeriods: number | undefined;
-    if (periodsInput.trim()) {
-      const n = Number(periodsInput.trim());
-      if (!Number.isFinite(n) || n < 1 || n > 500) {
-        setError('Số tiết mặc định phải từ 1 đến 500.');
-        return;
-      }
-      parsedPeriods = Math.round(n);
+    if (!periodsInput.trim()) {
+      setError('Vui lòng nhập số tiết của môn học.');
+      return;
     }
+    const n = Number(periodsInput.trim());
+    if (!Number.isFinite(n) || n < 1 || n > 500) {
+      setError('Số tiết phải từ 1 đến 500.');
+      return;
+    }
+    const parsedPeriods = Math.round(n);
 
     const created = onCreateSubject({
       name: cleanName,
@@ -146,7 +147,7 @@ export const AddSubjectSheet: React.FC<AddSubjectSheetProps> = ({
 
           <label className="block">
             <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-[#A1A1AA]">
-              Số tiết mặc định
+              Số tiết <span className="text-rose-500">*</span>
             </span>
             <input
               type="number"

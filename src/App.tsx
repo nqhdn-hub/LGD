@@ -42,6 +42,7 @@ import {
 } from './utils/scheduleEngine';
 import { type User } from 'firebase/auth';
 import {
+  clearPendingCloudSyncUid,
   clearStoredScheduleData,
   createEmptyAppData,
   formatMergeSummaryMessage,
@@ -49,11 +50,13 @@ import {
   isLocalDataEncrypted,
   loadAndDecryptLocalAppData,
   loadAppData,
+  loadPendingCloudSyncUid,
   loadPersistedUIState,
   mergeBackupData,
   rewrapStoredEnvelopeStrict,
   saveAppDataAuto,
   saveAppDataStrict,
+  savePendingCloudSyncUid,
   savePersistedUIState,
   THEME_KEY,
   type RamEncryptionSession,
@@ -204,8 +207,17 @@ export default function App() {
   const clientIdRef = React.useRef<string>(createId('client'));
   const latestDataRef = React.useRef<AppData>(data);
   latestDataRef.current = data;
+  const authUidRef = React.useRef<string | null>(authUser?.uid ?? null);
+  authUidRef.current = authUser?.uid ?? null;
   const lastCloudHashRef = React.useRef<string | null>(null);
   const pendingLocalPushRef = React.useRef<boolean>(false);
+  const hasPendingCloudSyncRef = React.useRef<boolean>(Boolean(loadPendingCloudSyncUid()));
+  const skipNextCloudPushRef = React.useRef<boolean>(false);
+  const lastKnownLocalHashRef = React.useRef<string | null>(
+    initialSetupRef.current.unlockedLocal
+      ? computeAppDataHash(initialSetupRef.current.stateData)
+      : null
+  );
   const migratedUidsRef = React.useRef<Set<string>>(new Set());
   const lastResumeSyncCheckRef = React.useRef<number>(0);
 
@@ -249,6 +261,7 @@ export default function App() {
   const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
   const [coursesFabOpen, setCoursesFabOpen] = useState<boolean>(false);
   const [settingsExcelModalOpen, setSettingsExcelModalOpen] = useState<boolean>(false);
+  const [settingsClearModalOpen, setSettingsClearModalOpen] = useState<boolean>(false);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const searchButtonRef = React.useRef<HTMLButtonElement | null>(null);
 
@@ -509,38 +522,122 @@ export default function App() {
         const current = latestDataRef.current;
         const currentHash = computeAppDataHash(current);
         lastCloudHashRef.current = remoteHash;
-        if (remoteHash !== currentHash) {
-          const keepLocalAppLock =
-            recoveryForceDisableLockRef.current ||
-            Boolean(
-              ramSessionRef.current &&
-                current.appLock?.enabled &&
-                remoteData.appLock?.enabled &&
-                remoteData.appLock.credentialHash !== current.appLock.credentialHash
-            );
-          const mergedAppLock = keepLocalAppLock
-            ? current.appLock
-            : remoteData.appLock
-            ? {
-                ...remoteData.appLock,
-                ...(current.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
-                ...(!remoteData.appLock.encryptionSalt &&
-                ramSessionRef.current &&
-                remoteData.appLock.credentialHash === current.appLock?.credentialHash
-                  ? {
-                      encryptionSalt: ramSessionRef.current.salt,
-                      encryptionIterations: ramSessionRef.current.iterations,
-                    }
-                  : {}),
-              }
-            : current.appLock;
-          const merged: AppData = {
-            ...remoteData,
-            ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
-          };
-          setData(merged);
-          void saveAppDataAuto(merged, ramSessionRef.current);
+
+        if (remoteHash === currentHash) {
+          hasPendingCloudSyncRef.current = false;
+          clearPendingCloudSyncUid();
+          return;
         }
+
+        const pendingUid = loadPendingCloudSyncUid();
+        const hasLocalUnsyncedEdits =
+          hasPendingCloudSyncRef.current || pendingUid === uid || pendingUid === 'local';
+
+        if (hasLocalUnsyncedEdits) {
+          if (
+            pendingUid === 'local' &&
+            current.courses.length === 0 &&
+            current.sessions.length === 0 &&
+            (remoteData.courses.length > 0 || remoteData.sessions.length > 0)
+          ) {
+            const existingSubjKeys = new Set(
+              (remoteData.subjects ?? []).map((s) => normalizeSubjectKey(s.name))
+            );
+            const extraLocalSubjects = (current.subjects ?? []).filter(
+              (s) => !existingSubjKeys.has(normalizeSubjectKey(s.name))
+            );
+            const mergedSubjects = [...(remoteData.subjects ?? []), ...extraLocalSubjects];
+            const keepLocalAppLock =
+              recoveryForceDisableLockRef.current ||
+              Boolean(
+                ramSessionRef.current &&
+                  current.appLock?.enabled &&
+                  remoteData.appLock?.enabled &&
+                  remoteData.appLock.credentialHash !== current.appLock.credentialHash
+              );
+            const mergedAppLock = keepLocalAppLock
+              ? current.appLock
+              : remoteData.appLock
+              ? {
+                  ...remoteData.appLock,
+                  ...(current.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
+                }
+              : current.appLock;
+            const merged: AppData = {
+              ...remoteData,
+              subjects: mergedSubjects,
+              ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
+            };
+            hasPendingCloudSyncRef.current = true;
+            savePendingCloudSyncUid(uid);
+            latestDataRef.current = merged;
+            lastKnownLocalHashRef.current = computeAppDataHash(merged);
+            setData(merged);
+            void saveAppDataAuto(merged, ramSessionRef.current);
+            return;
+          }
+
+          hasPendingCloudSyncRef.current = true;
+          savePendingCloudSyncUid(uid);
+          pendingLocalPushRef.current = true;
+          setIsSyncing(true);
+          pushUserScheduleDoc(uid, current, clientIdRef.current)
+            .then(() => {
+              lastCloudHashRef.current = currentHash;
+              pendingLocalPushRef.current = false;
+              if (computeAppDataHash(latestDataRef.current) === currentHash) {
+                hasPendingCloudSyncRef.current = false;
+                clearPendingCloudSyncUid();
+              }
+              setSyncError(null);
+              setIsSyncing(false);
+              setLastSyncedAt(Date.now());
+            })
+            .catch((err) => {
+              pendingLocalPushRef.current = false;
+              setIsSyncing(false);
+              const { code, message } = formatFirestoreErrorMessage(err);
+              if (code !== 'unavailable') {
+                setSyncError(message);
+              }
+            });
+          return;
+        }
+
+        const keepLocalAppLock =
+          recoveryForceDisableLockRef.current ||
+          Boolean(
+            ramSessionRef.current &&
+              current.appLock?.enabled &&
+              remoteData.appLock?.enabled &&
+              remoteData.appLock.credentialHash !== current.appLock.credentialHash
+          );
+        const mergedAppLock = keepLocalAppLock
+          ? current.appLock
+          : remoteData.appLock
+          ? {
+              ...remoteData.appLock,
+              ...(current.appLock?.biometricEnabled ? { biometricEnabled: true } : {}),
+              ...(!remoteData.appLock.encryptionSalt &&
+              ramSessionRef.current &&
+              remoteData.appLock.credentialHash === current.appLock?.credentialHash
+                ? {
+                    encryptionSalt: ramSessionRef.current.salt,
+                    encryptionIterations: ramSessionRef.current.iterations,
+                  }
+                : {}),
+            }
+          : current.appLock;
+        const merged: AppData = {
+          ...remoteData,
+          ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
+        };
+        skipNextCloudPushRef.current = true;
+        hasPendingCloudSyncRef.current = false;
+        clearPendingCloudSyncUid();
+        lastKnownLocalHashRef.current = computeAppDataHash(merged);
+        setData(merged);
+        void saveAppDataAuto(merged, ramSessionRef.current);
       },
       onSyncedAt: (syncedAt) => {
         setSyncError(null);
@@ -562,6 +659,10 @@ export default function App() {
         lastCloudHashRef.current = localHash;
         pushUserScheduleDoc(uid, snapshot, clientIdRef.current)
           .then(() => {
+            if (computeAppDataHash(latestDataRef.current) === localHash) {
+              hasPendingCloudSyncRef.current = false;
+              clearPendingCloudSyncUid();
+            }
             setSyncError(null);
             setIsSyncing(false);
             setLastSyncedAt(Date.now());
@@ -605,6 +706,19 @@ export default function App() {
       void saveAppDataAuto(data, ramSessionRef.current);
     }
 
+    const currentHash = computeAppDataHash(data);
+    if (skipNextCloudPushRef.current) {
+      skipNextCloudPushRef.current = false;
+      lastKnownLocalHashRef.current = currentHash;
+      return;
+    }
+
+    if (lastKnownLocalHashRef.current !== null && lastKnownLocalHashRef.current !== currentHash) {
+      hasPendingCloudSyncRef.current = true;
+      savePendingCloudSyncUid(authUser?.uid ?? 'local');
+    }
+    lastKnownLocalHashRef.current = currentHash;
+
     const uid = authUser?.uid;
     if (
       !isFirebaseConfigured ||
@@ -615,18 +729,29 @@ export default function App() {
     ) {
       return;
     }
-    const currentHash = computeAppDataHash(data);
-    if (lastCloudHashRef.current === null || lastCloudHashRef.current === currentHash) {
+    if (lastCloudHashRef.current === null) {
+      return;
+    }
+    if (lastCloudHashRef.current === currentHash) {
+      hasPendingCloudSyncRef.current = false;
+      clearPendingCloudSyncUid();
       return;
     }
 
     pendingLocalPushRef.current = true;
     setIsSyncing(true);
-    const timer = window.setTimeout(() => {
+    let flushed = false;
+    const executePush = () => {
+      if (flushed) return;
+      flushed = true;
       pushUserScheduleDoc(uid, data, clientIdRef.current)
         .then(() => {
           lastCloudHashRef.current = currentHash;
           pendingLocalPushRef.current = false;
+          if (computeAppDataHash(latestDataRef.current) === currentHash) {
+            hasPendingCloudSyncRef.current = false;
+            clearPendingCloudSyncUid();
+          }
           setSyncError(null);
           setIsSyncing(false);
           setLastSyncedAt(Date.now());
@@ -639,9 +764,19 @@ export default function App() {
             setSyncError(message);
           }
         });
-    }, 350);
+    };
+
+    const timer = window.setTimeout(executePush, 250);
+    const handlePageHideFlush = () => {
+      if (!flushed) {
+        window.clearTimeout(timer);
+        executePush();
+      }
+    };
+    window.addEventListener('pagehide', handlePageHideFlush);
 
     return () => {
+      window.removeEventListener('pagehide', handlePageHideFlush);
       pendingLocalPushRef.current = false;
       window.clearTimeout(timer);
     };
@@ -687,6 +822,8 @@ export default function App() {
         );
       }
       lastCloudHashRef.current = null;
+      hasPendingCloudSyncRef.current = false;
+      clearPendingCloudSyncUid();
       setAccessMode('local');
       setViewerOwnerUid(null);
       setViewerData(null);
@@ -734,11 +871,14 @@ export default function App() {
     setIsSyncing(true);
     setSyncError(null);
     try {
+      const hasPendingLocalChanges =
+        hasPendingCloudSyncRef.current || Boolean(loadPendingCloudSyncUid());
       const res = await syncUserScheduleNow(
         uid,
         latestDataRef.current,
         lastCloudHashRef.current,
-        clientIdRef.current
+        clientIdRef.current,
+        { hasPendingLocalChanges }
       );
       lastCloudHashRef.current = res.hash;
       setLastSyncedAt(res.syncedAt);
@@ -754,8 +894,15 @@ export default function App() {
           ...res.data,
           ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
         };
+        skipNextCloudPushRef.current = true;
+        hasPendingCloudSyncRef.current = false;
+        clearPendingCloudSyncUid();
+        lastKnownLocalHashRef.current = computeAppDataHash(merged);
         setData(merged);
         void saveAppDataAuto(merged, ramSessionRef.current);
+      } else {
+        hasPendingCloudSyncRef.current = false;
+        clearPendingCloudSyncUid();
       }
       notify('Đã đồng bộ dữ liệu với Google Cloud.');
     } catch (err) {
@@ -1137,43 +1284,50 @@ export default function App() {
 
   // Subject catalog CRUD handlers
   const handleCreateSubject = useCallback(
-    (input: { name: string; code?: string; defaultPeriods?: number }): Subject | null => {
+    (input: { name: string; code?: string; defaultPeriods: number }): Subject | null => {
       if (isReadOnlyViewer) return null;
       const cleanName = formatSubjectName(input.name);
       const cleanCode = formatSubjectCode(input.code ?? '');
       const key = normalizeSubjectKey(cleanName);
       if (!cleanName || !key) return null;
 
-      const existing = latestDataRef.current.subjects.find(
-        (s) => normalizeSubjectKey(s.name) === key
-      );
+      const rawPeriods = Number(input.defaultPeriods);
+      if (!Number.isFinite(rawPeriods) || rawPeriods < 1 || rawPeriods > 500) {
+        notify('Số tiết môn học phải từ 1 đến 500.');
+        return null;
+      }
+      const cleanPeriods = Math.round(rawPeriods);
+
+      const currentSubjects = latestDataRef.current.subjects ?? [];
+      const existing = currentSubjects.find((s) => normalizeSubjectKey(s.name) === key);
       if (existing) {
         notify(`Môn học "${existing.name}" đã tồn tại trong danh mục.`);
         return null;
       }
 
-      const cleanPeriods =
-        typeof input.defaultPeriods === 'number' &&
-        Number.isFinite(input.defaultPeriods) &&
-        input.defaultPeriods > 0
-          ? Math.round(input.defaultPeriods)
-          : undefined;
-
       const newSubject: Subject = {
         id: createId('subj'),
         name: cleanName,
         ...(cleanCode ? { code: cleanCode } : {}),
-        ...(cleanPeriods !== undefined ? { defaultPeriods: cleanPeriods } : {}),
+        defaultPeriods: cleanPeriods,
         createdAt: new Date().toISOString(),
       };
 
+      hasPendingCloudSyncRef.current = true;
+      savePendingCloudSyncUid(authUidRef.current ?? 'local');
+      latestDataRef.current = {
+        ...latestDataRef.current,
+        subjects: [...currentSubjects, newSubject],
+      };
+
       setData((prev) => {
-        if (prev.subjects.some((s) => normalizeSubjectKey(s.name) === key)) {
+        const prevSubjects = prev.subjects ?? [];
+        if (prevSubjects.some((s) => normalizeSubjectKey(s.name) === key)) {
           return prev;
         }
         return {
           ...prev,
-          subjects: [...prev.subjects, newSubject],
+          subjects: [...prevSubjects, newSubject],
         };
       });
       notify(`Đã thêm môn học "${newSubject.name}".`);
@@ -1190,7 +1344,8 @@ export default function App() {
       const key = normalizeSubjectKey(cleanName);
       if (!cleanName || !key) return false;
 
-      const duplicate = latestDataRef.current.subjects.find(
+      const currentSubjects = latestDataRef.current.subjects ?? [];
+      const duplicate = currentSubjects.find(
         (s) => s.id !== updated.id && normalizeSubjectKey(s.name) === key
       );
       if (duplicate) {
@@ -1198,7 +1353,7 @@ export default function App() {
         return false;
       }
 
-      const prevSubject = latestDataRef.current.subjects.find((s) => s.id === updated.id);
+      const prevSubject = currentSubjects.find((s) => s.id === updated.id);
       const oldCode = formatSubjectCode(prevSubject?.code);
       const oldName = prevSubject?.name;
       const codeChanged = oldCode !== cleanCode;
@@ -1221,27 +1376,31 @@ export default function App() {
         }
       }
 
-      const cleanPeriods =
-        typeof updated.defaultPeriods === 'number' &&
-        Number.isFinite(updated.defaultPeriods) &&
-        updated.defaultPeriods > 0
-          ? Math.round(updated.defaultPeriods)
-          : undefined;
+      const rawPeriods = Number(updated.defaultPeriods);
+      if (!Number.isFinite(rawPeriods) || rawPeriods < 1 || rawPeriods > 500) {
+        notify('Số tiết môn học phải từ 1 đến 500.');
+        return false;
+      }
+      const cleanPeriods = Math.round(rawPeriods);
 
       const cleanSubject: Subject = {
         ...updated,
         name: cleanName,
         ...(cleanCode ? { code: cleanCode } : { code: undefined }),
-        ...(cleanPeriods !== undefined ? { defaultPeriods: cleanPeriods } : { defaultPeriods: undefined }),
+        defaultPeriods: cleanPeriods,
       };
 
+      hasPendingCloudSyncRef.current = true;
+      savePendingCloudSyncUid(authUidRef.current ?? 'local');
+
       setData((prev) => {
-        const prevSubjInState = prev.subjects.find((s) => s.id === cleanSubject.id);
+        const prevSubjects = prev.subjects ?? [];
+        const prevSubjInState = prevSubjects.find((s) => s.id === cleanSubject.id);
         const effectiveOldCode = formatSubjectCode(prevSubjInState?.code ?? oldCode);
         const effectiveOldName = prevSubjInState?.name ?? oldName;
         const isCodeUpdated = effectiveOldCode !== cleanCode;
 
-        const nextSubjects = prev.subjects.map((s) =>
+        const nextSubjects = prevSubjects.map((s) =>
           s.id === cleanSubject.id ? cleanSubject : s
         );
 
@@ -1326,10 +1485,12 @@ export default function App() {
   const handleDeleteSubject = useCallback(
     (subjectId: string) => {
       if (isReadOnlyViewer) return;
-      const target = latestDataRef.current.subjects.find((s) => s.id === subjectId);
+      const target = (latestDataRef.current.subjects ?? []).find((s) => s.id === subjectId);
+      hasPendingCloudSyncRef.current = true;
+      savePendingCloudSyncUid(authUidRef.current ?? 'local');
       setData((prev) => ({
         ...prev,
-        subjects: prev.subjects.filter((s) => s.id !== subjectId),
+        subjects: (prev.subjects ?? []).filter((s) => s.id !== subjectId),
         courses: prev.courses.map((c) => {
           if (c.subjectId !== subjectId) return c;
           const { subjectId: _unlinked, ...rest } = c;
@@ -2088,6 +2249,7 @@ export default function App() {
         hasUnlockedLocalDataRef.current = true;
         isLockedRef.current = false;
         latestDataRef.current = nextData;
+        lastKnownLocalHashRef.current = computeAppDataHash(nextData);
 
         setData(nextData);
         markAppUnlockedForSession();
@@ -2104,6 +2266,7 @@ export default function App() {
       hasUnlockedLocalDataRef.current = true;
       isLockedRef.current = false;
       latestDataRef.current = plain;
+      lastKnownLocalHashRef.current = computeAppDataHash(plain);
       setData(plain);
       markAppUnlockedForSession();
       clearAppHiddenTimestamp();
@@ -2144,6 +2307,7 @@ export default function App() {
     hasUnlockedLocalDataRef.current = true;
     isLockedRef.current = false;
     latestDataRef.current = nextData;
+    lastKnownLocalHashRef.current = computeAppDataHash(nextData);
     lastCloudHashRef.current = null;
     void saveAppDataAuto(nextData, null);
     setData(nextData);
@@ -2222,7 +2386,8 @@ export default function App() {
     standaloneOpen ||
     Boolean(pendingConflict) ||
     pinSetupState.open ||
-    settingsExcelModalOpen;
+    settingsExcelModalOpen ||
+    settingsClearModalOpen;
 
   const isTabSwipeBlocked =
     appIsLocked ||
@@ -2715,6 +2880,7 @@ export default function App() {
                   schools={activeData.schools}
                   courses={activeData.courses}
                   sessions={activeData.sessions}
+                  subjectsCount={activeData.subjects.length}
                   availableAcademicYears={availableAcademicYears}
                   yearFilter={courseYearFilter}
                   onYearFilterChange={setCourseYearFilter}
@@ -2908,23 +3074,34 @@ export default function App() {
 
                   return result;
                 }}
-                onClearAllData={async () => {
+                onClearAllData={async (verifiedRamSession) => {
                   if (isReadOnlyViewer) return;
                   await clearBiometricDek();
                   saveBiometricCredentialId(null);
+
                   const prev = latestDataRef.current;
-                  const nextLock = prev.appLock?.biometricEnabled
-                    ? {
-                        ...prev.appLock,
-                        biometricEnabled: false,
-                        updatedAt: new Date().toISOString(),
-                      }
-                    : prev.appLock;
+                  const activeSession = verifiedRamSession ?? ramSessionRef.current;
+                  const hasPinLock = Boolean(prev.appLock?.enabled && prev.appLock.credentialHash);
+                  const nextLock =
+                    hasPinLock && prev.appLock
+                      ? {
+                          ...prev.appLock,
+                          biometricEnabled: false,
+                          updatedAt: new Date().toISOString(),
+                        }
+                      : undefined;
+
                   if (nextLock) {
                     saveStandaloneAppLock(nextLock);
+                  } else {
+                    saveStandaloneAppLock(undefined);
+                    clearAppHiddenTimestamp();
+                    clearAppUnlockedForSession();
+                    ramSessionRef.current = null;
                   }
+
                   const nextData: AppData = {
-                    ...prev,
+                    version: 1,
                     schools: [],
                     subjects: [],
                     courses: [],
@@ -2932,25 +3109,86 @@ export default function App() {
                     academicYears: [],
                     ...(nextLock ? { appLock: nextLock } : {}),
                   };
-                  void saveAppDataAuto(nextData, ramSessionRef.current);
-                  setData(nextData);
+
+                  clearStoredScheduleData();
+                  if (nextLock && activeSession) {
+                    ramSessionRef.current = activeSession;
+                    await saveAppDataStrict(nextData, activeSession);
+                  } else {
+                    await saveAppDataStrict(nextData, null);
+                  }
+
+                  const cleanYear = getCurrentAcademicYear();
+                  const todayIso = getTodayISO();
+                  const cleanWeekStart = getWeekStartMonday(todayIso);
+                  const cleanMonthKey = todayIso.slice(0, 7);
+
+                  latestDataRef.current = nextData;
+                  lastKnownLocalHashRef.current = computeAppDataHash(nextData);
+                  skipNextLocalAutosaveRef.current = true;
+                  skipNextCloudPushRef.current = true;
+
                   setSelectedCourseId(null);
+                  setEditingSessionId(null);
+                  setOffMakeupSessionId(null);
+                  setEditingCourse(null);
+                  setDuplicateCourse(null);
+                  setRescheduleCourse(null);
+                  setPendingConflict(null);
+                  setConflictModalDate(null);
+                  setGlobalSearchQuery('');
+                  setGlobalSearchOpen(false);
                   setCourseYearFilter('all');
-                  setStatYear(getCurrentAcademicYear());
+                  setCourseSemesterFilter('all');
+                  setStatYear(cleanYear);
+                  setStatSemester('all');
+                  setWeekStart(cleanWeekStart);
+                  setMonthKey(cleanMonthKey);
+                  setSelectedDate(todayIso);
+
+                  savePersistedUIState({
+                    activeTab,
+                    calendarMode,
+                    weekStart: cleanWeekStart,
+                    monthKey: cleanMonthKey,
+                    selectedDate: todayIso,
+                    selectedCourseId: null,
+                    courseYearFilter: 'all',
+                    courseSemesterFilter: 'all',
+                    statYear: cleanYear,
+                    statSemester: 'all',
+                  });
 
                   const uid = authUser?.uid;
-                  if (isFirebaseConfigured && uid) {
+                  const shouldSyncCloud =
+                    isFirebaseConfigured &&
+                    Boolean(uid) &&
+                    (accessMode === 'owner' || accessMode === 'personal');
+
+                  if (shouldSyncCloud && uid) {
+                    hasPendingCloudSyncRef.current = true;
+                    savePendingCloudSyncUid(uid);
+                  } else {
+                    hasPendingCloudSyncRef.current = false;
+                    clearPendingCloudSyncUid();
+                  }
+
+                  setData(nextData);
+
+                  if (shouldSyncCloud && uid) {
                     setIsSyncing(true);
                     try {
-                      lastCloudHashRef.current = computeAppDataHash(nextData);
                       await pushUserScheduleDoc(uid, nextData, clientIdRef.current);
+                      lastCloudHashRef.current = computeAppDataHash(nextData);
+                      hasPendingCloudSyncRef.current = false;
+                      clearPendingCloudSyncUid();
                       setSyncError(null);
                       setLastSyncedAt(Date.now());
                       notify('Đã xóa toàn bộ dữ liệu và đồng bộ trạng thái trống lên Google Cloud.');
                     } catch (err) {
                       const { code, message } = formatFirestoreErrorMessage(err);
                       if (code === 'unavailable') {
-                        notify('Đã xóa trên máy. Trạng thái trống sẽ tự đồng bộ khi có mạng.');
+                        notify('Đã xóa toàn bộ dữ liệu trên máy. Trạng thái trống sẽ tự đồng bộ khi có mạng.');
                       } else {
                         setSyncError(message);
                         notify('Đã xóa dữ liệu trên máy (Cloud sẽ cập nhật khi kết nối ổn định).');
@@ -3011,6 +3249,7 @@ export default function App() {
                   onNotify={notify}
                   isActive={activeTab === 'settings'}
                   onExcelModalOpenChange={setSettingsExcelModalOpen}
+                  onClearModalOpenChange={setSettingsClearModalOpen}
                 />
               </div>
             </div>
