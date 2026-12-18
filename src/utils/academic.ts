@@ -198,3 +198,64 @@ export function formatTermShort(academicYear?: string, semester?: SemesterType):
   if (academicYear && semester) return `${academicYear} · ${getSemesterShortLabel(semester)}`;
   return academicYear || getSemesterShortLabel(semester);
 }
+
+export function findUsageInAcademicYear(
+  year: string,
+  courses: Course[],
+  sessions: TeachingSession[]
+): { linkedCourses: Course[]; linkedStandaloneSessions: TeachingSession[] } {
+  const cleanYear = parseAcademicYearInput(year) || normalizeAcademicYear(year);
+  const linkedCourses = (courses ?? []).filter(
+    (c) => getCourseAcademicTerm(c).academicYear === cleanYear
+  );
+  const courseMap = new Map((courses ?? []).map((c) => [c.id, c]));
+  const linkedStandaloneSessions = (sessions ?? []).filter(
+    (s) => !s.courseId && getSessionAcademicTerm(s, courseMap).academicYear === cleanYear
+  );
+  return { linkedCourses, linkedStandaloneSessions };
+}
+
+export interface AcademicYearDeleteValidationResult {
+  canDelete: boolean;
+  year: string;
+  linkedCourses: Course[];
+  linkedStandaloneSessions: TeachingSession[];
+  errorMessage?: string;
+}
+
+export function validateDeleteAcademicYear(
+  courses: Course[],
+  sessions: TeachingSession[],
+  year: string
+): AcademicYearDeleteValidationResult {
+  const cleanYear = parseAcademicYearInput(year) || normalizeAcademicYear(year);
+  const { linkedCourses, linkedStandaloneSessions } = findUsageInAcademicYear(
+    cleanYear,
+    courses,
+    sessions
+  );
+  if (linkedCourses.length > 0) {
+    return {
+      canDelete: false,
+      year: cleanYear,
+      linkedCourses,
+      linkedStandaloneSessions,
+      errorMessage: `Không thể xóa năm học ${cleanYear} vì đang có ${linkedCourses.length} lớp học. Vui lòng xóa các lớp thuộc năm học này trước.`,
+    };
+  }
+  if (linkedStandaloneSessions.length > 0) {
+    return {
+      canDelete: false,
+      year: cleanYear,
+      linkedCourses,
+      linkedStandaloneSessions,
+      errorMessage: `Không thể xóa năm học ${cleanYear} vì đang có ${linkedStandaloneSessions.length} buổi dạy lẻ. Vui lòng xóa các buổi dạy thuộc năm học này trước.`,
+    };
+  }
+  return {
+    canDelete: true,
+    year: cleanYear,
+    linkedCourses: [],
+    linkedStandaloneSessions: [],
+  };
+}

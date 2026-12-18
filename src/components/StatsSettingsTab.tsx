@@ -32,6 +32,7 @@ import {
   getSuggestedAcademicYears,
   parseAcademicYearInput,
   SEMESTER_OPTIONS,
+  validateDeleteAcademicYear,
 } from '../utils/academic';
 import { formatMonthLabel, getTodayISO, shiftMonthKey } from '../utils/date';
 import { SCHOOL_COLOR_PALETTE } from '../utils/periods';
@@ -55,7 +56,7 @@ interface StatsSettingsTabProps {
   statSemester: 'all' | SemesterType;
   onStatSemesterChange: (semester: 'all' | SemesterType) => void;
   onAddAcademicYear: (year: string) => void;
-  onDeleteAcademicYear: (year: string) => void;
+  onDeleteAcademicYear: (year: string) => boolean | void;
   onAddSchool: (name: string, color: string) => void;
   onUpdateSchool: (id: string, name: string, color: string) => void;
   onDeleteSchool: (id: string) => void;
@@ -898,11 +899,12 @@ export const StatsSettingsTab: React.FC<StatsSettingsTabProps> = ({
               const isCurrent = y === currentTerm.academicYear;
               const usage = yearUsageMap.get(y);
               const totalUsage = (usage?.courses ?? 0) + (usage?.standaloneSessions ?? 0);
-              const canDelete = !isCurrent && totalUsage === 0 && yearOptions.length > 1;
+              const deleteCheck = validateDeleteAcademicYear(courses, sessions, y);
+              const canDelete = !isCurrent && deleteCheck.canDelete && yearOptions.length > 1;
 
               const usageText = totalUsage > 0
                 ? [
-                    usage?.courses ? `${usage.courses} môn học` : '',
+                    usage?.courses ? `${usage.courses} lớp học` : '',
                     usage?.standaloneSessions ? `${usage.standaloneSessions} buổi lẻ` : '',
                   ]
                     .filter(Boolean)
@@ -928,20 +930,42 @@ export const StatsSettingsTab: React.FC<StatsSettingsTabProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={!canDelete}
+                    aria-disabled={!canDelete}
                     onClick={() => {
-                      onDeleteAcademicYear(y);
-                      onNotify(`Đã xóa năm học ${y}.`);
+                      if (!deleteCheck.canDelete) {
+                        onNotify(
+                          deleteCheck.errorMessage ??
+                            `Không thể xóa năm học ${y} vì đang có dữ liệu giảng dạy.`
+                        );
+                        return;
+                      }
+                      if (isCurrent) {
+                        onNotify('Không thể xóa năm học hiện tại của hệ thống.');
+                        return;
+                      }
+                      if (yearOptions.length <= 1) {
+                        onNotify('Cần giữ lại ít nhất 1 năm học.');
+                        return;
+                      }
+                      const ok = onDeleteAcademicYear(y);
+                      if (ok !== false) {
+                        onNotify(`Đã xóa năm học ${y}.`);
+                      }
                     }}
                     aria-label={`Xóa năm học ${y}`}
                     title={
-                      isCurrent
+                      !deleteCheck.canDelete
+                        ? deleteCheck.errorMessage ??
+                          'Không thể xóa năm học đang có lớp học hoặc buổi dạy'
+                        : isCurrent
                         ? 'Không thể xóa năm học hiện tại của hệ thống'
-                        : totalUsage > 0
-                        ? 'Không thể xóa năm học đang có môn học hoặc buổi dạy'
                         : 'Xóa năm học'
                     }
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:cursor-not-allowed dark:text-slate-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      canDelete
+                        ? 'text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer'
+                        : 'text-slate-300 dark:text-slate-600 opacity-35 cursor-not-allowed'
+                    }`}
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>

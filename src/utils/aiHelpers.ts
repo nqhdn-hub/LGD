@@ -5,6 +5,7 @@ import type {
   AiCommandRequestContext,
   AiDeleteSessionArgs,
   AiParsedAction,
+  AiRescheduleSessionArgs,
   AiUpdateClassArgs,
   AiUpdateSessionArgs,
   AiUpdateSubjectArgs,
@@ -23,10 +24,16 @@ import {
   getSessionAcademicTerm,
   inferAcademicTerm,
   parseAcademicYearInput,
+  validateDeleteAcademicYear,
 } from './academic';
 import { getCurrentMinutes, getDayOfWeek, getTodayISO } from './date';
 import { getPeriodRangeDetails, SHIFT_MAP } from './periods';
-import { isSessionTaught } from './scheduleEngine';
+import {
+  isSessionTaught,
+  markSessionOffWithReschedule,
+  type CustomMakeupOption,
+} from './scheduleEngine';
+import type { ScheduleConflict } from './conflicts';
 import { normalizeSearchText } from './string';
 import {
   composeClassCode,
@@ -36,6 +43,7 @@ import {
   formatSubjectName,
   normalizeSubjectKey,
   suggestSubjectCode,
+  validateDeleteSubject,
 } from './subjects';
 
 export function normalizeTextKey(val?: string): string {
@@ -50,9 +58,86 @@ export function normalizeRoomKey(val?: string): string {
     .toLocaleLowerCase('vi');
 }
 
+export function normalizeSessionDateISO(rawDate?: string): string {
+  const s = (rawDate ?? '').trim();
+  if (!s) return '';
+  const isoPrefix = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/.exec(s);
+  if (isoPrefix) {
+    const year = Number(isoPrefix[1]);
+    const month = Number(isoPrefix[2]);
+    const day = Number(isoPrefix[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 1990 && year <= 2100) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 1990 && year <= 2100) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return s;
+}
+
+export function normalizeShiftFilter(rawShift?: string): ShiftType | undefined {
+  const raw = normalizeSearchText(rawShift ?? '');
+  if (!raw) return undefined;
+  if (raw === 'morning' || raw === 'sang' || raw === 'buoi sang' || raw.includes('sang')) {
+    return 'morning';
+  }
+  if (raw === 'afternoon' || raw === 'chieu' || raw === 'buoi chieu' || raw.includes('chieu')) {
+    return 'afternoon';
+  }
+  if (raw === 'evening' || raw === 'toi' || raw === 'buoi toi' || raw.includes('toi')) {
+    return 'evening';
+  }
+  return undefined;
+}
+
+export function getShiftLabelVi(shift: ShiftType): string {
+  if (shift === 'morning') return 'buổi sáng';
+  if (shift === 'afternoon') return 'buổi chiều';
+  return 'buổi tối';
+}
+
+export function getSessionEffectiveShift(
+  session: Pick<TeachingSession, 'shift' | 'startPeriod'>
+): ShiftType {
+  const normalized = normalizeShiftFilter(session.shift as string | undefined);
+  if (normalized) return normalized;
+  if (typeof session.startPeriod === 'number' && Number.isFinite(session.startPeriod)) {
+    if (session.startPeriod <= 5) return 'morning';
+    if (session.startPeriod <= 10) return 'afternoon';
+    return 'evening';
+  }
+  return 'morning';
+}
+
+export function doesSessionMatchShift(
+  session: Pick<TeachingSession, 'shift' | 'startPeriod'>,
+  requestedShift: ShiftType
+): boolean {
+  const sessionShift = normalizeShiftFilter(session.shift as string | undefined);
+  const hasStart = typeof session.startPeriod === 'number' && Number.isFinite(session.startPeriod);
+  if (requestedShift === 'morning') {
+    return sessionShift === 'morning' || (hasStart && session.startPeriod >= 1 && session.startPeriod <= 5);
+  }
+  if (requestedShift === 'afternoon') {
+    return (
+      sessionShift === 'afternoon' ||
+      (hasStart && session.startPeriod >= 6 && session.startPeriod <= 10)
+    );
+  }
+  return sessionShift === 'evening' || (hasStart && session.startPeriod >= 11);
+}
+
 export function formatDateVi(iso?: string): string {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '—';
-  const [y, m, d] = iso.split('-');
+  const normalized = normalizeSessionDateISO(iso);
+  if (!normalized || !/^\d{4}-\d{2}-\d{2}$/.test(normalized)) return iso || '—';
+  const [y, m, d] = normalized.split('-');
   return `${d}/${m}/${y}`;
 }
 
@@ -685,6 +770,176 @@ export function computeUpdateSessionPreview(
   };
 }
 
+export interface RescheduleSessionPreview {
+  target: TeachingSession | undefined;
+  course?: Course;
+  args: AiRescheduleSessionArgs;
+  markOff: boolean;
+  isAutoMakeup: boolean;
+  customMakeup?: CustomMakeupOption;
+  resultingSession?: TeachingSession;
+  conflicts: ScheduleConflict[];
+  alreadyOff: boolean;
+  error?: string;
+}
+
+export function computeRescheduleSessionPreview(
+  args: AiRescheduleSessionArgs,
+  courses: Course[],
+  sessions: TeachingSession[],
+  todayISO: string
+): RescheduleSessionPreview {
+  const activeFirst = sessions.filter((s) => s.status !== 'off');
+  const lookupPool = activeFirst.length > 0 ? activeFirst : sessions;
+  const target =
+    resolveTargetSession(
+      lookupPool,
+      {
+        targetId: args.targetId,
+        courseName: args.courseName,
+        classCode: args.classCode,
+        date: args.matchDate,
+      },
+      todayISO
+    ) ??
+    resolveTargetSession(
+      sessions,
+      {
+        targetId: args.targetId,
+        courseName: args.courseName,
+        classCode: args.classCode,
+        date: args.matchDate,
+      },
+      todayISO
+    );
+
+  if (!target) {
+    return {
+      target: undefined,
+      args,
+      markOff: Boolean(args.markOff),
+      isAutoMakeup: !args.newDate && !args.newRoom && !args.shift && args.startPeriod === undefined,
+      conflicts: [],
+      alreadyOff: false,
+    };
+  }
+
+  const course = target.courseId
+    ? courses.find((c) => c.id === target.courseId)
+    : undefined;
+  const markOff = Boolean(args.markOff);
+
+  if (markOff) {
+    const hasCustomMakeupOverrides = Boolean(
+      args.newDate ||
+        args.newRoom ||
+        args.shift !== undefined ||
+        args.startPeriod !== undefined ||
+        args.endPeriod !== undefined
+    );
+
+    const periodBounds =
+      args.shift !== undefined ||
+      args.startPeriod !== undefined ||
+      args.endPeriod !== undefined
+        ? resolveDefaultPeriodBounds(
+            args.shift ?? target.shift,
+            args.startPeriod ?? target.startPeriod,
+            args.endPeriod ?? target.endPeriod
+          )
+        : {
+            shift: target.shift,
+            startPeriod: target.startPeriod,
+            endPeriod: target.endPeriod,
+            startTime: target.startTime,
+            endTime: target.endTime,
+            periodCount: target.periodCount,
+          };
+
+    // Simulate auto first if newDate wasn't explicitly set so custom room/periods can attach to projected auto date
+    const autoSim = markSessionOffWithReschedule({
+      courses,
+      sessions,
+      sessionId: target.id,
+      mode: 'off_and_makeup',
+      checkConflicts: false,
+    });
+
+    const customMakeup: CustomMakeupOption | undefined = hasCustomMakeupOverrides
+      ? {
+          date: args.newDate || autoSim.resultingSession?.date || target.date,
+          room:
+            args.newRoom !== undefined
+              ? args.newRoom.trim()
+              : autoSim.resultingSession?.room ?? target.room,
+          shift: periodBounds.shift,
+          startPeriod: periodBounds.startPeriod,
+          endPeriod: periodBounds.endPeriod,
+          periodCount: periodBounds.periodCount,
+          startTime: periodBounds.startTime,
+          endTime: periodBounds.endTime,
+        }
+      : undefined;
+
+    const sim = markSessionOffWithReschedule({
+      courses,
+      sessions,
+      sessionId: target.id,
+      mode: 'off_and_makeup',
+      customMakeup,
+      checkConflicts: true,
+    });
+
+    return {
+      target,
+      course,
+      args,
+      markOff: true,
+      isAutoMakeup: !customMakeup,
+      customMakeup,
+      resultingSession: sim.resultingSession,
+      conflicts: sim.conflicts,
+      alreadyOff: target.status === 'off',
+      error: sim.error,
+    };
+  }
+
+  const moveRoom =
+    args.newRoom !== undefined
+      ? args.newRoom.trim()
+      : args.room !== undefined
+      ? args.room.trim()
+      : undefined;
+
+  const sim = markSessionOffWithReschedule({
+    courses,
+    sessions,
+    sessionId: target.id,
+    mode: 'move',
+    moveTo: {
+      date: args.newDate || target.date,
+      room: moveRoom,
+      shift: args.shift,
+      startPeriod: args.startPeriod,
+      endPeriod: args.endPeriod,
+      note: args.note,
+    },
+    checkConflicts: true,
+  });
+
+  return {
+    target,
+    course,
+    args,
+    markOff: false,
+    isAutoMakeup: false,
+    resultingSession: sim.resultingSession,
+    conflicts: sim.conflicts,
+    alreadyOff: false,
+    error: sim.error,
+  };
+}
+
 export function computeDeleteSessionPreview(
   args: AiDeleteSessionArgs,
   sessions: TeachingSession[],
@@ -705,35 +960,113 @@ export function computeDeleteSessionPreview(
   return { target, args };
 }
 
+export interface FindSessionsByDateAndShiftResult {
+  targetDate: string;
+  requestedShift?: ShiftType;
+  daySessions: TeachingSession[];
+  matchedSessions: TeachingSession[];
+  otherSessions: TeachingSession[];
+}
+
+export function findSessionsByDateAndShift(
+  sessions: TeachingSession[],
+  targetDate: string,
+  shiftOrPart?: string
+): FindSessionsByDateAndShiftResult {
+  const normalizedTarget = normalizeSessionDateISO(targetDate);
+  const requestedShift = normalizeShiftFilter(shiftOrPart);
+
+  const daySessions = (sessions ?? [])
+    .filter(
+      (s) =>
+        s.status !== 'off' &&
+        Boolean(normalizedTarget) &&
+        normalizeSessionDateISO(s.date) === normalizedTarget
+    )
+    .sort((a, b) => a.startPeriod - b.startPeriod);
+
+  if (!requestedShift) {
+    return {
+      targetDate: normalizedTarget,
+      requestedShift: undefined,
+      daySessions,
+      matchedSessions: daySessions,
+      otherSessions: [],
+    };
+  }
+
+  const matchedSessions = daySessions.filter((s) =>
+    doesSessionMatchShift(s, requestedShift)
+  );
+  const otherSessions = daySessions.filter(
+    (s) => !doesSessionMatchShift(s, requestedShift)
+  );
+
+  return {
+    targetDate: normalizedTarget,
+    requestedShift,
+    daySessions,
+    matchedSessions,
+    otherSessions,
+  };
+}
+
+function formatSessionReplyLine(ses: TeachingSession, courses: Course[]): string {
+  const linkedCourse = ses.courseId
+    ? courses.find((c) => c.id === ses.courseId)
+    : undefined;
+  const name = linkedCourse?.name || ses.courseName;
+  const classCode = linkedCourse?.classCode || ses.classCode;
+  const roomStr = ses.room
+    ? /^(phòng|p\.?\s*\d|lab)/i.test(ses.room)
+      ? ses.room
+      : `Phòng ${ses.room}`
+    : 'Chưa có phòng';
+  return `• ${name}${classCode ? ` (${classCode})` : ''} — Tiết ${ses.startPeriod}–${ses.endPeriod} (${ses.startTime}–${ses.endTime}) · ${roomStr}`;
+}
+
 export function buildScheduleDateNavigationReply(
   targetDate: string,
   sessions: TeachingSession[],
-  courses: Course[]
+  courses: Course[],
+  shiftOrPart?: string
 ): string {
-  const formattedDate = formatDateVi(targetDate);
-  const daySessions = sessions
-    .filter((s) => s.date === targetDate && s.status !== 'off')
-    .sort((a, b) => a.startPeriod - b.startPeriod);
+  const lookup = findSessionsByDateAndShift(sessions, targetDate, shiftOrPart);
+  const formattedDate = formatDateVi(lookup.targetDate || targetDate);
 
-  if (daySessions.length === 0) {
-    return `Ngày ${formattedDate} hiện chưa có lịch dạy nào. Đã chuyển Tab 1 sang tuần chứa ngày ${formattedDate}.`;
+  if (lookup.daySessions.length === 0) {
+    return lookup.requestedShift
+      ? `Ngày ${formattedDate} không có lịch dạy nào. Đã chuyển Tab 1 sang tuần chứa ngày ${formattedDate}.`
+      : `Ngày ${formattedDate} hiện chưa có lịch dạy nào. Đã chuyển Tab 1 sang tuần chứa ngày ${formattedDate}.`;
   }
 
+  if (lookup.requestedShift && lookup.matchedSessions.length === 0) {
+    const requestedLabel = getShiftLabelVi(lookup.requestedShift);
+    const capitalizedShift =
+      requestedLabel.charAt(0).toUpperCase() + requestedLabel.slice(1);
+    const otherShiftLabels = Array.from(
+      new Set(
+        lookup.otherSessions.map((s) => getShiftLabelVi(getSessionEffectiveShift(s)))
+      )
+    );
+    const otherShiftText =
+      otherShiftLabels.length > 0 ? otherShiftLabels.join(', ') : 'buổi khác';
+
+    return [
+      `${capitalizedShift} ngày ${formattedDate} không có lịch dạy (ngày này có ${lookup.daySessions.length} buổi dạy khác vào ${otherShiftText}).`,
+      ...lookup.otherSessions.map((ses) => formatSessionReplyLine(ses, courses)),
+      '',
+      `Đã mở lịch dạy tuần chứa ngày ${formattedDate}.`,
+    ].join('\n');
+  }
+
+  const header = lookup.requestedShift
+    ? `Lịch dạy ${getShiftLabelVi(lookup.requestedShift)} ngày ${formattedDate} (${lookup.matchedSessions.length} buổi):`
+    : `Lịch dạy ngày ${formattedDate} (${lookup.matchedSessions.length} buổi):`;
+
   return [
-    `Lịch dạy ngày ${formattedDate} (${daySessions.length} buổi):`,
-    ...daySessions.map((ses) => {
-      const linkedCourse = ses.courseId
-        ? courses.find((c) => c.id === ses.courseId)
-        : undefined;
-      const name = linkedCourse?.name || ses.courseName;
-      const classCode = linkedCourse?.classCode || ses.classCode;
-      const roomStr = ses.room
-        ? /^(phòng|p\.?\s*\d|lab)/i.test(ses.room)
-          ? ses.room
-          : `Phòng ${ses.room}`
-        : 'Chưa có phòng';
-      return `• ${name}${classCode ? ` (${classCode})` : ''} — Tiết ${ses.startPeriod}–${ses.endPeriod} (${ses.startTime}–${ses.endTime}) · ${roomStr}`;
-    }),
+    header,
+    ...lookup.matchedSessions.map((ses) => formatSessionReplyLine(ses, courses)),
     '',
     `Đã mở lịch dạy tuần chứa ngày ${formattedDate}.`,
   ].join('\n');
@@ -1061,6 +1394,21 @@ export function findMissingDeleteActionMessage(
       const label = action.args.targetName || action.args.targetId || 'cần xóa';
       return `Không tìm thấy môn học "${label}" trong danh mục.`;
     }
+    const validation = validateDeleteSubject(state.subjects, state.courses, target.id);
+    if (!validation.canDelete && validation.errorMessage) {
+      const previewList = validation.linkedCourses
+        .slice(0, 3)
+        .map((c) => c.classCode || c.className || c.name)
+        .filter(Boolean)
+        .join(', ');
+      return previewList
+        ? `${validation.errorMessage}\nCác lớp đang gắn: ${previewList}${
+            validation.linkedCourses.length > 3
+              ? `, ... (+${validation.linkedCourses.length - 3} lớp)`
+              : ''
+          }.`
+        : validation.errorMessage;
+    }
     return null;
   }
 
@@ -1125,6 +1473,25 @@ export function findMissingDeleteActionMessage(
     const parsedYear = parseAcademicYearInput(action.args.year) || action.args.year;
     if (!state.availableAcademicYears.includes(parsedYear)) {
       return `Không tìm thấy năm học ${parsedYear} trong danh sách Quản lý năm học.`;
+    }
+    const validation = validateDeleteAcademicYear(
+      state.courses,
+      state.sessions,
+      parsedYear
+    );
+    if (!validation.canDelete && validation.errorMessage) {
+      const previewList = validation.linkedCourses
+        .slice(0, 3)
+        .map((c) => c.classCode || c.className || c.name)
+        .filter(Boolean)
+        .join(', ');
+      return previewList
+        ? `${validation.errorMessage}\nCác lớp thuộc năm học này: ${previewList}${
+            validation.linkedCourses.length > 3
+              ? `, ... (+${validation.linkedCourses.length - 3} lớp)`
+              : ''
+          }.`
+        : validation.errorMessage;
     }
     return null;
   }

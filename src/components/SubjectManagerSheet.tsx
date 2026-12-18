@@ -3,10 +3,11 @@ import { AlertTriangle, BookOpen, Check, Pencil, Plus, Search, Trash2, X } from 
 import { useHistoryLayer } from '../hooks/useHistoryNavigation';
 import type { Course, Subject } from '../types/schedule';
 import {
-  doesCourseMatchSubjectForSync,
+  findCoursesLinkedToSubject,
   formatSubjectCode,
   formatSubjectName,
   normalizeSubjectKey,
+  validateDeleteSubject,
 } from '../utils/subjects';
 import { normalizeSearchText } from '../utils/string';
 
@@ -17,7 +18,7 @@ interface SubjectManagerSheetProps {
   courses: Course[];
   onCreateSubject: (input: { name: string; code?: string; defaultPeriods: number }) => Subject | null;
   onUpdateSubject: (updated: Subject) => boolean;
-  onDeleteSubject: (subjectId: string) => void;
+  onDeleteSubject: (subjectId: string) => boolean | void;
 }
 
 export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
@@ -75,13 +76,7 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
   const linkedCoursesBySubjectId = useMemo(() => {
     const map = new Map<string, Course[]>();
     for (const s of safeSubjects) {
-      const matched = safeCourses.filter((c) =>
-        doesCourseMatchSubjectForSync(c, {
-          subjectId: s.id,
-          newSubjectName: s.name,
-          oldSubjectCode: s.code,
-        })
-      );
+      const matched = findCoursesLinkedToSubject(s, safeCourses);
       if (matched.length > 0) {
         map.set(s.id, matched);
       }
@@ -369,6 +364,11 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
                         <span className="font-medium text-slate-600 dark:text-[#D4D4D8]">
                           {subj.defaultPeriods} tiết
                         </span>
+                        {linked.length > 0 && (
+                          <span className="text-[10.5px] font-medium text-slate-400 dark:text-[#A1A1AA]">
+                            · {linked.length} lớp học
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -383,9 +383,30 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteId(isConfirmingDelete ? null : subj.id)}
+                        aria-disabled={linked.length > 0}
+                        title={
+                          linked.length > 0
+                            ? `Không thể xóa môn ${subj.name} vì đang có ${linked.length} lớp học trực thuộc.`
+                            : `Xóa môn ${subj.name}`
+                        }
+                        onClick={() => {
+                          if (linked.length > 0) {
+                            const check = validateDeleteSubject(safeSubjects, safeCourses, subj.id);
+                            setError(
+                              check.errorMessage ??
+                                `Không thể xóa môn ${subj.name} vì đang có ${linked.length} lớp học trực thuộc. Vui lòng xóa hoặc chuyển các lớp này trước.`
+                            );
+                            setConfirmDeleteId(isConfirmingDelete ? null : subj.id);
+                            return;
+                          }
+                          setConfirmDeleteId(isConfirmingDelete ? null : subj.id);
+                        }}
                         aria-label={`Xóa môn ${subj.name}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                          linked.length > 0
+                            ? 'text-slate-300 dark:text-[#636366] cursor-not-allowed hover:bg-amber-50/70 hover:text-amber-600 dark:hover:bg-amber-950/30 dark:hover:text-amber-400'
+                            : 'text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer'
+                        }`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -412,12 +433,11 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
                           {linked.length > 0 ? (
                             <>
                               <p className="font-semibold text-amber-900 dark:text-amber-200">
-                                Cảnh báo: Đang có {linked.length} lớp học thuộc môn này (
-                                {previewCodes}
-                                {linked.length > 3 ? ', ...' : ''}).
+                                Không thể xóa môn {subj.name} vì đang có {linked.length} lớp học trực thuộc. Vui lòng xóa hoặc chuyển các lớp này trước.
                               </p>
                               <p className="mt-0.5 text-amber-800/90 dark:text-amber-300/90">
-                                Nếu xóa môn khỏi danh mục, các lớp học và lịch dạy hiện tại vẫn được giữ nguyên nhưng sẽ bị gỡ liên kết môn học.
+                                Các lớp đang gắn: {previewCodes}
+                                {linked.length > 3 ? `, ... (+${linked.length - 3} lớp)` : ''}.
                               </p>
                             </>
                           ) : (
@@ -433,19 +453,21 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
                           onClick={() => setConfirmDeleteId(null)}
                           className="min-h-[32px] rounded-lg px-2.5 text-xs font-medium text-slate-600 dark:text-[#A1A1AA] hover:bg-white/70 dark:hover:bg-[#3A3A3C] cursor-pointer"
                         >
-                          Hủy
+                          {linked.length > 0 ? 'Đóng' : 'Hủy'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (editingSubjectId === subj.id) resetForm();
-                            setConfirmDeleteId(null);
-                            onDeleteSubject(subj.id);
-                          }}
-                          className="min-h-[32px] rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
-                        >
-                          {linked.length > 0 ? 'Vẫn xóa môn' : 'Xóa môn'}
-                        </button>
+                        {linked.length === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingSubjectId === subj.id) resetForm();
+                              setConfirmDeleteId(null);
+                              onDeleteSubject(subj.id);
+                            }}
+                            className="min-h-[32px] rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                          >
+                            Xóa môn
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}

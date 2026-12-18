@@ -13,6 +13,7 @@ import type {
   AiDeleteSubjectArgs,
   AiNavigateTabArgs,
   AiParsedAction,
+  AiRescheduleSessionArgs,
   AiSettingsSection,
   AiStatsFilterType,
   AiUpdateClassArgs,
@@ -62,6 +63,28 @@ function cleanStr(val: unknown): string {
 
 function normalizeShift(val: unknown, startPeriod?: number): ShiftType | undefined {
   if (val === 'morning' || val === 'afternoon' || val === 'evening') return val;
+  if (typeof val === 'string') {
+    const ascii = val
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd');
+    if (ascii === 'morning' || ascii === 'sang' || ascii === 'buoi sang' || ascii.includes('sang')) {
+      return 'morning';
+    }
+    if (
+      ascii === 'afternoon' ||
+      ascii === 'chieu' ||
+      ascii === 'buoi chieu' ||
+      ascii.includes('chieu')
+    ) {
+      return 'afternoon';
+    }
+    if (ascii === 'evening' || ascii === 'toi' || ascii === 'buoi toi' || ascii.includes('toi')) {
+      return 'evening';
+    }
+  }
   if (typeof startPeriod === 'number' && Number.isFinite(startPeriod)) {
     if (startPeriod <= 5) return 'morning';
     if (startPeriod <= 10) return 'afternoon';
@@ -82,7 +105,15 @@ function normalizeSessionStatus(val: unknown): SessionStatus | undefined {
 
 function normalizeIsoDate(val: unknown): string | undefined {
   const s = cleanStr(val);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/.exec(s);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 1990 && year <= 2100) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
   const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
   if (dmy) {
     const day = Number(dmy[1]);
@@ -566,6 +597,62 @@ export function normalizeSingleActionItem(
     return { type: 'add_session', args: normalized };
   }
 
+  if (intent === 'reschedule_session') {
+    const rawArgs =
+      item.session && typeof item.session === 'object'
+        ? (item.session as Record<string, unknown>)
+        : item;
+    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id ?? item.targetId);
+    const courseName = cleanStr(
+      rawArgs.courseName ?? rawArgs.subjectName ?? item.courseName ?? item.subjectName
+    );
+    const classCode = cleanStr(
+      rawArgs.classCode ?? rawArgs.className ?? item.classCode ?? item.className
+    ).toLocaleUpperCase('vi');
+    const markOff =
+      rawArgs.markOff === true ||
+      item.markOff === true ||
+      normalizeSessionStatus(rawArgs.status) === 'off';
+    const rawMatchDate = normalizeIsoDate(rawArgs.matchDate ?? item.matchDate);
+    const rawNewDate = normalizeIsoDate(
+      rawArgs.newDate ?? rawArgs.targetDate ?? item.newDate ?? item.targetDate
+    );
+    const rawDate = normalizeIsoDate(rawArgs.date ?? item.date);
+
+    const matchDate = rawMatchDate || (markOff && !rawNewDate ? rawDate : undefined);
+    const newDate = rawNewDate || (rawMatchDate ? rawDate : !markOff ? rawDate : undefined);
+
+    const startPeriod = clampInt(rawArgs.startPeriod ?? item.startPeriod, 1, 14);
+    const endPeriod = clampInt(rawArgs.endPeriod ?? item.endPeriod, startPeriod ?? 1, 14);
+    const shift = normalizeShift(rawArgs.shift ?? item.shift, startPeriod);
+    const newRoom = cleanStr(rawArgs.newRoom ?? item.newRoom);
+    const room = cleanStr(rawArgs.room ?? item.room);
+    const note = cleanStr(rawArgs.note ?? item.note);
+    const reschedule =
+      rawArgs.reschedule === undefined && item.reschedule === undefined
+        ? true
+        : Boolean(rawArgs.reschedule ?? item.reschedule);
+
+    if (!targetId && !courseName && !classCode && !matchDate && !newDate) return null;
+
+    const normalized: AiRescheduleSessionArgs = {
+      ...(targetId ? { targetId } : {}),
+      ...(courseName ? { courseName } : {}),
+      ...(classCode ? { classCode } : {}),
+      ...(matchDate ? { matchDate } : {}),
+      markOff,
+      reschedule,
+      ...(newDate ? { newDate } : {}),
+      ...(shift ? { shift } : {}),
+      ...(startPeriod !== undefined ? { startPeriod } : {}),
+      ...(endPeriod !== undefined ? { endPeriod } : {}),
+      ...(newRoom ? { newRoom } : {}),
+      ...(room ? { room } : {}),
+      ...(note ? { note } : {}),
+    };
+    return { type: 'reschedule_session', args: normalized };
+  }
+
   if (intent === 'update_session') {
     const rawArgs =
       item.session && typeof item.session === 'object'
@@ -576,12 +663,38 @@ export function normalizeSingleActionItem(
     const classCode = cleanStr(rawArgs.classCode ?? rawArgs.className).toLocaleUpperCase('vi');
     const matchDate = normalizeIsoDate(rawArgs.matchDate);
     const date = normalizeIsoDate(rawArgs.date);
+    const newDate = normalizeIsoDate(rawArgs.newDate ?? item.newDate);
     const startPeriod = clampInt(rawArgs.startPeriod, 1, 14);
     const endPeriod = clampInt(rawArgs.endPeriod, startPeriod ?? 1, 14);
     const shift = normalizeShift(rawArgs.shift, startPeriod);
+    const newRoom = cleanStr(rawArgs.newRoom ?? item.newRoom);
     const room = cleanStr(rawArgs.room);
     const note = cleanStr(rawArgs.note);
     const status = normalizeSessionStatus(rawArgs.status);
+    const rescheduleFlag = Boolean(rawArgs.reschedule ?? item.reschedule);
+
+    if (rescheduleFlag || (status === 'off' && Boolean(newDate || newRoom))) {
+      const normalizedReschedule: AiRescheduleSessionArgs = {
+        ...(targetId ? { targetId } : {}),
+        ...(courseName ? { courseName } : {}),
+        ...(classCode ? { classCode } : {}),
+        ...(matchDate || (status === 'off' ? date : undefined)
+          ? { matchDate: matchDate || date }
+          : {}),
+        markOff: status === 'off' || Boolean(rawArgs.markOff),
+        reschedule: true,
+        ...(newDate || (matchDate && status !== 'off' ? date : undefined)
+          ? { newDate: newDate || date }
+          : {}),
+        ...(shift ? { shift } : {}),
+        ...(startPeriod !== undefined ? { startPeriod } : {}),
+        ...(endPeriod !== undefined ? { endPeriod } : {}),
+        ...(newRoom || room ? { newRoom: newRoom || room } : {}),
+        ...(note ? { note } : {}),
+      };
+      return { type: 'reschedule_session', args: normalizedReschedule };
+    }
+
     if (!targetId && !courseName && !classCode && !matchDate && !date) return null;
 
     const normalized: AiUpdateSessionArgs = {
@@ -665,13 +778,17 @@ export function normalizeSingleActionItem(
         item.targetDate ??
         item.date
     );
+    const rawSessionPart = cleanStr(
+      rawArgs.sessionPart ?? rawArgs.shift ?? item.sessionPart ?? item.shift
+    );
+    const shift = normalizeShift(rawSessionPart);
 
     let tab = normalizeAppTab(rawArgs.tab ?? item.tab);
     if (!tab) {
       if (settingsSection) tab = 'settings';
       else if (filterType || schoolYear || month || schoolId || schoolName) tab = 'stats';
       else if (searchQuery !== undefined) tab = 'courses';
-      else if (targetDate) tab = 'schedule';
+      else if (targetDate || shift) tab = 'schedule';
     }
     if (!tab) return null;
 
@@ -684,6 +801,8 @@ export function normalizeSingleActionItem(
     const normalized: AiNavigateTabArgs = {
       tab,
       ...(targetDate ? { targetDate } : {}),
+      ...(shift ? { shift } : {}),
+      ...(rawSessionPart ? { sessionPart: rawSessionPart } : {}),
       ...(filterType ? { filterType } : {}),
       ...(schoolId ? { schoolId } : {}),
       ...(schoolName ? { schoolName } : {}),
@@ -743,6 +862,7 @@ const ACTION_ITEM_SCHEMA = {
         'delete_class',
         'add_session',
         'update_session',
+        'reschedule_session',
         'delete_session',
         'navigate_tab',
         'unknown',
@@ -837,19 +957,23 @@ const ACTION_ITEM_SCHEMA = {
     session: {
       type: 'OBJECT',
       nullable: true,
-      description: 'Dùng cho add_session / update_session / delete_session.',
+      description: 'Dùng cho add_session / update_session / reschedule_session / delete_session.',
       properties: {
-        targetId: { type: 'STRING', nullable: true, description: 'ID buổi dạy cần sửa/xóa (khớp từ ngữ cảnh).' },
+        targetId: { type: 'STRING', nullable: true, description: 'ID buổi dạy cần sửa/nghỉ/dời/xóa (khớp từ ngữ cảnh).' },
         courseName: { type: 'STRING', nullable: true },
         classCode: { type: 'STRING', nullable: true },
         schoolName: { type: 'STRING', nullable: true },
-        matchDate: { type: 'STRING', nullable: true, description: 'Ngày của buổi cần tìm để sửa (YYYY-MM-DD).' },
-        date: { type: 'STRING', nullable: true, description: 'Ngày dạy mới hoặc ngày buổi lẻ/cần xóa (YYYY-MM-DD).' },
+        matchDate: { type: 'STRING', nullable: true, description: 'Ngày của buổi dạy gốc cần tìm để sửa/nghỉ/dời (YYYY-MM-DD).' },
+        date: { type: 'STRING', nullable: true, description: 'Ngày dạy mới (update/add) hoặc ngày buổi cần xóa (YYYY-MM-DD).' },
+        newDate: { type: 'STRING', nullable: true, description: 'Ngày dời/bù mới cho reschedule_session (YYYY-MM-DD). Để null nếu nghỉ và tự động dời sang buổi kế tiếp.' },
+        markOff: { type: 'BOOLEAN', nullable: true, description: 'Với reschedule_session: true nếu đánh dấu nghỉ buổi cũ (off) và tạo buổi bù; false nếu chỉ dời thẳng buổi đó sang ngày/phòng mới.' },
+        reschedule: { type: 'BOOLEAN', nullable: true, description: 'true nếu thực hiện dời lịch/bù buổi.' },
         scheduleType: { type: 'STRING', enum: ['fixed', 'visiting'], nullable: true },
         shift: { type: 'STRING', enum: ['morning', 'afternoon', 'evening'], nullable: true },
         startPeriod: { type: 'INTEGER', nullable: true },
         endPeriod: { type: 'INTEGER', nullable: true },
-        room: { type: 'STRING', nullable: true, description: 'Phòng học (dùng khi thêm/sửa hoặc khớp phòng của buổi dạy cần xóa).' },
+        newRoom: { type: 'STRING', nullable: true, description: 'Phòng học mới khi dời lịch/dạy bù (vd "B102").' },
+        room: { type: 'STRING', nullable: true, description: 'Phòng học (dùng khi thêm/sửa hoặc khớp phòng của buổi dạy).' },
         note: { type: 'STRING', nullable: true },
         status: { type: 'STRING', enum: ['scheduled', 'completed', 'off'], nullable: true },
       },
@@ -865,7 +989,19 @@ const ACTION_ITEM_SCHEMA = {
           type: 'STRING',
           nullable: true,
           description:
-            'Ngày cụ thể muốn xem/mở lịch dạy ở Tab 1 ("schedule"), chuẩn định dạng "YYYY-MM-DD". Dựa vào ngày hôm nay trong hệ thống để tự tính đúng ngày tương đối ("hôm nay", "ngày mai", "thứ 4 tuần sau"...).',
+            'Ngày cụ thể muốn xem/tìm/mở lịch dạy ở Tab 1 ("schedule"), chuẩn định dạng "YYYY-MM-DD". Dựa vào ngày hôm nay trong hệ thống để tự tính đúng ngày tương đối ("hôm nay", "ngày mai", "thứ 4 tuần sau"...).',
+        },
+        shift: {
+          type: 'STRING',
+          enum: ['morning', 'afternoon', 'evening'],
+          nullable: true,
+          description:
+            'Buổi trong ngày nếu người dùng hỏi lịch theo buổi: "morning" (sáng/tiết 1-5), "afternoon" (chiều/tiết 6-10), "evening" (tối/tiết 11+). Để null nếu hỏi cả ngày.',
+        },
+        sessionPart: {
+          type: 'STRING',
+          nullable: true,
+          description: 'Tên buổi người dùng hỏi nếu có ("sáng", "chiều", "tối").',
         },
         searchQuery: {
           type: 'STRING',
@@ -943,12 +1079,12 @@ export function buildGeminiCommandSystemInstruction(
     '- **Trường dạy**: `add_school` (name, shortName?, address?), `update_school` (targetId/targetName, name?, shortName?, address?), `delete_school` (targetId/targetName). Không yêu cầu môn học/lớp học khi thêm/sửa/xóa trường.',
     '- **Môn học**: `add_subject` (BẮT BUỘC điền đủ 3 trường trong `subject`: `name` [tên môn học], `code` [mã môn học viết hoa, ví dụ "LTW", "CSDL" — nếu người dùng nói rõ mã như "mã LTW" phải giữ đúng `"LTW"`, nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn], và `totalPeriods` [số tiết, mặc định 45 nếu không nêu]), `update_subject` (targetId/targetName, name?, code?, totalPeriods? — VÍ DỤ: khi người dùng nói "thêm mã môn TKMH cho môn thiết kế illustrator", "đặt mã môn...", "sửa mã môn...", BẮT BUỘC trả về action `update_subject` với `targetId` khớp môn đó trong ngữ cảnh, `targetName`, và `code: "TKMH"` viết hoa; giữ nguyên `name` và `totalPeriods` cũ nếu người dùng không đổi, tuyệt đối không trả `totalPeriods: 0`), `delete_subject` (targetId/targetName).',
     '- **Lớp học**: `add_class` (subjectName, subjectCode?, className, schoolName?, scheduleType?, totalPeriods?, startDate?, dayOfWeek?, shift?, startPeriod?, endPeriod?, room?), `update_class` (targetId/targetClassCode/targetClassName và các trường cần sửa như room, className, totalPeriods, schedule...), `delete_class` (targetId/targetClassCode/targetClassName).',
-    '- **Buổi dạy**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `update_session` (targetId/classCode/courseName/matchDate và các trường mới như date, startPeriod, endPeriod, room, note, status: "scheduled"|"completed"|"off"), `delete_session` (targetId/classCode/courseName/date/startPeriod/room — ví dụ "xóa buổi dạy bù ngày mai phòng B102" truyền date ngày mai + room: "B102").',
+    '- **Buổi dạy**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `reschedule_session` (DÙNG KHI người dùng yêu cầu **nghỉ dạy và dời lịch / dạy bù** HOẶC **dời buổi dạy sang ngày/phòng/tiết mới**: ví dụ 1 `"đánh dấu nghỉ buổi dạy ngày 21/12/2026 môn Lập trình web và dời lịch"` hoặc `"cho lớp 25ĐH7B nghỉ thứ 2 tới, dời sang buổi sau"` → trả `intent: "reschedule_session"`, `session: { targetId?, courseName?, classCode?, matchDate: "2026-12-21", markOff: true, reschedule: true }` [để `newDate: null` nếu tự dời buổi kế tiếp, hoặc điền `newDate`/`newRoom` nếu có]; ví dụ 2 `"dời buổi dạy ngày 21/12/2026 sang ngày 24/12/2026 phòng B102"` → trả `intent: "reschedule_session"`, `session: { targetId?, matchDate: "2026-12-21", newDate: "2026-12-24", newRoom: "B102", markOff: false, reschedule: true }`), `update_session` (chỉ sửa thông tin đơn lẻ như ghi chú, trạng thái `scheduled`/`completed`/`off` khi KHÔNG dời lịch), `delete_session` (targetId/classCode/courseName/date/startPeriod/room — ví dụ "xóa buổi dạy bù ngày mai phòng B102" truyền date ngày mai + room: "B102").',
     '- Hệ thống tiết chuẩn: Sáng = tiết 1-5 (`morning`), Chiều = tiết 6-10 (`afternoon`), Tối = tiết 11-14 (`evening`). Thứ trong tuần: 1=Thứ 2..6=Thứ 7, 0=Chủ nhật.',
     '',
     '### 2. Nhóm Điều hướng & Thao tác giao diện (`navigate_tab`):',
     '- `tab`: `"schedule"` (Tab 1 Lịch dạy), `"courses"` (Tab 2 Lớp & Môn), `"stats"` (Tab 3 Thống kê), `"settings"` (Tab 4 Cài đặt).',
-    `- Với Tab 1 (\`schedule\`): Khi người dùng hỏi hoặc yêu cầu mở/xem lịch dạy của một ngày cụ thể (vd "mở lịch dạy ngày 25/12/2026", "xem lịch dạy thứ 4 tuần sau", "lịch dạy hôm nay", "ngày mai dạy mấy giờ"), BẮT BUỘC trả về \`tab: "schedule"\` kèm \`targetDate\` theo chuẩn "YYYY-MM-DD" (dựa vào ngày hôm nay ${todayIso} và mốc Thứ 2 tuần sau ${nextMondayIso}, trong đó tuần tính từ Thứ 2 đến Chủ nhật; ví dụ Thứ 4 tuần sau là ${addIsoDaysUtc(nextMondayIso, 2)}).`,
+    `- Với Tab 1 (\`schedule\`): Khi người dùng hỏi, tìm hoặc yêu cầu mở/xem lịch dạy của một ngày cụ thể hoặc một buổi trong ngày (vd "tìm lịch dạy buổi sáng ngày 25/12/2026", "chiều mai có dạy không", "mở lịch dạy ngày 25/12/2026", "xem lịch dạy thứ 4 tuần sau", "lịch dạy hôm nay"), BẮT BUỘC trả về \`navigate_tab\` với \`tab: "schedule"\`, \`targetDate\` chuẩn "YYYY-MM-DD" (dựa vào ngày hôm nay ${todayIso} và mốc Thứ 2 tuần sau ${nextMondayIso}, trong đó tuần tính từ Thứ 2 đến Chủ nhật; ví dụ Thứ 4 tuần sau là ${addIsoDaysUtc(nextMondayIso, 2)}), và \`shift\` ("morning" nếu hỏi buổi sáng, "afternoon" nếu buổi chiều, "evening" nếu buổi tối, hoặc null nếu hỏi cả ngày). TUYỆT ĐỐI KHÔNG tự trả lời "không có lịch" hay \`unknown\` dựa trên danh sách rút gọn \`Buổi dạy gần đây\`, vì ứng dụng sẽ tự tra cứu trên TOÀN BỘ lịch dạy thực tế và phản hồi chi tiết trong chat.`,
     '- Với Tab 2 (`courses`): khi người dùng ra lệnh tìm/lọc môn học, lớp học hoặc trường học (vd: "tìm những môn học có tên Lập trình", "lọc môn Cơ sở dữ liệu", "tìm lớp 25ĐH7B"), BẮT BUỘC trả về `tab: "courses"` và `searchQuery` chứa đúng từ khóa cần tìm (vd `"Lập trình"`, `"Cơ sở dữ liệu"`, `"25ĐH7B"`). Nếu người dùng nói "bỏ lọc", "xóa tìm kiếm" hoặc "hiện tất cả", trả về `tab: "courses"` và `searchQuery: ""` (chuỗi rỗng).',
     '- Với Tab 3 (`stats`): CHỈ dùng khi người dùng muốn XEM/LỌC thống kê, ví dụ `"thống kê năm học 2029-2030"`, `"xem thống kê theo năm học"` → `navigate_tab` với `tab: "stats"`, `filterType: "year"`, `schoolYear: "2029-2030"`. Khi người dùng hỏi tổng số tiết đã dạy theo tháng (vd `"tổng số tiết đã dạy trong tháng 12/2026"`, `"tháng 12/2026 dạy bao nhiêu tiết"`) → trả về `navigate_tab` với `tab: "stats"`, `filterType: "month"`, `month: "2026-12"`. Khi người dùng hỏi/yêu cầu thống kê các lớp đã dạy của một trường cụ thể (vd `"thống kê các lớp đã dạy của trường Cao đẳng Đà Nẵng"`, `"xem các lớp của trường Bách Khoa"`), BẮT BUỘC trả về `navigate_tab` với `tab: "stats"`, `filterType: "subject"`, kèm `schoolId` (khớp từ danh sách Trường trong ngữ cảnh) và `schoolName` (tên trường). Các giá trị `filterType`: `"year"` (Theo Năm học), `"month"` (Theo Tháng), `"subject"` (Theo Môn học/Lớp), `"school"` (Theo Trường); kèm `schoolYear` ("YYYY-YYYY") hoặc `month` ("YYYY-MM"). Lưu ý phân biệt: `"tạo năm học 2029 2030"` / `"thêm năm học 2029-2030"` → `add_school_year`, KHÔNG phải `navigate_tab`.',
     '- Với Tab 4 (`settings`): hỗ trợ `settingsSection`: `"manage_subjects"` (mở modal Quản lý môn học), `"manage_schools"` (mục Trường dạy), `"export_json"` (Xuất JSON), `"import_json"` (Nhập JSON), `"api_key"` (cấu hình Gemini API Key), `"security_pin"` (bảo mật PIN), `"delete_all_data"` (mở modal Xóa hết dữ liệu có xác nhận bảo mật — dùng khi người dùng muốn xóa toàn bộ/reset hết dữ liệu app, KHÔNG dùng cho xóa 1 môn/lớp/trường đơn lẻ).',
@@ -1016,6 +1152,15 @@ export function describeSingleActionPreview(action: AiParsedAction): string {
       return `Thêm buổi dạy "${action.args.courseName}" (${action.args.date.split('-').reverse().join('/')})`;
     case 'update_session':
       return `Cập nhật buổi dạy ${action.args.classCode || action.args.courseName || ''}`;
+    case 'reschedule_session': {
+      const label =
+        action.args.classCode ||
+        action.args.courseName ||
+        (action.args.matchDate ? action.args.matchDate.split('-').reverse().join('/') : '');
+      return action.args.markOff
+        ? `Nghỉ dạy & dời lịch ${label}`.trim()
+        : `Dời lịch buổi dạy ${label}`.trim();
+    }
     case 'delete_session':
       return `Xóa buổi dạy ${[
         action.args.classCode || action.args.courseName || '',
@@ -1025,7 +1170,16 @@ export function describeSingleActionPreview(action: AiParsedAction): string {
         .join(' · ')}`.trim();
     case 'navigate_tab':
       if (action.args.tab === 'schedule' && action.args.targetDate) {
-        return `Mở lịch dạy ngày ${action.args.targetDate.split('-').reverse().join('/')}`;
+        const dmy = action.args.targetDate.split('-').reverse().join('/');
+        const shiftVi =
+          action.args.shift === 'morning'
+            ? 'buổi sáng '
+            : action.args.shift === 'afternoon'
+            ? 'buổi chiều '
+            : action.args.shift === 'evening'
+            ? 'buổi tối '
+            : '';
+        return `Mở lịch dạy ${shiftVi}ngày ${dmy}`;
       }
       if (action.args.tab === 'stats' && (action.args.schoolName || action.args.schoolId)) {
         return `Thống kê các lớp của trường "${action.args.schoolName || action.args.schoolId}"`;

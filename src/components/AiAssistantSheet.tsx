@@ -6,6 +6,7 @@ import {
   BarChart3,
   BookOpen,
   Building2,
+  CalendarClock,
   CalendarCog,
   CalendarDays,
   CalendarPlus,
@@ -53,9 +54,14 @@ import {
   SCHOOL_COLOR_PALETTE,
   SHIFT_MAP,
 } from '../utils/periods';
-import { createId } from '../utils/scheduleEngine';
+import {
+  createId,
+  type CustomMakeupOption,
+  type MoveSessionTargetOptions,
+} from '../utils/scheduleEngine';
 import {
   composeClassCode,
+  findCoursesLinkedToSubject,
   formatClassName,
   formatSubjectCode,
   formatSubjectName,
@@ -71,6 +77,7 @@ import {
   computeAddSessionPreview,
   computeAddSubjectDraft,
   computeDeleteSessionPreview,
+  computeRescheduleSessionPreview,
   computeUpdateClassPreview,
   computeUpdateSessionPreview,
   computeUpdateSubjectDraft,
@@ -78,6 +85,7 @@ import {
   formatDateVi,
   formatStatusLabel,
   matchSchoolByName,
+  normalizeSessionDateISO,
   normalizeTextKey,
   resolveTargetCourse,
   resolveTargetSchool,
@@ -149,7 +157,7 @@ interface AiAssistantSheetProps {
   sessions: TeachingSession[];
   availableAcademicYears: string[];
   onAddAcademicYear: (year: string) => boolean;
-  onDeleteAcademicYear?: (year: string) => void;
+  onDeleteAcademicYear?: (year: string) => boolean | void;
   onCreateSchool: (name: string, color: string) => School | null;
   onUpdateSchool: (id: string, name: string, color: string) => boolean;
   onDeleteSchool: (id: string) => boolean;
@@ -159,7 +167,7 @@ interface AiAssistantSheetProps {
     defaultPeriods: number;
   }) => Subject | null;
   onUpdateSubject: (updated: Subject) => boolean;
-  onDeleteSubject: (subjectId: string) => void;
+  onDeleteSubject: (subjectId: string) => boolean | void;
   onCreateCourse: (course: Course) => boolean;
   onUpdateCourseMeta: (updatedCourse: Course) => void;
   onRescheduleCourse: (
@@ -170,6 +178,8 @@ interface AiAssistantSheetProps {
   onDeleteCourse: (courseId: string) => void;
   onCreateStandalone: (session: TeachingSession) => boolean;
   onUpdateSession: (updated: TeachingSession, rebalanceCourse: boolean) => boolean;
+  onMarkOffWithMakeup: (sessionId: string, customMakeup?: CustomMakeupOption) => boolean;
+  onMoveSession: (sessionId: string, moveTo: MoveSessionTargetOptions) => boolean;
   onDeleteSession: (sessionId: string) => void;
   onNavigateAction: (nav: AiNavigateTabArgs, options?: { keepOpen?: boolean }) => void;
   onJumpToApiKeySettings: () => void;
@@ -243,6 +253,8 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   onDeleteCourse,
   onCreateStandalone,
   onUpdateSession,
+  onMarkOffWithMakeup,
+  onMoveSession,
   onDeleteSession,
   onNavigateAction,
   onJumpToApiKeySettings,
@@ -429,7 +441,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
       pendingAction.args.targetName
     );
     const linkedClassesCount = target
-      ? courses.filter((c) => c.subjectId === target.id).length
+      ? findCoursesLinkedToSubject(target, courses).length
       : 0;
     return { target, linkedClassesCount, args: pendingAction.args };
   }, [pendingAction, subjects, courses]);
@@ -462,6 +474,16 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
     if (!pendingAction || pendingAction.type !== 'update_session') return null;
     return computeUpdateSessionPreview(pendingAction.args, sessions, todayISO);
   }, [pendingAction, sessions, todayISO]);
+
+  const rescheduleSessionPreview = useMemo(() => {
+    if (!pendingAction || pendingAction.type !== 'reschedule_session') return null;
+    return computeRescheduleSessionPreview(
+      pendingAction.args,
+      courses,
+      sessions,
+      todayISO
+    );
+  }, [pendingAction, courses, sessions, todayISO]);
 
   const deleteSessionPreview = useMemo(() => {
     if (!pendingAction || pendingAction.type !== 'delete_session') return null;
@@ -744,9 +766,19 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
         );
 
         if (mergedNav.tab === 'schedule' && mergedNav.targetDate) {
-          const targetDate = mergedNav.targetDate;
+          const targetDate = normalizeSessionDateISO(mergedNav.targetDate) || mergedNav.targetDate;
+          const shiftFilter = mergedNav.shift ?? mergedNav.sessionPart;
           const formattedDate = formatDateVi(targetDate);
-          const replyText = buildScheduleDateNavigationReply(targetDate, sessions, courses);
+          const replyText = buildScheduleDateNavigationReply(
+            targetDate,
+            sessions,
+            courses,
+            shiftFilter
+          );
+          const syncedNav: AiNavigateTabArgs = {
+            ...mergedNav,
+            targetDate,
+          };
 
           setMessages((prev) => [
             ...prev,
@@ -756,11 +788,11 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
               text: replyText,
               actionNav: {
                 label: `Xem tuần chứa ngày ${formattedDate}`,
-                nav: mergedNav,
+                nav: syncedNav,
               },
             },
           ]);
-          onNavigateAction(mergedNav, { keepOpen: true });
+          onNavigateAction(syncedNav, { keepOpen: true });
           return;
         }
 
@@ -1127,11 +1159,14 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
         return;
       }
       if (schoolYearPreview.inUse) {
-        onNotify(`Không thể xóa năm học ${targetYear} vì đang có dữ liệu giảng dạy.`);
+        onNotify(
+          `Không thể xóa năm học ${targetYear} vì đang có ${schoolYearPreview.linkedCoursesCount} lớp học. Vui lòng xóa các lớp thuộc năm học này trước.`
+        );
         return;
       }
       if (!onDeleteAcademicYear) return;
-      onDeleteAcademicYear(targetYear);
+      const ok = onDeleteAcademicYear(targetYear);
+      if (ok === false) return;
       onNotify(`Đã xóa năm học ${targetYear}.`);
       advanceActionQueue(`Đã xóa năm học ${targetYear} khỏi Quản lý năm học (Tab 4).`);
       return;
@@ -1194,7 +1229,8 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
 
     if (pendingAction.type === 'delete_subject' && deleteSubjectPreview?.target) {
       const target = deleteSubjectPreview.target;
-      onDeleteSubject(target.id);
+      const ok = onDeleteSubject(target.id);
+      if (ok === false) return;
       advanceActionQueue(`Đã xóa môn "${target.name}" khỏi danh mục gốc.`);
       return;
     }
@@ -1400,6 +1436,57 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
         ok
           ? `Đã cập nhật buổi dạy ${updatedSession.classCode} ngày ${formatDateVi(updatedSession.date)}.`
           : `Buổi dạy sau chỉnh sửa bị trùng tiết, vui lòng kiểm tra cảnh báo trùng lịch.`,
+        !ok
+      );
+      return;
+    }
+
+    if (pendingAction.type === 'reschedule_session' && rescheduleSessionPreview?.target) {
+      const p = rescheduleSessionPreview;
+      const target = p.target!;
+      if (p.markOff) {
+        if (p.alreadyOff) {
+          onNotify('Buổi dạy này đã được đánh dấu nghỉ trước đó.');
+          return;
+        }
+        const ok = onMarkOffWithMakeup(target.id, p.customMakeup);
+        const makeup = p.resultingSession;
+        const makeupInfo = makeup
+          ? `và tạo buổi dạy bù ngày ${formatDateVi(makeup.date)} (${formatPeriodLabel(
+              makeup.startPeriod,
+              makeup.endPeriod
+            )}${makeup.room ? ` · P.${makeup.room}` : ''})`
+          : 'và đã dời lịch sang buổi kế tiếp';
+        advanceActionQueue(
+          ok
+            ? `Đã đánh dấu nghỉ buổi dạy ${target.classCode} (${target.courseName}) ngày ${formatDateVi(target.date)} ${makeupInfo}.`
+            : `Buổi dạy bù dự kiến ngày ${makeup ? formatDateVi(makeup.date) : ''} bị trùng tiết, vui lòng kiểm tra cảnh báo trùng lịch.`,
+          !ok
+        );
+        return;
+      }
+
+      const moved = p.resultingSession;
+      const moveTo: MoveSessionTargetOptions = {
+        date: moved?.date ?? p.args.newDate ?? target.date,
+        room:
+          moved?.room ??
+          (p.args.newRoom !== undefined ? p.args.newRoom : p.args.room),
+        shift: p.args.shift,
+        startPeriod: p.args.startPeriod,
+        endPeriod: p.args.endPeriod,
+        note: p.args.note,
+      };
+      const ok = onMoveSession(target.id, moveTo);
+      const destDate = moved?.date ?? moveTo.date ?? target.date;
+      const destRoom = moved?.room ?? moveTo.room ?? target.room;
+      const destPeriod = moved
+        ? formatPeriodLabel(moved.startPeriod, moved.endPeriod)
+        : formatPeriodLabel(target.startPeriod, target.endPeriod);
+      advanceActionQueue(
+        ok
+          ? `Đã dời buổi dạy ${target.classCode} (${target.courseName}) từ ngày ${formatDateVi(target.date)} sang ngày ${formatDateVi(destDate)} (${destPeriod}${destRoom ? ` · P.${destRoom}` : ''}).`
+          : `Buổi dạy sau khi dời sang ngày ${formatDateVi(destDate)} bị trùng tiết, vui lòng kiểm tra cảnh báo trùng lịch.`,
         !ok
       );
       return;
@@ -2371,7 +2458,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                       <div className="flex items-start gap-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                         <span>
-                          Đang có {deleteSubjectPreview.linkedClassesCount} lớp liên kết môn này (các lớp giữ nguyên, chỉ gỡ khỏi danh mục gốc).
+                          Không thể xóa môn {deleteSubjectPreview.target.name} vì đang có {deleteSubjectPreview.linkedClassesCount} lớp học trực thuộc. Vui lòng xóa hoặc chuyển các lớp này trước.
                         </span>
                       </div>
                     ) : (
@@ -2393,7 +2480,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={!deleteSubjectPreview.target}
+                    disabled={!deleteSubjectPreview.target || deleteSubjectPreview.linkedClassesCount > 0}
                     onClick={handleConfirmPendingAction}
                     className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-rose-600 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
                   >
@@ -2893,6 +2980,190 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                   <button
                     type="button"
                     disabled={!updateSessionPreview.target}
+                    onClick={handleConfirmPendingAction}
+                    className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-amber-600 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Xác nhận thực hiện
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 11b. RESCHEDULE SESSION (OFF + MAKEUP OR DIRECT MOVE) */}
+            {pendingAction?.type === 'reschedule_session' && rescheduleSessionPreview && (
+              <div className="rounded-2xl border border-amber-200 dark:border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/25 p-3 space-y-2.5 animate-fade-in">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                    <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    {rescheduleSessionPreview.markOff
+                      ? 'Nghỉ dạy & Dời lịch · Buổi dạy'
+                      : 'Dời lịch · Buổi dạy'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {stepBadge}
+                    {rescheduleSessionPreview.target && (
+                      <span className="rounded-md bg-amber-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                        {rescheduleSessionPreview.target.classCode}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {!rescheduleSessionPreview.target ? (
+                  <div className="flex items-start gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/90 dark:bg-rose-950/35 px-2.5 py-2 text-[11px] text-rose-700 dark:text-rose-200">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Không tìm thấy buổi dạy phù hợp (
+                      {rescheduleSessionPreview.args.classCode ||
+                        rescheduleSessionPreview.args.courseName ||
+                        ''}
+                      {rescheduleSessionPreview.args.matchDate
+                        ? ` · ${formatDateVi(rescheduleSessionPreview.args.matchDate)}`
+                        : ''}
+                      ).
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2 rounded-xl border border-white/80 dark:border-white/10 bg-white/90 dark:bg-[#2C2C2E]/90 p-2.5 text-xs">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-[#A1A1AA]">Lớp / Môn:</span>
+                      <span className="font-semibold text-slate-900 dark:text-[#F4F4F5] text-right">
+                        {rescheduleSessionPreview.target.classCode} ·{' '}
+                        {rescheduleSessionPreview.target.courseName}
+                      </span>
+                    </div>
+
+                    {rescheduleSessionPreview.markOff ? (
+                      <>
+                        <div className="rounded-lg border border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/80 dark:bg-[#3A3A3C]/50 px-2.5 py-2 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-600 dark:text-[#A1A1AA]">
+                              Buổi báo nghỉ:
+                            </span>
+                            <span className="rounded bg-rose-100 dark:bg-rose-950/60 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                              Đánh dấu Nghỉ (off)
+                            </span>
+                          </div>
+                          <div className="font-medium tabular-nums text-slate-800 dark:text-[#F4F4F5]">
+                            {getDayLabel(getDayOfWeek(rescheduleSessionPreview.target.date))},{' '}
+                            {formatDateVi(rescheduleSessionPreview.target.date)} ·{' '}
+                            {SHIFT_MAP[rescheduleSessionPreview.target.shift].label} ·{' '}
+                            {formatPeriodLabel(
+                              rescheduleSessionPreview.target.startPeriod,
+                              rescheduleSessionPreview.target.endPeriod
+                            )}
+                            {rescheduleSessionPreview.target.room
+                              ? ` · P.${rescheduleSessionPreview.target.room}`
+                              : ''}
+                          </div>
+                        </div>
+
+                        {rescheduleSessionPreview.resultingSession && (
+                          <div className="rounded-lg border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-2.5 py-2 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                                Buổi dạy bù dự kiến:
+                              </span>
+                              <span className="rounded bg-emerald-100 dark:bg-emerald-900/50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">
+                                {rescheduleSessionPreview.isAutoMakeup
+                                  ? 'Tự động xếp buổi sau'
+                                  : 'Theo ngày chỉ định'}
+                              </span>
+                            </div>
+                            <div className="font-semibold tabular-nums text-emerald-900 dark:text-emerald-100">
+                              {getDayLabel(
+                                getDayOfWeek(rescheduleSessionPreview.resultingSession.date)
+                              )}
+                              , {formatDateVi(rescheduleSessionPreview.resultingSession.date)} ·{' '}
+                              {SHIFT_MAP[rescheduleSessionPreview.resultingSession.shift].label} ·{' '}
+                              {formatPeriodLabel(
+                                rescheduleSessionPreview.resultingSession.startPeriod,
+                                rescheduleSessionPreview.resultingSession.endPeriod
+                              )}
+                              {rescheduleSessionPreview.resultingSession.room
+                                ? ` · P.${rescheduleSessionPreview.resultingSession.room}`
+                                : ''}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <DiffRow
+                          label="Ngày dạy"
+                          before={`${getDayLabel(
+                            getDayOfWeek(rescheduleSessionPreview.target.date)
+                          )}, ${formatDateVi(rescheduleSessionPreview.target.date)}`}
+                          after={`${getDayLabel(
+                            getDayOfWeek(
+                              rescheduleSessionPreview.resultingSession?.date ??
+                                rescheduleSessionPreview.target.date
+                            )
+                          )}, ${formatDateVi(
+                            rescheduleSessionPreview.resultingSession?.date ??
+                              rescheduleSessionPreview.target.date
+                          )}`}
+                        />
+                        <DiffRow
+                          label="Tiết học"
+                          before={`${SHIFT_MAP[rescheduleSessionPreview.target.shift].label} · ${formatPeriodLabel(
+                            rescheduleSessionPreview.target.startPeriod,
+                            rescheduleSessionPreview.target.endPeriod
+                          )}`}
+                          after={`${SHIFT_MAP[
+                            rescheduleSessionPreview.resultingSession?.shift ??
+                              rescheduleSessionPreview.target.shift
+                          ].label} · ${formatPeriodLabel(
+                            rescheduleSessionPreview.resultingSession?.startPeriod ??
+                              rescheduleSessionPreview.target.startPeriod,
+                            rescheduleSessionPreview.resultingSession?.endPeriod ??
+                              rescheduleSessionPreview.target.endPeriod
+                          )}`}
+                        />
+                        <DiffRow
+                          label="Phòng học"
+                          before={rescheduleSessionPreview.target.room || 'Chưa có'}
+                          after={rescheduleSessionPreview.resultingSession?.room || 'Chưa có'}
+                        />
+                      </>
+                    )}
+
+                    {rescheduleSessionPreview.alreadyOff && (
+                      <div className="flex items-start gap-1.5 rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50/90 dark:bg-rose-950/35 px-2 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>Buổi dạy này đã ở trạng thái Báo nghỉ (off).</span>
+                      </div>
+                    )}
+
+                    {!rescheduleSessionPreview.alreadyOff &&
+                      rescheduleSessionPreview.conflicts.length > 0 && (
+                        <div className="flex items-start gap-1.5 rounded-lg border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            Lưu ý: Lịch mới trùng khung giờ với{' '}
+                            {rescheduleSessionPreview.conflicts.length} buổi khác — khi xác nhận hệ thống sẽ mở cảnh báo để bạn quyết định.
+                          </span>
+                        </div>
+                      )}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={handleCancelPendingAction}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      !rescheduleSessionPreview.target ||
+                      (rescheduleSessionPreview.markOff && rescheduleSessionPreview.alreadyOff)
+                    }
                     onClick={handleConfirmPendingAction}
                     className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-amber-600 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
                   >

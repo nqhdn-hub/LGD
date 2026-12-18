@@ -121,6 +121,23 @@ export interface AiUpdateSessionArgs {
   room?: string;
   note?: string;
   status?: SessionStatus;
+  reschedule?: boolean;
+}
+
+export interface AiRescheduleSessionArgs {
+  targetId?: string;
+  courseName?: string;
+  classCode?: string;
+  matchDate?: string;
+  markOff: boolean;
+  reschedule?: boolean;
+  newDate?: string;
+  shift?: ShiftType;
+  startPeriod?: number;
+  endPeriod?: number;
+  newRoom?: string;
+  room?: string;
+  note?: string;
 }
 
 export interface AiDeleteSessionArgs {
@@ -146,6 +163,8 @@ export type AiSettingsSection =
 export interface AiNavigateTabArgs {
   tab: AppTab;
   targetDate?: string;
+  shift?: ShiftType;
+  sessionPart?: string;
   filterType?: AiStatsFilterType;
   schoolId?: string;
   schoolName?: string;
@@ -170,6 +189,7 @@ export type AiParsedAction =
   | { type: 'delete_class'; args: AiDeleteClassArgs }
   | { type: 'add_session'; args: AiAddSessionArgs }
   | { type: 'update_session'; args: AiUpdateSessionArgs }
+  | { type: 'reschedule_session'; args: AiRescheduleSessionArgs }
   | { type: 'delete_session'; args: AiDeleteSessionArgs }
   | { type: 'navigate_tab'; args: AiNavigateTabArgs };
 

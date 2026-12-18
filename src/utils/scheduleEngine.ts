@@ -1,6 +1,8 @@
 import type { Course, TeachingSession, WeeklySlot } from '../types/schedule';
+import { inferAcademicTerm } from './academic';
+import { detectConflicts, type ScheduleConflict } from './conflicts';
 import { addDays, getCurrentMinutes, getDayOfWeek, getTodayISO, timeToMinutes } from './date';
-import { getPeriodRangeDetails, inferShiftFromPeriod, PERIOD_MAP } from './periods';
+import { getPeriodRangeDetails, inferShiftFromPeriod, PERIOD_MAP, SHIFT_MAP } from './periods';
 
 export function createId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -374,6 +376,179 @@ export function markSessionOffAndCreateMakeup(
     return recalculateCourseSessions(course, updated, shouldRebalance);
   }
   return sortSessions(updated);
+}
+
+export interface MoveSessionTargetOptions {
+  date?: string;
+  room?: string;
+  shift?: TeachingSession['shift'];
+  startPeriod?: number;
+  endPeriod?: number;
+  note?: string;
+}
+
+export interface MarkSessionOffWithRescheduleParams {
+  courses: Course[];
+  sessions: TeachingSession[];
+  sessionId: string;
+  mode?: 'off_and_makeup' | 'move';
+  customMakeup?: CustomMakeupOption;
+  moveTo?: MoveSessionTargetOptions;
+  checkConflicts?: boolean;
+}
+
+export interface MarkSessionOffWithRescheduleResult {
+  ok: boolean;
+  action: 'off_and_makeup' | 'moved' | 'noop';
+  sessions: TeachingSession[];
+  targetBefore?: TeachingSession;
+  targetAfter?: TeachingSession;
+  resultingSession?: TeachingSession;
+  conflicts: ScheduleConflict[];
+  error?: string;
+}
+
+/**
+ * Shared core pure helper for BOTH Tab 1 UI and AI Assistant:
+ * - mode 'off_and_makeup': marks target session 'off' and auto-generates (or places custom) makeup session, then recalculates course totals & detects conflicts.
+ * - mode 'move': reschedules the target session directly to a new date/period/room, recalculates course order & detects conflicts.
+ */
+export function markSessionOffWithReschedule({
+  courses,
+  sessions,
+  sessionId,
+  mode = 'off_and_makeup',
+  customMakeup,
+  moveTo,
+  checkConflicts = true,
+}: MarkSessionOffWithRescheduleParams): MarkSessionOffWithRescheduleResult {
+  const targetBefore = sessions.find((s) => s.id === sessionId);
+  if (!targetBefore) {
+    return {
+      ok: false,
+      action: 'noop',
+      sessions,
+      conflicts: [],
+      error: 'Không tìm thấy buổi dạy cần xử lý.',
+    };
+  }
+
+  const course = targetBefore.courseId
+    ? courses.find((c) => c.id === targetBefore.courseId)
+    : undefined;
+
+  if (mode === 'move') {
+    const nextDate = moveTo?.date?.trim() || targetBefore.date;
+    const nextRoom =
+      moveTo?.room !== undefined ? moveTo.room.trim() : targetBefore.room;
+
+    let periodBounds = {
+      shift: targetBefore.shift,
+      startPeriod: targetBefore.startPeriod,
+      endPeriod: targetBefore.endPeriod,
+      startTime: targetBefore.startTime,
+      endTime: targetBefore.endTime,
+      periodCount: targetBefore.periodCount,
+    };
+
+    if (moveTo?.startPeriod !== undefined || moveTo?.endPeriod !== undefined) {
+      const safeStart =
+        typeof moveTo?.startPeriod === 'number' && Number.isFinite(moveTo.startPeriod)
+          ? Math.max(1, Math.min(14, Math.round(moveTo.startPeriod)))
+          : targetBefore.startPeriod;
+      const safeEnd =
+        typeof moveTo?.endPeriod === 'number' && Number.isFinite(moveTo.endPeriod)
+          ? Math.max(safeStart, Math.min(14, Math.round(moveTo.endPeriod)))
+          : Math.min(14, safeStart + targetBefore.periodCount - 1);
+      periodBounds = getPeriodRangeDetails(safeStart, safeEnd);
+    } else if (moveTo?.shift !== undefined && moveTo.shift !== targetBefore.shift) {
+      const shiftCfg = SHIFT_MAP[moveTo.shift];
+      const safeEnd = Math.min(
+        shiftCfg.endPeriod,
+        shiftCfg.startPeriod + targetBefore.periodCount - 1
+      );
+      periodBounds = getPeriodRangeDetails(shiftCfg.startPeriod, safeEnd);
+    }
+
+    const nextTerm = targetBefore.courseId ? null : inferAcademicTerm(nextDate);
+    const movedSession: TeachingSession = {
+      ...targetBefore,
+      date: nextDate,
+      academicYear: targetBefore.courseId
+        ? targetBefore.academicYear
+        : nextTerm?.academicYear ?? targetBefore.academicYear,
+      semester: targetBefore.courseId
+        ? targetBefore.semester
+        : nextTerm?.semester ?? targetBefore.semester,
+      room: nextRoom,
+      shift: periodBounds.shift,
+      startPeriod: periodBounds.startPeriod,
+      endPeriod: periodBounds.endPeriod,
+      periodCount: periodBounds.periodCount,
+      startTime: periodBounds.startTime,
+      endTime: periodBounds.endTime,
+    };
+    if (moveTo?.note !== undefined) {
+      const trimmedNote = moveTo.note.trim();
+      if (trimmedNote) movedSession.note = trimmedNote;
+      else delete movedSession.note;
+    }
+
+    const conflicts = checkConflicts
+      ? detectConflicts([movedSession], sessions, new Set([sessionId]))
+      : [];
+
+    const mapped = sessions.map((s) => (s.id === sessionId ? movedSession : s));
+    const finalSessions = course
+      ? recalculateCourseSessions(course, mapped, false)
+      : sortSessions(mapped);
+    const resultingSession = finalSessions.find((s) => s.id === sessionId);
+
+    return {
+      ok: conflicts.length === 0 || !checkConflicts,
+      action: 'moved',
+      sessions: finalSessions,
+      targetBefore,
+      targetAfter: resultingSession,
+      resultingSession,
+      conflicts,
+    };
+  }
+
+  if (targetBefore.status === 'off') {
+    return {
+      ok: false,
+      action: 'noop',
+      sessions,
+      targetBefore,
+      conflicts: [],
+      error: 'Buổi dạy này đã được đánh dấu nghỉ trước đó.',
+    };
+  }
+
+  const oldIds = new Set(sessions.map((s) => s.id));
+  const simulated = markSessionOffAndCreateMakeup(
+    course,
+    sessions,
+    sessionId,
+    customMakeup
+  );
+  const makeupSession = simulated.find((s) => !oldIds.has(s.id));
+  const conflicts =
+    checkConflicts && makeupSession
+      ? detectConflicts([makeupSession], sessions, new Set([sessionId]))
+      : [];
+  const targetAfter = simulated.find((s) => s.id === sessionId);
+
+  return {
+    ok: conflicts.length === 0 || !checkConflicts,
+    action: 'off_and_makeup',
+    sessions: simulated,
+    targetBefore,
+    targetAfter,
+    resultingSession: makeupSession,
+    conflicts,
+  };
 }
 
 export function restoreOffSession(

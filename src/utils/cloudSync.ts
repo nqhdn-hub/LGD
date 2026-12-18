@@ -25,6 +25,21 @@ import {
 } from '../config/sharing';
 import type { AppData } from '../types/schedule';
 import { normalizeAppData } from './storage';
+import {
+  buildCloudSchedulePayload,
+  computeAppDataHash,
+  mergeRemoteAppData,
+  stripUndefinedDeep,
+  type MergeRemoteAppDataParams,
+} from './cloudSyncHelpers';
+
+export {
+  buildCloudSchedulePayload,
+  computeAppDataHash,
+  mergeRemoteAppData,
+  stripUndefinedDeep,
+  type MergeRemoteAppDataParams,
+};
 
 export const USERS_COLLECTION = 'users';
 export const USER_DATA_SUBCOLLECTION = 'data';
@@ -53,35 +68,7 @@ function getSharedViewerDocRef(ownerEmail: string, viewerEmail: string) {
   );
 }
 
-export function stripUndefinedDeep<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
-  }
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
-    }
-    return out as T;
-  }
-  return value;
-}
 
-// Note: appLock stores only salted SHA-256 hashes (credentialHash & recoveryCodeHash), never plaintext PIN/recovery codes.
-export function computeAppDataHash(data: AppData): string {
-  const canonical = stripUndefinedDeep({
-    version: 1,
-    schools: data.schools,
-    subjects: data.subjects ?? [],
-    courses: data.courses,
-    sessions: data.sessions,
-    academicYears: data.academicYears ?? [],
-    appLock: data.appLock,
-  });
-  return JSON.stringify(canonical);
-}
 
 export function formatFirestoreErrorMessage(err: unknown): {
   code: string;
@@ -347,17 +334,7 @@ export async function pushUserScheduleDoc(
 
   const updatedAt = Date.now();
   const docRef = getUserStateDocRef(uid);
-  const payload = stripUndefinedDeep({
-    version: 1,
-    schools: data.schools,
-    subjects: data.subjects ?? [],
-    courses: data.courses,
-    sessions: data.sessions,
-    academicYears: data.academicYears ?? [],
-    appLock: data.appLock,
-    updatedAt,
-    updatedBy: clientId,
-  });
+  const payload = buildCloudSchedulePayload(data, clientId, updatedAt);
 
   await setDoc(docRef, payload);
   return updatedAt;

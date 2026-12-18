@@ -118,6 +118,60 @@ export function doesCourseMatchSubjectForSync(
   return false;
 }
 
+export function findCoursesLinkedToSubject(
+  subject: Pick<Subject, 'id' | 'name' | 'code'>,
+  courses: Course[]
+): Course[] {
+  const cleanCode = formatSubjectCode(subject.code);
+  return (courses ?? []).filter((c) => {
+    const maybeSubjectCode = (c as Course & { subjectCode?: string }).subjectCode;
+    if (cleanCode && maybeSubjectCode && formatSubjectCode(maybeSubjectCode) === cleanCode) {
+      return true;
+    }
+    return doesCourseMatchSubjectForSync(c, {
+      subjectId: subject.id,
+      newSubjectName: subject.name,
+      oldSubjectCode: subject.code,
+    });
+  });
+}
+
+export interface SubjectDeleteValidationResult {
+  canDelete: boolean;
+  subject?: Subject;
+  linkedCourses: Course[];
+  errorMessage?: string;
+}
+
+export function validateDeleteSubject(
+  subjects: Subject[],
+  courses: Course[],
+  subjectId: string
+): SubjectDeleteValidationResult {
+  const subject = (subjects ?? []).find((s) => s.id === subjectId);
+  if (!subject) {
+    return {
+      canDelete: false,
+      linkedCourses: [],
+      errorMessage: 'Không tìm thấy môn học cần xóa.',
+    };
+  }
+  const linkedCourses = findCoursesLinkedToSubject(subject, courses ?? []);
+  if (linkedCourses.length > 0) {
+    return {
+      canDelete: false,
+      subject,
+      linkedCourses,
+      errorMessage: `Không thể xóa môn ${subject.name} vì đang có ${linkedCourses.length} lớp học trực thuộc. Vui lòng xóa hoặc chuyển các lớp này trước.`,
+    };
+  }
+  return {
+    canDelete: true,
+    subject,
+    linkedCourses: [],
+  };
+}
+
 export function syncSubjectUpdateAcrossCoursesAndSessions(
   prev: Pick<AppData, 'subjects' | 'courses' | 'sessions'>,
   cleanSubject: Subject,
@@ -439,7 +493,10 @@ export function mergeSubjectsWithLocal({
 
     if (remoteMatch) {
       const remoteTs = getSubjectTimestampMs(remoteMatch);
-      if (localTs > remoteTs && !areSubjectsEquivalent(localSubj, remoteMatch)) {
+      if (
+        (localTs > remoteTs || (hasPendingLocalChanges && localTs >= remoteTs)) &&
+        !areSubjectsEquivalent(localSubj, remoteMatch)
+      ) {
         needsPushBack = true;
         upsertIntoMerged(localSubj, true);
       }

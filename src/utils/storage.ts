@@ -290,19 +290,29 @@ function normalizeAcademicFields(
 export function normalizeAppData(raw: unknown): AppData | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.schools) || !Array.isArray(obj.courses) || !Array.isArray(obj.sessions)) {
+  const rawCourses = Array.isArray(obj.courses)
+    ? obj.courses
+    : Array.isArray(obj.classes)
+    ? obj.classes
+    : null;
+  if (!Array.isArray(obj.schools) || !rawCourses || !Array.isArray(obj.sessions)) {
     return null;
   }
   const schools = (obj.schools as School[]).filter(
     (s) => s && typeof s.id === 'string' && typeof s.name === 'string'
   );
   const { courses: academicCourses, sessions } = normalizeAcademicFields(
-    obj.courses as Course[],
+    rawCourses as Course[],
     obj.sessions as TeachingSession[]
   );
   const { subjects, courses } = migrateAndNormalizeSubjects(obj.subjects, academicCourses);
-  const savedYears = Array.isArray(obj.academicYears)
-    ? obj.academicYears.filter((y): y is string => typeof y === 'string')
+  const rawYears = Array.isArray(obj.academicYears)
+    ? obj.academicYears
+    : Array.isArray(obj.schoolYears)
+    ? obj.schoolYears
+    : undefined;
+  const savedYears = rawYears
+    ? rawYears.filter((y): y is string => typeof y === 'string')
     : undefined;
   const appLock = normalizeAppLockConfig(obj.appLock);
   return {

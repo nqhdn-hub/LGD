@@ -44,6 +44,7 @@ import {
   getSessionAcademicTerm,
   getSuggestedAcademicYears,
   parseAcademicYearInput,
+  validateDeleteAcademicYear,
 } from '../utils/academic';
 import { getAppLockModeLabel, loadBiometricCredentialId, loadStandaloneAppLock } from '../utils/appLock';
 import {
@@ -78,7 +79,7 @@ interface SettingsTabProps {
   availableAcademicYears: string[];
   onOpenSubjectManager: () => void;
   onAddAcademicYear: (year: string) => void;
-  onDeleteAcademicYear: (year: string) => void;
+  onDeleteAcademicYear: (year: string) => boolean | void;
   onAddSchool: (name: string, color: string) => void;
   onUpdateSchool: (id: string, name: string, color: string) => void;
   onDeleteSchool: (id: string) => void;
@@ -955,11 +956,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 const isCurrent = y === currentTerm.academicYear;
                 const usage = yearUsageMap.get(y);
                 const totalUsage = (usage?.courses ?? 0) + (usage?.standaloneSessions ?? 0);
-                const canDelete = totalUsage === 0;
+                const deleteCheck = validateDeleteAcademicYear(courses, sessions, y);
+                const canDelete = deleteCheck.canDelete;
 
                 const usageText = totalUsage > 0
                   ? [
-                      usage?.courses ? `${usage.courses} môn học` : '',
+                      usage?.courses ? `${usage.courses} lớp học` : '',
                       usage?.standaloneSessions ? `${usage.standaloneSessions} buổi lẻ` : '',
                     ]
                       .filter(Boolean)
@@ -986,18 +988,37 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     {!readOnly && (
                       <button
                         type="button"
-                        disabled={!canDelete}
+                        aria-disabled={!canDelete}
                         onClick={() => {
-                          onDeleteAcademicYear(y);
-                          onNotify(`Đã xóa năm học ${y}.`);
+                          if (!canDelete) {
+                            setYearError(
+                              deleteCheck.errorMessage ??
+                                `Không thể xóa năm học ${y} vì đang có dữ liệu giảng dạy.`
+                            );
+                            onNotify(
+                              deleteCheck.errorMessage ??
+                                `Không thể xóa năm học ${y} vì đang có dữ liệu giảng dạy.`
+                            );
+                            return;
+                          }
+                          const ok = onDeleteAcademicYear(y);
+                          if (ok !== false) {
+                            setYearError(null);
+                            onNotify(`Đã xóa năm học ${y}.`);
+                          }
                         }}
                         aria-label={`Xóa năm học ${y}`}
                         title={
-                          totalUsage > 0
-                            ? 'Không thể xóa năm học đang có môn học hoặc buổi dạy'
+                          !canDelete
+                            ? deleteCheck.errorMessage ??
+                              'Không thể xóa năm học đang có lớp học hoặc buổi dạy'
                             : 'Xóa năm học'
                         }
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:cursor-not-allowed dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                          canDelete
+                            ? 'text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer'
+                            : 'text-slate-300 dark:text-[#636366] opacity-40 cursor-not-allowed'
+                        }`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

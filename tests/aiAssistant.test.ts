@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import type { AppData, Course, School, Subject, TeachingSession } from '../src/types/schedule';
-import { parseAcademicYearInput } from '../src/utils/academic';
+import {
+  parseAcademicYearInput,
+  validateDeleteAcademicYear,
+} from '../src/utils/academic';
 import {
   buildMonthTaughtStatsReply,
   buildScheduleDateNavigationReply,
@@ -12,13 +15,21 @@ import {
   computeAddSessionPreview,
   computeAddSubjectDraft,
   computeDeleteSessionPreview,
+  computeRescheduleSessionPreview,
   computeUpdateClassPreview,
   computeUpdateSubjectDraft,
   findMissingDeleteActionMessage,
+  findSessionsByDateAndShift,
+  normalizeShiftFilter,
   resolveTargetSchool,
   resolveTargetSubject,
 } from '../src/utils/aiHelpers';
+import {
+  buildCloudSchedulePayload,
+  mergeRemoteAppData,
+} from '../src/utils/cloudSyncHelpers';
 import { getWeekStartMonday } from '../src/utils/date';
+import { markSessionOffWithReschedule } from '../src/utils/scheduleEngine';
 import {
   buildGeminiCommandSystemInstruction,
   describeSingleActionPreview,
@@ -27,11 +38,12 @@ import {
   normalizeParsedActions,
   parseCommandWithGeminiRest,
 } from '../src/utils/geminiCommand';
-import { loadAppData, saveAppDataAuto } from '../src/utils/storage';
+import { loadAppData, normalizeAppData, saveAppDataAuto } from '../src/utils/storage';
 import { normalizeSearchText } from '../src/utils/string';
 import {
   mergeSubjectsWithLocal,
   syncSubjectUpdateAcrossCoursesAndSessions,
+  validateDeleteSubject,
 } from '../src/utils/subjects';
 
 const TODAY_ISO = '2026-12-17';
@@ -1586,5 +1598,661 @@ test('Case 31: "reset hết dữ liệu app giúp tôi" -> nhận delete_all_dat
   assert.match(modalSrc, /confirmWord\.trim\(\)\.toUpperCase\(\) === 'XOA'/);
   assert.match(modalSrc, /const canExecuteClear = hasPinLock \? pinVerified : isConfirmWordValid/);
 });
+
+// ============================================================================
+// NHÓM 11 — ĐỒNG BỘ CLOUD SYNC (MÔN HỌC MỚI & NĂM HỌC MỚI) & DỜI LỊCH AI
+// ============================================================================
+
+test('Case 32: Tạo 1 môn học mới chưa có lớp + 1 năm học mới -> payload Cloud có đủ dữ liệu & pull bản Cloud cũ không làm mất', () => {
+  const newSubjectTimestamp = '2026-12-17T10:00:00.000Z';
+  const newZeroClassSubject: Subject = {
+    id: 'sub_ai_cloud_new',
+    name: 'Trí tuệ nhân tạo ứng dụng',
+    code: 'TTNT',
+    defaultPeriods: 45,
+    createdAt: newSubjectTimestamp,
+    updatedAt: newSubjectTimestamp,
+  };
+  const newYear = '2029-2030';
+
+  const localData: AppData = {
+    version: 1,
+    schools: SAMPLE_SCHOOLS,
+    subjects: [...SAMPLE_SUBJECTS, newZeroClassSubject],
+    courses: SAMPLE_COURSES,
+    sessions: [],
+    academicYears: ['2026-2027', newYear],
+  };
+
+  // 1. Payload pushed to Firestore must include subjects (0-class) & academicYears + allowed firestore.rules keys
+  const payload = buildCloudSchedulePayload(
+    localData,
+    'client_test_1',
+    Date.parse(newSubjectTimestamp)
+  );
+  assert.ok(Array.isArray(payload.schools));
+  assert.ok(Array.isArray(payload.subjects));
+  assert.ok(Array.isArray(payload.courses));
+  assert.ok(Array.isArray(payload.sessions));
+  assert.ok(Array.isArray(payload.academicYears));
+  assert.ok(
+    payload.subjects.some(
+      (s) => s.id === 'sub_ai_cloud_new' && s.code === 'TTNT' && s.updatedAt === newSubjectTimestamp
+    )
+  );
+  assert.ok(payload.academicYears.includes('2029-2030'));
+  assert.deepEqual(
+    Object.keys(payload).sort(),
+    ['academicYears', 'courses', 'schools', 'sessions', 'subjects', 'updatedAt', 'updatedBy', 'version']
+  );
+
+  // Verify alias normalization (schoolYears / classes)
+  const aliasNormalized = normalizeAppData({
+    schools: SAMPLE_SCHOOLS,
+    subjects: [...SAMPLE_SUBJECTS, newZeroClassSubject],
+    classes: SAMPLE_COURSES,
+    sessions: [],
+    schoolYears: ['2026-2027', '2029-2030'],
+  });
+  assert.ok(aliasNormalized);
+  assert.ok(aliasNormalized.academicYears?.includes('2029-2030'));
+  assert.equal(aliasNormalized.courses.length, SAMPLE_COURSES.length);
+
+  // 2. Pulling an OLDER remote Cloud snapshot must NOT overwrite/drop the new 0-class subject or new academicYear
+  const olderRemoteSnapshot: AppData = {
+    version: 1,
+    schools: SAMPLE_SCHOOLS,
+    subjects: SAMPLE_SUBJECTS,
+    courses: SAMPLE_COURSES,
+    sessions: [],
+    academicYears: ['2026-2027'],
+  };
+
+  const remoteUpdatedMs = Date.parse('2026-12-17T09:50:00.000Z');
+  const localUpdatedMs = Date.parse(newSubjectTimestamp);
+
+  const mergedRes = mergeRemoteAppData({
+    remoteData: olderRemoteSnapshot,
+    localData,
+    pendingUpsertedSubjects: new Map([[newZeroClassSubject.id, newZeroClassSubject]]),
+    pendingDeletedSubjectIds: new Set(),
+    pendingAddedAcademicYears: new Set([newYear]),
+    pendingDeletedAcademicYears: new Set(),
+    localAcademicYearsUpdatedAt: localUpdatedMs,
+    hasPendingLocalChanges: false,
+    remoteDocUpdatedAt: remoteUpdatedMs,
+    nowMs: localUpdatedMs + 5000,
+  });
+
+  assert.equal(mergedRes.needsPushBack, true);
+  assert.ok(
+    mergedRes.merged.subjects.some((s) => s.id === 'sub_ai_cloud_new'),
+    'Môn học mới 0 lớp phải được giữ lại khi pull snapshot cũ từ Cloud'
+  );
+  assert.ok(
+    mergedRes.merged.academicYears?.includes('2029-2030'),
+    'Năm học mới 2029-2030 phải được giữ lại khi pull snapshot cũ từ Cloud'
+  );
+
+  // Verify App.tsx wires mergeRemoteAppData & academicYears tracking refs
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(appSrc, /mergeRemoteAppData/);
+  assert.match(appSrc, /pendingAddedAcademicYearsRef/);
+  assert.match(appSrc, /academicYearsUpdatedAtRef/);
+});
+
+test('Case 33a: "đánh dấu nghỉ buổi dạy ngày 21/12/2026 môn Lập trình web và dời lịch" -> buổi 21/12 thành off & tự tạo buổi bù kế tiếp', () => {
+  const { systemInstruction } = buildGeminiCommandSystemInstruction({
+    today: TODAY_ISO,
+  });
+  assert.match(systemInstruction, /reschedule_session/);
+  assert.match(systemInstruction, /markOff: true/);
+
+  // 1a. Direct reschedule_session intent
+  const directActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            courseName: 'Lập trình web',
+            matchDate: '2026-12-21',
+            markOff: true,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(directActions.length, 1);
+  assert.equal(directActions[0].type, 'reschedule_session');
+  assert.equal(directActions[0].args.markOff, true);
+  assert.equal(directActions[0].args.matchDate, '2026-12-21');
+
+  // 1b. Fallback conversion from update_session (status: off, reschedule: true)
+  const fallbackActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'update_session',
+          session: {
+            courseName: 'Lập trình web',
+            matchDate: '2026-12-21',
+            status: 'off',
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(fallbackActions.length, 1);
+  assert.equal(fallbackActions[0].type, 'reschedule_session');
+  assert.equal(fallbackActions[0].args.markOff, true);
+
+  // 2. Shared helper & confirmation preview simulation
+  const courseWithWeeklyMon: Course = {
+    ...SAMPLE_COURSES[0],
+    totalPeriods: 6,
+    weeklySlots: [
+      {
+        id: 'slot_mon',
+        dayOfWeek: 1, // Thứ 2
+        room: 'A201',
+        shift: 'morning',
+        startPeriod: 1,
+        endPeriod: 3,
+        periodCount: 3,
+        startTime: '07:00',
+        endTime: '09:25',
+      },
+    ],
+  };
+
+  const sessions: TeachingSession[] = [
+    {
+      id: 'ses_ltw_1',
+      courseId: courseWithWeeklyMon.id,
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '25ĐH7B-LTW',
+      academicYear: '2026-2027',
+      semester: 'hk1',
+      date: '2026-12-21', // Thứ 2
+      room: 'A201',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 3,
+      periodCount: 3,
+      startTime: '07:00',
+      endTime: '09:25',
+      status: 'scheduled',
+    },
+    {
+      id: 'ses_ltw_2',
+      courseId: courseWithWeeklyMon.id,
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '25ĐH7B-LTW',
+      academicYear: '2026-2027',
+      semester: 'hk1',
+      date: '2026-12-28', // Thứ 2 kế tiếp
+      room: 'A201',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 3,
+      periodCount: 3,
+      startTime: '07:00',
+      endTime: '09:25',
+      status: 'scheduled',
+    },
+  ];
+
+  const preview = computeRescheduleSessionPreview(
+    directActions[0].args,
+    [courseWithWeeklyMon],
+    sessions,
+    TODAY_ISO
+  );
+  assert.equal(preview.target?.id, 'ses_ltw_1');
+  assert.equal(preview.markOff, true);
+  assert.equal(preview.isAutoMakeup, true);
+  assert.equal(preview.resultingSession?.date, '2027-01-04'); // Thứ 2 sau 28/12/2026
+  assert.equal(preview.resultingSession?.room, 'A201');
+  assert.equal(preview.resultingSession?.isMakeup, true);
+
+  // Execute shared core helper
+  const res = markSessionOffWithReschedule({
+    courses: [courseWithWeeklyMon],
+    sessions,
+    sessionId: 'ses_ltw_1',
+    mode: 'off_and_makeup',
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.action, 'off_and_makeup');
+  const offSession = res.sessions.find((s) => s.id === 'ses_ltw_1');
+  assert.equal(offSession?.status, 'off');
+  assert.equal(offSession?.sessionNumber, undefined);
+  assert.ok(res.resultingSession);
+  assert.equal(res.resultingSession.date, '2027-01-04');
+  assert.equal(res.resultingSession.isMakeup, true);
+  assert.equal(res.resultingSession.makeupForSessionId, 'ses_ltw_1');
+  const activeTotal = res.sessions
+    .filter((s) => s.courseId === courseWithWeeklyMon.id && s.status !== 'off')
+    .reduce((acc, s) => acc + s.periodCount, 0);
+  assert.equal(activeTotal, 6);
+});
+
+test('Case 33b: "dời buổi dạy ngày 21/12/2026 sang ngày 24/12/2026 phòng B102" -> cập nhật ngày & phòng mới chính xác', () => {
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            matchDate: '2026-12-21',
+            newDate: '2026-12-24',
+            newRoom: 'B102',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'reschedule_session');
+  assert.equal(actions[0].args.markOff, false);
+  assert.equal(actions[0].args.matchDate, '2026-12-21');
+  assert.equal(actions[0].args.newDate, '2026-12-24');
+  assert.equal(actions[0].args.newRoom, 'B102');
+
+  const sessions: TeachingSession[] = [
+    {
+      id: 'ses_move_1',
+      courseId: 'crs_25dh7b',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '25ĐH7B-LTW',
+      academicYear: '2026-2027',
+      semester: 'hk1',
+      date: '2026-12-21',
+      room: 'A201',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 3,
+      periodCount: 3,
+      startTime: '07:00',
+      endTime: '09:25',
+      status: 'scheduled',
+    },
+  ];
+
+  const preview = computeRescheduleSessionPreview(
+    actions[0].args,
+    SAMPLE_COURSES,
+    sessions,
+    TODAY_ISO
+  );
+  assert.equal(preview.target?.id, 'ses_move_1');
+  assert.equal(preview.markOff, false);
+  assert.equal(preview.resultingSession?.date, '2026-12-24');
+  assert.equal(preview.resultingSession?.room, 'B102');
+
+  const res = markSessionOffWithReschedule({
+    courses: SAMPLE_COURSES,
+    sessions,
+    sessionId: 'ses_move_1',
+    mode: 'move',
+    moveTo: {
+      date: '2026-12-24',
+      room: 'B102',
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.action, 'moved');
+  assert.equal(res.sessions.length, 1);
+  assert.equal(res.sessions[0].date, '2026-12-24');
+  assert.equal(res.sessions[0].room, 'B102');
+  assert.equal(res.sessions[0].status, 'scheduled');
+
+  // Verify Tab 1 UI and AiAssistantSheet both wire handleMarkOffWithMakeup & shared helper
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(appSrc, /markSessionOffWithReschedule/);
+  assert.match(appSrc, /onMarkOffWithMakeup=\{handleMarkOffWithMakeup\}/);
+  assert.match(appSrc, /onMoveSession=\{handleMoveSession\}/);
+});
+
+// ============================================================================
+// NHÓM 12 — RÀNG BUỘC TOÀN VẸN DỮ LIỆU (CHẶN XÓA MÔN HỌC & NĂM HỌC ĐANG CÓ LỚP)
+// ============================================================================
+
+test('Case 34a: Xóa môn học đang có lớp học -> bị chặn ở cả helper dùng chung, Tab 2 và AI Bot; môn 0 lớp vẫn xóa được', () => {
+  // 1. Direct linked course by subjectId (SAMPLE_COURSES has 1 class for sub_ltw)
+  const checkLtw = validateDeleteSubject(SAMPLE_SUBJECTS, SAMPLE_COURSES, 'sub_ltw');
+  assert.equal(checkLtw.canDelete, false);
+  assert.equal(checkLtw.linkedCourses.length, 1);
+  assert.equal(
+    checkLtw.errorMessage,
+    'Không thể xóa môn Lập trình web vì đang có 1 lớp học trực thuộc. Vui lòng xóa hoặc chuyển các lớp này trước.'
+  );
+
+  // Also test fallback matching via subjectCode/classCode suffix when subjectId is absent
+  const unlinkedCourseByCode: Course = {
+    ...SAMPLE_COURSES[0],
+    id: 'crs_legacy_code',
+    subjectId: undefined,
+    name: 'Môn legacy',
+    classCode: '25ĐH8A-LTW',
+  };
+  const checkLegacy = validateDeleteSubject(
+    SAMPLE_SUBJECTS,
+    [SAMPLE_COURSES[0], unlinkedCourseByCode],
+    'sub_ltw'
+  );
+  assert.equal(checkLegacy.canDelete, false);
+  assert.equal(checkLegacy.linkedCourses.length, 2);
+  assert.match(checkLegacy.errorMessage ?? '', /đang có 2 lớp học trực thuộc/);
+
+  // 2. AI Bot pre-check (findMissingDeleteActionMessage) blocks BEFORE opening red confirmation card
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'delete_subject',
+          subject: { targetId: 'sub_ltw', targetName: 'Lập trình web' },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'delete_subject');
+
+  const blockedChatMsg = findMissingDeleteActionMessage(actions[0], {
+    schools: SAMPLE_SCHOOLS,
+    subjects: SAMPLE_SUBJECTS,
+    courses: SAMPLE_COURSES,
+    sessions: [],
+    availableAcademicYears: ['2026-2027'],
+    todayISO: TODAY_ISO,
+  });
+  assert.ok(blockedChatMsg);
+  assert.match(
+    blockedChatMsg,
+    /Không thể xóa môn Lập trình web vì đang có 1 lớp học trực thuộc\. Vui lòng xóa hoặc chuyển các lớp này trước\./
+  );
+  assert.match(blockedChatMsg, /25ĐH7B-LTW/);
+
+  // 3. Zero-class subject ('sub_tk' = Thiết kế Illustrator) is STILL allowed to delete
+  const checkEmptySubj = validateDeleteSubject(SAMPLE_SUBJECTS, SAMPLE_COURSES, 'sub_tk');
+  assert.equal(checkEmptySubj.canDelete, true);
+  assert.equal(checkEmptySubj.linkedCourses.length, 0);
+
+  const emptySubjAction = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'delete_subject',
+          subject: { targetId: 'sub_tk', targetName: 'Thiết kế Illustrator' },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  const emptySubjMsg = findMissingDeleteActionMessage(emptySubjAction[0], {
+    schools: SAMPLE_SCHOOLS,
+    subjects: SAMPLE_SUBJECTS,
+    courses: SAMPLE_COURSES,
+    sessions: [],
+    availableAcademicYears: ['2026-2027'],
+    todayISO: TODAY_ISO,
+  });
+  assert.equal(emptySubjMsg, null);
+
+  // 4. Verify UI & App wiring: no force-delete button in SubjectManagerSheet & App enforces guard
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(appSrc, /validateDeleteSubject/);
+  const subjSheetSrc = readRepoFile('src/components/SubjectManagerSheet.tsx');
+  assert.match(subjSheetSrc, /validateDeleteSubject/);
+  assert.match(subjSheetSrc, /Không thể xóa môn \{subj\.name\} vì đang có \{linked\.length\} lớp học trực thuộc/);
+  assert.doesNotMatch(subjSheetSrc, /Vẫn xóa môn/);
+});
+
+test('Case 34b: Xóa năm học đang có lớp học -> bị chặn ở cả helper dùng chung, Tab 4 và AI Bot; năm học trống vẫn xóa được', () => {
+  // 1. SAMPLE_COURSES has 2 courses in '2026-2027'
+  const checkUsedYear = validateDeleteAcademicYear(SAMPLE_COURSES, [], '2026-2027');
+  assert.equal(checkUsedYear.canDelete, false);
+  assert.equal(checkUsedYear.linkedCourses.length, 2);
+  assert.equal(
+    checkUsedYear.errorMessage,
+    'Không thể xóa năm học 2026-2027 vì đang có 2 lớp học. Vui lòng xóa các lớp thuộc năm học này trước.'
+  );
+
+  // 2. AI Bot pre-check blocks BEFORE opening red confirmation card
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'delete_school_year',
+          schoolYear: { year: '2026 2027' },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'delete_school_year');
+  assert.equal(actions[0].args.year, '2026-2027');
+
+  const blockedChatMsg = findMissingDeleteActionMessage(actions[0], {
+    schools: SAMPLE_SCHOOLS,
+    subjects: SAMPLE_SUBJECTS,
+    courses: SAMPLE_COURSES,
+    sessions: [],
+    availableAcademicYears: ['2026-2027', '2029-2030'],
+    todayISO: TODAY_ISO,
+  });
+  assert.ok(blockedChatMsg);
+  assert.match(
+    blockedChatMsg,
+    /Không thể xóa năm học 2026-2027 vì đang có 2 lớp học\. Vui lòng xóa các lớp thuộc năm học này trước\./
+  );
+  assert.match(blockedChatMsg, /25ĐH7B-LTW/);
+
+  // 3. Empty academic year ('2029-2030') is STILL allowed to delete
+  const checkEmptyYear = validateDeleteAcademicYear(SAMPLE_COURSES, [], '2029-2030');
+  assert.equal(checkEmptyYear.canDelete, true);
+  assert.equal(checkEmptyYear.linkedCourses.length, 0);
+
+  const emptyYearAction = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'delete_school_year',
+          schoolYear: { year: '2029-2030' },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  const emptyYearMsg = findMissingDeleteActionMessage(emptyYearAction[0], {
+    schools: SAMPLE_SCHOOLS,
+    subjects: SAMPLE_SUBJECTS,
+    courses: SAMPLE_COURSES,
+    sessions: [],
+    availableAcademicYears: ['2026-2027', '2029-2030'],
+    todayISO: TODAY_ISO,
+  });
+  assert.equal(emptyYearMsg, null);
+
+  // 4. Verify App & Tab 4 UI wire validateDeleteAcademicYear
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(appSrc, /validateDeleteAcademicYear/);
+  const settingsSrc = readRepoFile('src/components/SettingsTab.tsx');
+  assert.match(settingsSrc, /validateDeleteAcademicYear/);
+  assert.match(settingsSrc, /aria-disabled=\{!canDelete\}/);
+  const statsSettingsSrc = readRepoFile('src/components/StatsSettingsTab.tsx');
+  assert.match(statsSettingsSrc, /validateDeleteAcademicYear/);
+});
+
+// ============================================================================
+// NHÓM 13 — TÌM LỊCH DẠY THEO NGÀY & BUỔI (SÁNG / CHIỀU / TỐI)
+// ============================================================================
+
+test('Case 35a: Ngày có buổi dạy tiết 1–3 (morning), hỏi "tìm lịch dạy buổi sáng ngày 25/12/2026" -> trả đúng buổi đó & mở đúng tuần Tab 1', () => {
+  // 1. Verify shift normalization across Vietnamese, unaccented, and English inputs
+  assert.equal(normalizeShiftFilter('sáng'), 'morning');
+  assert.equal(normalizeShiftFilter('sang'), 'morning');
+  assert.equal(normalizeShiftFilter('morning'), 'morning');
+  assert.equal(normalizeShiftFilter('chiều'), 'afternoon');
+  assert.equal(normalizeShiftFilter('chieu'), 'afternoon');
+  assert.equal(normalizeShiftFilter('afternoon'), 'afternoon');
+  assert.equal(normalizeShiftFilter('tối'), 'evening');
+  assert.equal(normalizeShiftFilter('toi'), 'evening');
+  assert.equal(normalizeShiftFilter('evening'), 'evening');
+
+  // 2. Verify Gemini action normalization handles targetDate (including ISO T...Z) & shift/sessionPart
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'navigate_tab',
+          navigation: {
+            tab: 'schedule',
+            targetDate: '2026-12-25T00:00:00.000Z',
+            sessionPart: 'sáng',
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'navigate_tab');
+  assert.equal(actions[0].args.tab, 'schedule');
+  assert.equal(actions[0].args.targetDate, '2026-12-25');
+  assert.equal(actions[0].args.shift, 'morning');
+  assert.equal(getWeekStartMonday(actions[0].args.targetDate!), '2026-12-21');
+
+  // 3. Query across full raw sessions (even with ISO timestamp on s.date and outside current week)
+  const sessions: TeachingSession[] = [
+    {
+      id: 'ses_morning_xmas',
+      courseId: 'crs_25dh7b',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '25ĐH7B-LTW',
+      date: '2026-12-25T07:00:00.000Z',
+      room: 'A201',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 3,
+      periodCount: 3,
+      startTime: '07:00',
+      endTime: '09:25',
+      status: 'scheduled',
+    },
+    {
+      id: 'ses_afternoon_xmas',
+      courseId: 'crs_csdl',
+      schoolId: 'sch_bk',
+      scheduleType: 'visiting',
+      courseName: 'Cơ sở dữ liệu',
+      classCode: '24CT1-CSDL',
+      date: '2026-12-25',
+      room: 'C105',
+      shift: 'afternoon',
+      startPeriod: 6,
+      endPeriod: 8,
+      periodCount: 3,
+      startTime: '12:45',
+      endTime: '15:10',
+      status: 'scheduled',
+    },
+  ];
+
+  const lookup = findSessionsByDateAndShift(sessions, '2026-12-25', 'sáng');
+  assert.equal(lookup.daySessions.length, 2);
+  assert.equal(lookup.matchedSessions.length, 1);
+  assert.equal(lookup.matchedSessions[0].id, 'ses_morning_xmas');
+  assert.equal(lookup.otherSessions.length, 1);
+
+  const reply = buildScheduleDateNavigationReply(
+    actions[0].args.targetDate!,
+    sessions,
+    SAMPLE_COURSES,
+    actions[0].args.shift
+  );
+  assert.match(reply, /Lịch dạy buổi sáng ngày 25\/12\/2026 \(1 buổi\):/);
+  assert.match(reply, /Lập trình web \(25ĐH7B-LTW\) — Tiết 1–3 \(07:00–09:25\) · Phòng A201/);
+  assert.doesNotMatch(reply, /24CT1-CSDL/);
+  assert.match(reply, /Đã mở lịch dạy tuần chứa ngày 25\/12\/2026/);
+
+  // Verify AiAssistantSheet passes shift filter and App normalizes date + shift
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /mergedNav\.shift \?\? mergedNav\.sessionPart/);
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(appSrc, /findSessionsByDateAndShift/);
+});
+
+test('Case 35b: Ngày chỉ có buổi chiều (afternoon), hỏi "tìm lịch dạy buổi sáng ngày 25/12/2026" -> báo rõ buổi sáng trống và nhắc có lịch buổi chiều', () => {
+  const afternoonOnlySessions: TeachingSession[] = [
+    {
+      id: 'ses_pm_1',
+      courseId: 'crs_csdl',
+      schoolId: 'sch_bk',
+      scheduleType: 'visiting',
+      courseName: 'Cơ sở dữ liệu',
+      classCode: '24CT1-CSDL',
+      date: '2026-12-25',
+      room: 'C105',
+      shift: 'afternoon',
+      startPeriod: 6,
+      endPeriod: 9,
+      periodCount: 4,
+      startTime: '12:45',
+      endTime: '16:05',
+      status: 'scheduled',
+    },
+  ];
+
+  const lookup = findSessionsByDateAndShift(afternoonOnlySessions, '2026-12-25', 'morning');
+  assert.equal(lookup.daySessions.length, 1);
+  assert.equal(lookup.matchedSessions.length, 0);
+  assert.equal(lookup.otherSessions.length, 1);
+
+  const reply = buildScheduleDateNavigationReply(
+    '2026-12-25',
+    afternoonOnlySessions,
+    SAMPLE_COURSES,
+    'morning'
+  );
+  assert.match(
+    reply,
+    /Buổi sáng ngày 25\/12\/2026 không có lịch dạy \(ngày này có 1 buổi dạy khác vào buổi chiều\)\./
+  );
+  assert.match(reply, /Cơ sở dữ liệu \(24CT1-CSDL\) — Tiết 6–9/);
+  assert.match(reply, /Đã mở lịch dạy tuần chứa ngày 25\/12\/2026/);
+
+  // When the whole day has 0 active sessions, report clearly that the day is empty
+  const emptyDayReply = buildScheduleDateNavigationReply(
+    '2026-12-25',
+    [],
+    SAMPLE_COURSES,
+    'morning'
+  );
+  assert.match(emptyDayReply, /Ngày 25\/12\/2026 không có lịch dạy nào\./);
+});
+
+
+
 
 

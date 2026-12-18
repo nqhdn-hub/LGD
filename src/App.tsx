@@ -29,18 +29,20 @@ import {
   getCurrentSystemAcademicTerm,
   mergeAcademicYears,
   parseAcademicYearInput,
+  validateDeleteAcademicYear,
 } from './utils/academic';
 import { formatFullDate, getTodayISO, getWeekStartMonday } from './utils/date';
 import {
   createId,
   generateSessions,
-  markSessionOffAndCreateMakeup,
+  markSessionOffWithReschedule,
   recalculateCourseSessions,
   rescheduleCourseFromDate,
   restoreOffSession,
   sortSessions,
   toggleSessionTaughtStatus,
   type CustomMakeupOption,
+  type MoveSessionTargetOptions,
 } from './utils/scheduleEngine';
 import { type User } from 'firebase/auth';
 import {
@@ -93,6 +95,7 @@ import {
   fetchOwnerScheduleReadOnly,
   formatFirestoreErrorMessage,
   listSharedViewers,
+  mergeRemoteAppData,
   publishSharedOwnerRecord,
   pushUserScheduleDoc,
   removeSharedViewer,
@@ -142,12 +145,17 @@ import {
   doesCourseMatchSubjectForSync,
   formatSubjectCode,
   formatSubjectName,
-  mergeSubjectsWithLocal,
   normalizeSubjectKey,
   resolveBaseClassNameForSubjectUpdate,
   syncSubjectUpdateAcrossCoursesAndSessions,
+  validateDeleteSubject,
 } from './utils/subjects';
-import { resolveTargetSchool } from './utils/aiHelpers';
+import {
+  findSessionsByDateAndShift,
+  getShiftLabelVi,
+  normalizeSessionDateISO,
+  resolveTargetSchool,
+} from './utils/aiHelpers';
 
 export default function App() {
   const initialHadLocalRef = React.useRef<boolean>(hasStoredLocalData());
@@ -234,6 +242,9 @@ export default function App() {
   const firestorePushChainRef = React.useRef<Promise<boolean>>(Promise.resolve(true));
   const pendingUpsertedSubjectsRef = React.useRef<Map<string, Subject>>(new Map());
   const pendingDeletedSubjectIdsRef = React.useRef<Set<string>>(new Set());
+  const pendingAddedAcademicYearsRef = React.useRef<Set<string>>(new Set());
+  const pendingDeletedAcademicYearsRef = React.useRef<Set<string>>(new Set());
+  const academicYearsUpdatedAtRef = React.useRef<number>(0);
   const hasPendingCloudSyncRef = React.useRef<boolean>(Boolean(loadPendingCloudSyncUid()));
   const skipNextCloudPushRef = React.useRef<boolean>(false);
   const lastKnownLocalHashRef = React.useRef<string | null>(
@@ -244,17 +255,20 @@ export default function App() {
   const migratedUidsRef = React.useRef<Set<string>>(new Set());
   const lastResumeSyncCheckRef = React.useRef<number>(0);
 
-  const reconcileRemoteSubjects = useCallback(
+  const reconcileRemoteState = useCallback(
     (
-      remoteSubjects: Subject[],
-      localSubjects: Subject[] = latestDataRef.current.subjects ?? [],
+      remoteData: AppData,
+      localData: AppData = latestDataRef.current,
       options?: { hasPendingLocalChanges?: boolean; remoteDocUpdatedAt?: number }
-    ): { subjects: Subject[]; needsPushBack: boolean } => {
-      return mergeSubjectsWithLocal({
-        remoteSubjects,
-        localSubjects,
-        pendingUpserted: pendingUpsertedSubjectsRef.current,
-        pendingDeletedIds: pendingDeletedSubjectIdsRef.current,
+    ): { merged: AppData; needsPushBack: boolean } => {
+      return mergeRemoteAppData({
+        remoteData,
+        localData,
+        pendingUpsertedSubjects: pendingUpsertedSubjectsRef.current,
+        pendingDeletedSubjectIds: pendingDeletedSubjectIdsRef.current,
+        pendingAddedAcademicYears: pendingAddedAcademicYearsRef.current,
+        pendingDeletedAcademicYears: pendingDeletedAcademicYearsRef.current,
+        localAcademicYearsUpdatedAt: academicYearsUpdatedAtRef.current,
         hasPendingLocalChanges: options?.hasPendingLocalChanges ?? false,
         remoteDocUpdatedAt: options?.remoteDocUpdatedAt,
       });
@@ -684,6 +698,8 @@ export default function App() {
           clearPendingCloudSyncUid();
           pendingUpsertedSubjectsRef.current.clear();
           pendingDeletedSubjectIdsRef.current.clear();
+          pendingAddedAcademicYearsRef.current.clear();
+          pendingDeletedAcademicYearsRef.current.clear();
           return;
         }
 
@@ -691,9 +707,13 @@ export default function App() {
         const hasPendingSubjectOps =
           pendingUpsertedSubjectsRef.current.size > 0 ||
           pendingDeletedSubjectIdsRef.current.size > 0;
+        const hasPendingAcademicYearOps =
+          pendingAddedAcademicYearsRef.current.size > 0 ||
+          pendingDeletedAcademicYearsRef.current.size > 0;
         const hasLocalUnsyncedEdits =
           hasPendingCloudSyncRef.current ||
           hasPendingSubjectOps ||
+          hasPendingAcademicYearOps ||
           pendingUid === uid ||
           pendingUid === 'local';
 
@@ -704,14 +724,10 @@ export default function App() {
             current.sessions.length === 0 &&
             (remoteData.courses.length > 0 || remoteData.sessions.length > 0)
           ) {
-            const mergedSubjects = reconcileRemoteSubjects(
-              remoteData.subjects ?? [],
-              current.subjects ?? [],
-              {
-                hasPendingLocalChanges: true,
-                remoteDocUpdatedAt: meta?.updatedAt,
-              }
-            ).subjects;
+            const { merged: mergedCore } = reconcileRemoteState(remoteData, current, {
+              hasPendingLocalChanges: true,
+              remoteDocUpdatedAt: meta?.updatedAt,
+            });
             const keepLocalAppLock =
               recoveryForceDisableLockRef.current ||
               Boolean(
@@ -729,8 +745,7 @@ export default function App() {
                 }
               : current.appLock;
             const merged: AppData = {
-              ...remoteData,
-              subjects: mergedSubjects,
+              ...mergedCore,
               ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
             };
             const mergedHash = computeAppDataHash(merged);
@@ -751,14 +766,10 @@ export default function App() {
           return;
         }
 
-        const reconciled = reconcileRemoteSubjects(
-          remoteData.subjects ?? [],
-          current.subjects ?? [],
-          {
-            hasPendingLocalChanges: false,
-            remoteDocUpdatedAt: meta?.updatedAt,
-          }
-        );
+        const reconciled = reconcileRemoteState(remoteData, current, {
+          hasPendingLocalChanges: false,
+          remoteDocUpdatedAt: meta?.updatedAt,
+        });
         const keepLocalAppLock =
           recoveryForceDisableLockRef.current ||
           Boolean(
@@ -784,8 +795,7 @@ export default function App() {
             }
           : current.appLock;
         const merged: AppData = {
-          ...remoteData,
-          subjects: reconciled.subjects,
+          ...reconciled.merged,
           ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
         };
         const mergedHash = computeAppDataHash(merged);
@@ -1041,6 +1051,8 @@ export default function App() {
         hasPendingCloudSyncRef.current ||
         pendingUpsertedSubjectsRef.current.size > 0 ||
         pendingDeletedSubjectIdsRef.current.size > 0 ||
+        pendingAddedAcademicYearsRef.current.size > 0 ||
+        pendingDeletedAcademicYearsRef.current.size > 0 ||
         Boolean(loadPendingCloudSyncUid());
       const res = await syncUserScheduleNow(
         uid,
@@ -1053,14 +1065,10 @@ export default function App() {
       setLastSyncedAt(res.syncedAt);
       if (res.action === 'pulled') {
         const current = latestDataRef.current;
-        const reconciled = reconcileRemoteSubjects(
-          res.data.subjects ?? [],
-          current.subjects ?? [],
-          {
-            hasPendingLocalChanges,
-            remoteDocUpdatedAt: res.updatedAt,
-          }
-        );
+        const reconciled = reconcileRemoteState(res.data, current, {
+          hasPendingLocalChanges,
+          remoteDocUpdatedAt: res.updatedAt,
+        });
         const mergedAppLock = res.data.appLock
           ? {
               ...res.data.appLock,
@@ -1068,8 +1076,7 @@ export default function App() {
             }
           : current.appLock;
         const merged: AppData = {
-          ...res.data,
-          subjects: reconciled.subjects,
+          ...reconciled.merged,
           ...(mergedAppLock ? { appLock: mergedAppLock } : {}),
         };
         const mergedHash = computeAppDataHash(merged);
@@ -1094,6 +1101,8 @@ export default function App() {
         if (res.action === 'noop') {
           pendingUpsertedSubjectsRef.current.clear();
           pendingDeletedSubjectIdsRef.current.clear();
+          pendingAddedAcademicYearsRef.current.clear();
+          pendingDeletedAcademicYearsRef.current.clear();
         }
       }
       notify('Đã đồng bộ dữ liệu với Google Cloud.');
@@ -1108,7 +1117,7 @@ export default function App() {
     } finally {
       setIsSyncing(false);
     }
-  }, [authUser?.uid, accessMode, viewerOwnerUid, isSyncing, notify, reconcileRemoteSubjects, executeFirestorePush]);
+  }, [authUser?.uid, accessMode, viewerOwnerUid, isSyncing, notify, reconcileRemoteState, executeFirestorePush]);
 
   const handleAddViewerEmail = useCallback(
     async (rawEmail: string): Promise<boolean> => {
@@ -1456,6 +1465,9 @@ export default function App() {
       if (isReadOnlyViewer) return false;
       const formatted = parseAcademicYearInput(rawYear);
       if (!formatted) return false;
+      pendingDeletedAcademicYearsRef.current.delete(formatted);
+      pendingAddedAcademicYearsRef.current.add(formatted);
+      academicYearsUpdatedAtRef.current = Date.now();
       applyAtomicStateMutation((prev) => {
         const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
         if (currentList.includes(formatted)) {
@@ -1472,12 +1484,28 @@ export default function App() {
   );
 
   const handleDeleteAcademicYear = useCallback(
-    (year: string) => {
-      if (isReadOnlyViewer) return;
+    (year: string): boolean => {
+      if (isReadOnlyViewer) return false;
+      const validation = validateDeleteAcademicYear(
+        latestDataRef.current.courses,
+        latestDataRef.current.sessions,
+        year
+      );
+      if (!validation.canDelete) {
+        notify(
+          validation.errorMessage ??
+            `Không thể xóa năm học ${year} vì đang có dữ liệu giảng dạy.`
+        );
+        return false;
+      }
+      const targetYear = validation.year || year;
       let fallbackYear = 'all';
+      pendingAddedAcademicYearsRef.current.delete(targetYear);
+      pendingDeletedAcademicYearsRef.current.add(targetYear);
+      academicYearsUpdatedAtRef.current = Date.now();
       applyAtomicStateMutation((prev) => {
         const currentList = mergeAcademicYears(prev.academicYears, prev.courses, prev.sessions);
-        const nextYears = currentList.filter((y) => y !== year);
+        const nextYears = currentList.filter((y) => y !== targetYear);
         fallbackYear = nextYears.includes(currentSystemTerm.academicYear)
           ? currentSystemTerm.academicYear
           : (nextYears[0] ?? 'all');
@@ -1486,10 +1514,11 @@ export default function App() {
           academicYears: nextYears,
         };
       }, true);
-      setCourseYearFilter((prev) => (prev === year ? fallbackYear : prev));
-      setStatYear((prev) => (prev === year ? fallbackYear : prev));
+      setCourseYearFilter((prev) => (prev === targetYear ? fallbackYear : prev));
+      setStatYear((prev) => (prev === targetYear ? fallbackYear : prev));
+      return true;
     },
-    [isReadOnlyViewer, currentSystemTerm.academicYear, applyAtomicStateMutation]
+    [isReadOnlyViewer, currentSystemTerm.academicYear, applyAtomicStateMutation, notify]
   );
 
   // Subject catalog CRUD handlers
@@ -1640,18 +1669,25 @@ export default function App() {
   );
 
   const handleDeleteSubject = useCallback(
-    (subjectId: string) => {
-      if (isReadOnlyViewer) return;
-      const target = (latestDataRef.current.subjects ?? []).find((s) => s.id === subjectId);
+    (subjectId: string): boolean => {
+      if (isReadOnlyViewer) return false;
+      const currentSubjects = latestDataRef.current.subjects ?? [];
+      const validation = validateDeleteSubject(
+        currentSubjects,
+        latestDataRef.current.courses,
+        subjectId
+      );
+      if (!validation.canDelete) {
+        notify(
+          validation.errorMessage ?? 'Không thể xóa môn học đang có lớp học trực thuộc.'
+        );
+        return false;
+      }
+      const target = validation.subject ?? currentSubjects.find((s) => s.id === subjectId);
 
       const applySubjectDelete = (prev: AppData): AppData => ({
         ...prev,
         subjects: (prev.subjects ?? []).filter((s) => s.id !== subjectId),
-        courses: prev.courses.map((c) => {
-          if (c.subjectId !== subjectId) return c;
-          const { subjectId: _unlinked, ...rest } = c;
-          return rest;
-        }),
       });
 
       const nextData = applySubjectDelete(latestDataRef.current);
@@ -1671,6 +1707,7 @@ export default function App() {
           ? `Đã xóa môn "${target.name}" khỏi danh mục gốc.`
           : 'Đã xóa môn học khỏi danh mục.'
       );
+      return true;
     },
     [isReadOnlyViewer, notify, persistLocalAndCloudImmediate]
   );
@@ -1916,20 +1953,19 @@ export default function App() {
   const commitMarkOffWithMakeup = useCallback(
     (sessionId: string, customMakeup?: CustomMakeupOption) => {
       applyAtomicStateMutation((prev) => {
-        const target = prev.sessions.find((s) => s.id === sessionId);
-        const course = target?.courseId
-          ? prev.courses.find((c) => c.id === target.courseId)
-          : undefined;
+        const res = markSessionOffWithReschedule({
+          courses: prev.courses,
+          sessions: prev.sessions,
+          sessionId,
+          mode: 'off_and_makeup',
+          customMakeup,
+          checkConflicts: false,
+        });
         return {
           ...prev,
-          sessions: markSessionOffAndCreateMakeup(
-            course,
-            prev.sessions,
-            sessionId,
-            customMakeup
-          ),
+          sessions: res.sessions,
         };
-      });
+      }, true);
       notify(
         customMakeup
           ? `Đã báo nghỉ & xếp buổi bù ngày ${customMakeup.date.split('-').reverse().join('/')}.`
@@ -1943,23 +1979,21 @@ export default function App() {
     (sessionId: string, customMakeup?: CustomMakeupOption): boolean => {
       if (isReadOnlyViewer) return false;
       const current = latestDataRef.current;
-      const target = current.sessions.find((s) => s.id === sessionId);
-      if (!target) return true;
-      const course = target.courseId
-        ? current.courses.find((c) => c.id === target.courseId)
-        : undefined;
-      const oldIds = new Set(current.sessions.map((s) => s.id));
-      const simulated = markSessionOffAndCreateMakeup(
-        course,
-        current.sessions,
+      const sim = markSessionOffWithReschedule({
+        courses: current.courses,
+        sessions: current.sessions,
         sessionId,
-        customMakeup
-      );
-      const newSessions = simulated.filter((s) => !oldIds.has(s.id));
-      const conflicts = detectConflicts(newSessions, current.sessions, new Set([sessionId]));
-      if (conflicts.length > 0) {
+        mode: 'off_and_makeup',
+        customMakeup,
+        checkConflicts: true,
+      });
+      if (sim.action === 'noop') {
+        if (sim.error) notify(sim.error);
+        return sim.targetBefore?.status === 'off' ? false : true;
+      }
+      if (sim.conflicts.length > 0) {
         setPendingConflict({
-          conflicts,
+          conflicts: sim.conflicts,
           onForceSave: () => {
             commitMarkOffWithMakeup(sessionId, customMakeup);
             setOffMakeupSessionId(null);
@@ -1970,7 +2004,65 @@ export default function App() {
       commitMarkOffWithMakeup(sessionId, customMakeup);
       return true;
     },
-    [isReadOnlyViewer, commitMarkOffWithMakeup]
+    [isReadOnlyViewer, commitMarkOffWithMakeup, notify]
+  );
+
+  const commitMoveSession = useCallback(
+    (sessionId: string, moveTo: MoveSessionTargetOptions) => {
+      let movedDate = moveTo.date;
+      applyAtomicStateMutation((prev) => {
+        const res = markSessionOffWithReschedule({
+          courses: prev.courses,
+          sessions: prev.sessions,
+          sessionId,
+          mode: 'move',
+          moveTo,
+          checkConflicts: false,
+        });
+        movedDate = res.resultingSession?.date ?? movedDate;
+        return {
+          ...prev,
+          sessions: res.sessions,
+        };
+      }, true);
+      notify(
+        movedDate
+          ? `Đã dời buổi dạy sang ngày ${movedDate.split('-').reverse().join('/')}.`
+          : 'Đã dời lịch buổi dạy.'
+      );
+    },
+    [applyAtomicStateMutation, notify]
+  );
+
+  const handleMoveSession = useCallback(
+    (sessionId: string, moveTo: MoveSessionTargetOptions): boolean => {
+      if (isReadOnlyViewer) return false;
+      const current = latestDataRef.current;
+      const sim = markSessionOffWithReschedule({
+        courses: current.courses,
+        sessions: current.sessions,
+        sessionId,
+        mode: 'move',
+        moveTo,
+        checkConflicts: true,
+      });
+      if (sim.action === 'noop') {
+        if (sim.error) notify(sim.error);
+        return false;
+      }
+      if (sim.conflicts.length > 0) {
+        setPendingConflict({
+          conflicts: sim.conflicts,
+          onForceSave: () => {
+            commitMoveSession(sessionId, moveTo);
+          },
+        });
+        return false;
+      }
+      commitMoveSession(sessionId, moveTo);
+      return true;
+    },
+    [isReadOnlyViewer, commitMoveSession, notify]
   );
 
   const handleRestoreOff = useCallback(
@@ -2712,22 +2804,30 @@ export default function App() {
 
       if (nav.tab === 'schedule') {
         if (nav.targetDate) {
-          const targetMonday = getWeekStartMonday(nav.targetDate);
+          const cleanTargetDate =
+            normalizeSessionDateISO(nav.targetDate) || nav.targetDate;
+          const targetMonday = getWeekStartMonday(cleanTargetDate);
           const seq = ++commandSeqRef.current;
           setCalendarMode('week');
           setWeekStart(targetMonday);
-          setMonthKey(nav.targetDate.slice(0, 7));
-          setSelectedDate(nav.targetDate);
-          setScheduleCommand({ seq, targetDate: nav.targetDate });
-          const hasActiveOnDay = latestDataRef.current.sessions.some(
-            (s) => s.date === nav.targetDate && s.status !== 'off'
+          setMonthKey(cleanTargetDate.slice(0, 7));
+          setSelectedDate(cleanTargetDate);
+          setScheduleCommand({ seq, targetDate: cleanTargetDate });
+          const lookup = findSessionsByDateAndShift(
+            latestDataRef.current.sessions,
+            cleanTargetDate,
+            nav.shift ?? nav.sessionPart
           );
-          const formattedDate = formatFullDate(nav.targetDate);
-          notify(
-            hasActiveOnDay
-              ? `Đã mở lịch dạy tuần chứa ngày ${formattedDate}.`
-              : `Ngày ${formattedDate} hiện chưa có lịch dạy nào.`
-          );
+          const formattedDate = formatFullDate(cleanTargetDate);
+          if (lookup.daySessions.length === 0) {
+            notify(`Ngày ${formattedDate} không có lịch dạy nào.`);
+          } else if (lookup.requestedShift && lookup.matchedSessions.length === 0) {
+            notify(
+              `${getShiftLabelVi(lookup.requestedShift).replace(/^b/, 'B')} ngày ${formattedDate} không có lịch dạy.`
+            );
+          } else {
+            notify(`Đã mở lịch dạy tuần chứa ngày ${formattedDate}.`);
+          }
         } else {
           notify('Đã chuyển sang Tab 1 — Lịch dạy.');
         }
@@ -3965,6 +4065,8 @@ export default function App() {
             onDeleteCourse={handleDeleteCourse}
             onCreateStandalone={handleCreateStandalone}
             onUpdateSession={handleSaveSession}
+            onMarkOffWithMakeup={handleMarkOffWithMakeup}
+            onMoveSession={handleMoveSession}
             onDeleteSession={handleDeleteSession}
             onNavigateAction={handleNavigateFromAi}
             onJumpToApiKeySettings={handleJumpToAiKeySettings}
