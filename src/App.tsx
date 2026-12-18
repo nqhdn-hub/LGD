@@ -145,7 +145,9 @@ import {
   mergeSubjectsWithLocal,
   normalizeSubjectKey,
   resolveBaseClassNameForSubjectUpdate,
+  syncSubjectUpdateAcrossCoursesAndSessions,
 } from './utils/subjects';
+import { resolveTargetSchool } from './utils/aiHelpers';
 
 export default function App() {
   const initialHadLocalRef = React.useRef<boolean>(hasStoredLocalData());
@@ -1593,81 +1595,19 @@ export default function App() {
       };
 
       const applySubjectUpdate = (prev: AppData): { next: AppData; syncedClassCount: number } => {
-        const prevSubjects = prev.subjects ?? [];
-        const prevSubjInState = prevSubjects.find((s) => s.id === cleanSubject.id);
-        const effectiveOldCode = formatSubjectCode(prevSubjInState?.code ?? oldCode);
-        const effectiveOldName = prevSubjInState?.name ?? oldName;
-        const isCodeUpdated = effectiveOldCode !== cleanCode;
-
-        const nextSubjects = prevSubjects.map((s) =>
-          s.id === cleanSubject.id ? cleanSubject : s
+        const synced = syncSubjectUpdateAcrossCoursesAndSessions(
+          prev,
+          cleanSubject,
+          oldCode,
+          oldName
         );
-
-        let syncedCount = 0;
-        const updatedCourseMetaMap = new Map<string, { courseName: string; classCode: string }>();
-        const nextCourses = prev.courses.map((c) => {
-          const matched = doesCourseMatchSubjectForSync(c, {
-            subjectId: cleanSubject.id,
-            oldSubjectName: effectiveOldName,
-            newSubjectName: cleanSubject.name,
-            oldSubjectCode: effectiveOldCode,
-          });
-          if (!matched) return c;
-
-          let nextClassName = c.className;
-          let nextClassCode = c.classCode;
-          if (isCodeUpdated) {
-            const baseName = resolveBaseClassNameForSubjectUpdate(c, effectiveOldCode);
-            const composed = composeClassCode(baseName, cleanCode);
-            if (baseName) nextClassName = baseName;
-            if (composed) nextClassCode = composed;
-            if (nextClassCode) syncedCount += 1;
-          }
-          updatedCourseMetaMap.set(c.id, {
-            courseName: cleanSubject.name,
-            classCode: nextClassCode,
-          });
-          if (
-            c.subjectId === cleanSubject.id &&
-            c.name === cleanSubject.name &&
-            c.className === nextClassName &&
-            c.classCode === nextClassCode
-          ) {
-            return c;
-          }
-          return {
-            ...c,
-            subjectId: cleanSubject.id,
-            name: cleanSubject.name,
-            ...(nextClassName ? { className: nextClassName } : {}),
-            classCode: nextClassCode,
-          };
-        });
-
-        const nextSessions =
-          updatedCourseMetaMap.size > 0
-            ? prev.sessions.map((s) => {
-                if (!s.courseId) return s;
-                const meta = updatedCourseMetaMap.get(s.courseId);
-                if (!meta) return s;
-                if (s.courseName === meta.courseName && s.classCode === meta.classCode) {
-                  return s;
-                }
-                return {
-                  ...s,
-                  courseName: meta.courseName,
-                  classCode: meta.classCode,
-                };
-              })
-            : prev.sessions;
-
         return {
-          syncedClassCount: syncedCount,
+          syncedClassCount: synced.syncedClassCount,
           next: {
             ...prev,
-            subjects: nextSubjects,
-            courses: nextCourses,
-            sessions: nextSessions,
+            subjects: synced.subjects,
+            courses: synced.courses,
+            sessions: synced.sessions,
           },
         };
       };
@@ -2817,7 +2757,19 @@ export default function App() {
         let periodView: 'month' | 'term' | undefined;
         let filterLabel = '';
 
-        if (nav.filterType === 'year') {
+        const matchedSchool =
+          nav.schoolId || nav.schoolName
+            ? resolveTargetSchool(
+                latestDataRef.current.schools,
+                nav.schoolId,
+                nav.schoolName
+              )
+            : undefined;
+
+        if (matchedSchool) {
+          perspective = 'course';
+          filterLabel = `theo trường ${matchedSchool.name}`;
+        } else if (nav.filterType === 'year') {
           perspective = 'year';
           filterLabel = 'Theo Năm học';
         } else if (nav.filterType === 'month') {
@@ -2851,6 +2803,7 @@ export default function App() {
           ...(periodView ? { periodView } : {}),
           ...(targetYear ? { schoolYear: targetYear } : {}),
           ...(nav.month ? { month: nav.month } : {}),
+          ...(matchedSchool ? { schoolId: matchedSchool.id } : {}),
         });
 
         const parts = ['Đã chuyển sang Tab 3 — Thống kê'];

@@ -1,4 +1,4 @@
-import type { Course, Subject } from '../types/schedule';
+import type { AppData, Course, Subject } from '../types/schedule';
 
 export const DEFAULT_SUBJECT_PERIODS = 45;
 
@@ -116,6 +116,94 @@ export function doesCourseMatchSubjectForSync(
   }
 
   return false;
+}
+
+export function syncSubjectUpdateAcrossCoursesAndSessions(
+  prev: Pick<AppData, 'subjects' | 'courses' | 'sessions'>,
+  cleanSubject: Subject,
+  fallbackOldCode?: string,
+  fallbackOldName?: string
+): {
+  subjects: Subject[];
+  courses: Course[];
+  sessions: AppData['sessions'];
+  syncedClassCount: number;
+} {
+  const prevSubjects = prev.subjects ?? [];
+  const prevSubjInState = prevSubjects.find((s) => s.id === cleanSubject.id);
+  const effectiveOldCode = formatSubjectCode(prevSubjInState?.code ?? fallbackOldCode);
+  const effectiveOldName = prevSubjInState?.name ?? fallbackOldName;
+  const cleanCode = formatSubjectCode(cleanSubject.code ?? '');
+  const isCodeUpdated = effectiveOldCode !== cleanCode;
+
+  const nextSubjects = prevSubjects.map((s) =>
+    s.id === cleanSubject.id ? cleanSubject : s
+  );
+
+  let syncedCount = 0;
+  const updatedCourseMetaMap = new Map<string, { courseName: string; classCode: string }>();
+  const nextCourses = prev.courses.map((c) => {
+    const matched = doesCourseMatchSubjectForSync(c, {
+      subjectId: cleanSubject.id,
+      oldSubjectName: effectiveOldName,
+      newSubjectName: cleanSubject.name,
+      oldSubjectCode: effectiveOldCode,
+    });
+    if (!matched) return c;
+
+    let nextClassName = c.className;
+    let nextClassCode = c.classCode;
+    if (isCodeUpdated) {
+      const baseName = resolveBaseClassNameForSubjectUpdate(c, effectiveOldCode);
+      const composed = composeClassCode(baseName, cleanCode);
+      if (baseName) nextClassName = baseName;
+      if (composed) nextClassCode = composed;
+      if (nextClassCode) syncedCount += 1;
+    }
+    updatedCourseMetaMap.set(c.id, {
+      courseName: cleanSubject.name,
+      classCode: nextClassCode,
+    });
+    if (
+      c.subjectId === cleanSubject.id &&
+      c.name === cleanSubject.name &&
+      c.className === nextClassName &&
+      c.classCode === nextClassCode
+    ) {
+      return c;
+    }
+    return {
+      ...c,
+      subjectId: cleanSubject.id,
+      name: cleanSubject.name,
+      ...(nextClassName ? { className: nextClassName } : {}),
+      classCode: nextClassCode,
+    };
+  });
+
+  const nextSessions =
+    updatedCourseMetaMap.size > 0
+      ? prev.sessions.map((s) => {
+          if (!s.courseId) return s;
+          const meta = updatedCourseMetaMap.get(s.courseId);
+          if (!meta) return s;
+          if (s.courseName === meta.courseName && s.classCode === meta.classCode) {
+            return s;
+          }
+          return {
+            ...s,
+            courseName: meta.courseName,
+            classCode: meta.classCode,
+          };
+        })
+      : prev.sessions;
+
+  return {
+    subjects: nextSubjects,
+    courses: nextCourses,
+    sessions: nextSessions,
+    syncedClassCount: syncedCount,
+  };
 }
 
 /**

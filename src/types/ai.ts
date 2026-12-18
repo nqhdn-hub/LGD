@@ -147,6 +147,8 @@ export interface AiNavigateTabArgs {
   tab: AppTab;
   targetDate?: string;
   filterType?: AiStatsFilterType;
+  schoolId?: string;
+  schoolName?: string;
   schoolYear?: string;
   month?: string;
   settingsSection?: AiSettingsSection;

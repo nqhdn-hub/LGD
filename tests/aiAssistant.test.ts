@@ -5,13 +5,16 @@ import test from 'node:test';
 import type { AppData, Course, School, Subject, TeachingSession } from '../src/types/schedule';
 import { parseAcademicYearInput } from '../src/utils/academic';
 import {
+  buildMonthTaughtStatsReply,
   buildScheduleDateNavigationReply,
+  buildSchoolTaughtStatsReply,
   computeAddClassPreview,
   computeAddSessionPreview,
   computeAddSubjectDraft,
   computeDeleteSessionPreview,
   computeUpdateClassPreview,
   computeUpdateSubjectDraft,
+  findMissingDeleteActionMessage,
   resolveTargetSchool,
   resolveTargetSubject,
 } from '../src/utils/aiHelpers';
@@ -26,7 +29,10 @@ import {
 } from '../src/utils/geminiCommand';
 import { loadAppData, saveAppDataAuto } from '../src/utils/storage';
 import { normalizeSearchText } from '../src/utils/string';
-import { mergeSubjectsWithLocal } from '../src/utils/subjects';
+import {
+  mergeSubjectsWithLocal,
+  syncSubjectUpdateAcrossCoursesAndSessions,
+} from '../src/utils/subjects';
 
 const TODAY_ISO = '2026-12-17';
 const TOMORROW_ISO = '2026-12-18';
@@ -895,3 +901,690 @@ test('Case 21b: Giả lập malformed JSON & timeout -> trả lỗi sạch khôn
     globalThis.fetch = origFetch;
   }
 });
+
+test('Case 22: "thống kê các lớp đã dạy của trường Cao đẳng Đà Nẵng" -> liệt kê đúng lớp đã dạy trong chat & đồng bộ lọc Tab 3', () => {
+  // 1. Parser & prompt support schoolId / schoolName and keep schoolYear unfiltered when omitted
+  const { systemInstruction } = buildGeminiCommandSystemInstruction({
+    today: TODAY_ISO,
+    schools: SAMPLE_SCHOOLS.map((s) => ({ id: s.id, name: s.name })),
+  });
+  assert.match(systemInstruction, /schoolId/);
+  assert.match(systemInstruction, /schoolName/);
+  assert.match(systemInstruction, /Cao đẳng Đà Nẵng/);
+
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'navigate_tab',
+          navigation: {
+            tab: 'stats',
+            schoolId: 'sch_cd_dn',
+            schoolName: 'Cao đẳng Đà Nẵng',
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'navigate_tab');
+  assert.equal(actions[0].args.tab, 'stats');
+  assert.equal(actions[0].args.filterType, 'subject');
+  assert.equal(actions[0].args.schoolId, 'sch_cd_dn');
+  assert.equal(actions[0].args.schoolName, 'Cao đẳng Đà Nẵng');
+  assert.equal(actions[0].args.schoolYear, undefined);
+
+  // 2. Accent-insensitive & prefix-tolerant school resolution
+  const matchedNoAccent = resolveTargetSchool(
+    SAMPLE_SCHOOLS,
+    undefined,
+    'truong cao dang da nang'
+  );
+  assert.equal(matchedNoAccent?.id, 'sch_cd_dn');
+  assert.equal(
+    resolveTargetSchool(SAMPLE_SCHOOLS, undefined, 'cao dang da nang')?.id,
+    'sch_cd_dn'
+  );
+
+  // 3. Real aggregation of taught classes (excludes 'off', future scheduled, and other schools)
+  const testCourses: Course[] = [
+    {
+      id: 'crs_cddn_1',
+      subjectId: 'subj_ltw',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      name: 'Lập trình web',
+      className: '24IT2',
+      classCode: '24IT2 - LTW',
+      academicYear: '2026-2027',
+      semester: 'hk1',
+      startDate: '2026-09-07',
+      totalPeriods: 60,
+      weeklySlots: [],
+      createdAt: '2026-09-01T00:00:00.000Z',
+    },
+    {
+      id: 'crs_cddn_2',
+      subjectId: 'subj_csdl',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      name: 'Cơ sở dữ liệu',
+      className: '24IT3',
+      classCode: '24IT3 - CSDL',
+      academicYear: '2026-2027',
+      semester: 'hk1',
+      startDate: '2026-12-20',
+      totalPeriods: 45,
+      weeklySlots: [],
+      createdAt: '2026-09-01T00:00:00.000Z',
+    },
+    {
+      id: 'crs_bk_1',
+      subjectId: 'subj_ltw',
+      schoolId: 'sch_bk',
+      scheduleType: 'visiting',
+      name: 'Lập trình web',
+      className: '24BK1',
+      classCode: '24BK1 - LTW',
+      academicYear: '2026-2027',
+      semester: 'hk1',
+      startDate: '2026-09-07',
+      totalPeriods: 45,
+      weeklySlots: [],
+      createdAt: '2026-09-01T00:00:00.000Z',
+    },
+  ];
+
+  const testSessions: TeachingSession[] = [
+    {
+      id: 'ses_1',
+      courseId: 'crs_cddn_1',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '24IT2 - LTW',
+      date: '2026-12-10',
+      room: 'C301',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 3,
+      periodCount: 3,
+      startTime: '07:15',
+      endTime: '09:40',
+      status: 'completed',
+    },
+    {
+      id: 'ses_2',
+      courseId: 'crs_cddn_1',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '24IT2 - LTW',
+      date: '2026-12-14',
+      room: 'C301',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 4,
+      periodCount: 4,
+      startTime: '07:15',
+      endTime: '10:35',
+      status: 'scheduled', // Elapsed relative to TODAY_ISO ('2026-12-17') -> counted as taught
+    },
+    {
+      id: 'ses_3_off',
+      courseId: 'crs_cddn_1',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '24IT2 - LTW',
+      date: '2026-12-15',
+      room: 'C301',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 3,
+      periodCount: 3,
+      startTime: '07:15',
+      endTime: '09:40',
+      status: 'off', // Excluded
+    },
+    {
+      id: 'ses_4_future',
+      courseId: 'crs_cddn_2',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Cơ sở dữ liệu',
+      classCode: '24IT3 - CSDL',
+      date: '2026-12-25',
+      room: 'B102',
+      shift: 'afternoon',
+      startPeriod: 6,
+      endPeriod: 8,
+      periodCount: 3,
+      startTime: '13:00',
+      endTime: '15:25',
+      status: 'scheduled', // Future -> NOT taught yet
+    },
+    {
+      id: 'ses_5_bk',
+      courseId: 'crs_bk_1',
+      schoolId: 'sch_bk',
+      scheduleType: 'visiting',
+      courseName: 'Lập trình web',
+      classCode: '24BK1 - LTW',
+      date: '2026-12-12',
+      room: 'F101',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 5,
+      periodCount: 5,
+      startTime: '07:15',
+      endTime: '11:30',
+      status: 'completed',
+    },
+  ];
+
+  const statsRes = buildSchoolTaughtStatsReply({
+    schools: SAMPLE_SCHOOLS,
+    courses: testCourses,
+    sessions: testSessions,
+    subjects: SAMPLE_SUBJECTS,
+    schoolName: 'cao dang da nang',
+    todayISO: TODAY_ISO,
+    nowMinutes: 12 * 60,
+  });
+  assert.equal(statsRes.school?.id, 'sch_cd_dn');
+  assert.equal(statsRes.totalClasses, 1);
+  assert.equal(statsRes.totalTaughtPeriods, 7);
+  assert.equal(statsRes.totalTaughtSessions, 2);
+  assert.match(statsRes.replyText, /24IT2 - LTW/);
+  assert.match(statsRes.replyText, /Lập trình web/);
+  assert.match(statsRes.replyText, /7\/60 tiết/);
+  assert.match(statsRes.replyText, /2 buổi đã dạy/);
+  assert.match(statsRes.replyText, /Tổng cộng: 1 lớp · 7 tiết/);
+  assert.doesNotMatch(statsRes.replyText, /24BK1/);
+  assert.doesNotMatch(statsRes.replyText, /24IT3/);
+
+  // 4. Empty state when school has no taught classes
+  const emptyRes = buildSchoolTaughtStatsReply({
+    schools: SAMPLE_SCHOOLS,
+    courses: [],
+    sessions: [],
+    subjects: SAMPLE_SUBJECTS,
+    schoolId: 'sch_cd_dn',
+    todayISO: TODAY_ISO,
+    nowMinutes: 12 * 60,
+  });
+  assert.equal(emptyRes.totalClasses, 0);
+  assert.equal(
+    emptyRes.replyText,
+    'Trường Cao đẳng Đà Nẵng hiện chưa có lớp nào đã dạy.'
+  );
+
+  // 5. Verify Tab 3 filter sync & keepOpen wiring across App, StatsTab & AiAssistantSheet
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(appSrc, /resolveTargetSchool/);
+  assert.match(appSrc, /matchedSchool \? \{ schoolId: matchedSchool\.id \} : \{\}/);
+
+  const statsSrc = readRepoFile('src/components/StatsTab.tsx');
+  assert.match(statsSrc, /schoolId\?: string;/);
+  assert.match(statsSrc, /setCourseSchoolFilter\(externalStatsCommand\.schoolId\)/);
+  assert.match(statsSrc, /setExpandedCourseGroups/);
+
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /buildSchoolTaughtStatsReply/);
+  assert.match(aiSheetSrc, /onNavigateAction\(syncedNav,\s*\{\s*keepOpen:\s*true\s*\}\)/);
+});
+
+test('Case 23: "thống kê các lớp đã dạy của trường chưa có lớp nào" -> không lỗi, trả lời rõ "Trường ... hiện chưa có lớp nào đã dạy."', () => {
+  const emptySchool: School = {
+    id: 'sch_empty',
+    name: 'ĐH Kiến Trúc',
+    color: '#F59E0B',
+  };
+  const schools = [...SAMPLE_SCHOOLS, emptySchool];
+
+  const statsRes = buildSchoolTaughtStatsReply({
+    schools,
+    courses: SAMPLE_COURSES,
+    sessions: [],
+    subjects: SAMPLE_SUBJECTS,
+    schoolName: 'ĐH Kiến Trúc',
+    todayISO: TODAY_ISO,
+    nowMinutes: 12 * 60,
+  });
+
+  assert.equal(statsRes.school?.id, 'sch_empty');
+  assert.equal(statsRes.totalClasses, 0);
+  assert.equal(statsRes.totalTaughtPeriods, 0);
+  assert.equal(
+    statsRes.replyText,
+    'Trường ĐH Kiến Trúc hiện chưa có lớp nào đã dạy.'
+  );
+});
+
+test('Case 24: "tổng số tiết đã dạy trong tháng 12/2026" -> tính chính xác tổng tiết trong 2026-12-01..2026-12-31 và trả lời ngay trong chat', () => {
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'navigate_tab',
+          navigation: {
+            tab: 'stats',
+            month: '2026-12',
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'navigate_tab');
+  assert.equal(actions[0].args.tab, 'stats');
+  assert.equal(actions[0].args.filterType, 'month');
+  assert.equal(actions[0].args.month, '2026-12');
+
+  const monthSessions: TeachingSession[] = [
+    {
+      id: 'ses_m1',
+      courseId: 'crs_25dh7b',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '25ĐH7B-LTW',
+      date: '2026-12-01', // Boundary start of Dec 2026 -> included
+      room: 'A201',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 3,
+      periodCount: 3,
+      startTime: '07:00',
+      endTime: '09:25',
+      status: 'completed',
+    },
+    {
+      id: 'ses_m2',
+      courseId: 'crs_csdl',
+      schoolId: 'sch_bk',
+      scheduleType: 'visiting',
+      courseName: 'Cơ sở dữ liệu',
+      classCode: '24CT1-CSDL',
+      date: '2026-12-16', // Elapsed relative to TODAY_ISO ('2026-12-17') -> included
+      room: 'C105',
+      shift: 'afternoon',
+      startPeriod: 6,
+      endPeriod: 9,
+      periodCount: 4,
+      startTime: '12:45',
+      endTime: '16:05',
+      status: 'scheduled',
+    },
+    {
+      id: 'ses_m3_end_completed',
+      courseId: 'crs_25dh7b',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '25ĐH7B-LTW',
+      date: '2026-12-31', // Boundary end of Dec 2026, marked completed -> included
+      room: 'A201',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 2,
+      periodCount: 2,
+      startTime: '07:00',
+      endTime: '08:40',
+      status: 'completed',
+    },
+    {
+      id: 'ses_m4_off',
+      courseId: 'crs_25dh7b',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '25ĐH7B-LTW',
+      date: '2026-12-10',
+      room: 'A201',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 3,
+      periodCount: 3,
+      startTime: '07:00',
+      endTime: '09:25',
+      status: 'off', // Excluded
+    },
+    {
+      id: 'ses_m5_nov',
+      courseId: 'crs_25dh7b',
+      schoolId: 'sch_cd_dn',
+      scheduleType: 'fixed',
+      courseName: 'Lập trình web',
+      classCode: '25ĐH7B-LTW',
+      date: '2026-11-30', // Previous month -> excluded
+      room: 'A201',
+      shift: 'morning',
+      startPeriod: 1,
+      endPeriod: 5,
+      periodCount: 5,
+      startTime: '07:00',
+      endTime: '11:15',
+      status: 'completed',
+    },
+  ];
+
+  const monthStats = buildMonthTaughtStatsReply({
+    month: '2026-12',
+    sessions: monthSessions,
+    schools: SAMPLE_SCHOOLS,
+    todayISO: TODAY_ISO,
+    nowMinutes: 12 * 60,
+  });
+
+  assert.equal(monthStats.startDate, '2026-12-01');
+  assert.equal(monthStats.endDate, '2026-12-31');
+  assert.equal(monthStats.totalTaughtPeriods, 9);
+  assert.equal(monthStats.totalTaughtSessions, 3);
+  assert.equal(monthStats.fixedPeriods, 5);
+  assert.equal(monthStats.visitingPeriods, 4);
+  assert.match(monthStats.replyText, /tháng 12\/2026/i);
+  assert.match(monthStats.replyText, /9 tiết \(3 buổi đã dạy\)/);
+
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /buildMonthTaughtStatsReply/);
+});
+
+// ============================================================================
+// NHÓM 8 — TÌNH HUỐNG BIÊN & GÕ SAI / KHÔNG DẤU
+// ============================================================================
+
+test('Case 25: "them mon co so du lieu ma csdl 45 tiet" (không dấu, chữ thường) -> add_subject code: "CSDL", totalPeriods: 45', () => {
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'add_subject',
+          subject: {
+            name: 'co so du lieu',
+            code: 'csdl',
+            totalPeriods: 45,
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'add_subject');
+  assert.equal(actions[0].args.code, 'CSDL');
+  assert.equal(actions[0].args.totalPeriods, 45);
+
+  const draft = computeAddSubjectDraft(actions[0].args);
+  assert.equal(draft.code, 'CSDL');
+  assert.equal(draft.periods, '45');
+  assert.equal(
+    normalizeSearchText(draft.name),
+    normalizeSearchText('Cơ sở dữ liệu')
+  );
+});
+
+test('Case 26: "doi ma mon LTW thanh WEB" -> update_subject code: "WEB" & tự đồng bộ hậu tố -WEB (25ĐH7B-LTW -> 25ĐH7B-WEB)', () => {
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'update_subject',
+          subject: {
+            targetName: 'LTW',
+            code: 'web',
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'update_subject');
+  assert.equal(actions[0].args.code, 'WEB');
+
+  const draft = computeUpdateSubjectDraft(actions[0].args, SAMPLE_SUBJECTS);
+  assert.equal(draft.target?.id, 'sub_ltw');
+  assert.equal(draft.name, 'Lập trình web');
+  assert.equal(draft.code, 'WEB');
+  assert.equal(draft.periods, '60');
+
+  const testSession: TeachingSession = {
+    id: 'ses_sync_1',
+    courseId: 'crs_25dh7b',
+    schoolId: 'sch_cd_dn',
+    scheduleType: 'fixed',
+    courseName: 'Lập trình web',
+    classCode: '25ĐH7B-LTW',
+    date: '2026-12-21',
+    room: 'A201',
+    shift: 'morning',
+    startPeriod: 1,
+    endPeriod: 3,
+    periodCount: 3,
+    startTime: '07:00',
+    endTime: '09:25',
+    status: 'scheduled',
+  };
+
+  const updatedSubject: Subject = {
+    ...draft.target!,
+    name: draft.name,
+    code: draft.code,
+    defaultPeriods: Number(draft.periods),
+  };
+
+  const synced = syncSubjectUpdateAcrossCoursesAndSessions(
+    {
+      subjects: SAMPLE_SUBJECTS,
+      courses: SAMPLE_COURSES,
+      sessions: [testSession],
+    },
+    updatedSubject,
+    draft.target!.code,
+    draft.target!.name
+  );
+
+  assert.equal(synced.syncedClassCount, 1);
+  const syncedCourse = synced.courses.find((c) => c.id === 'crs_25dh7b');
+  assert.equal(syncedCourse?.classCode, '25ĐH7B-WEB');
+  const syncedSession = synced.sessions.find((s) => s.id === 'ses_sync_1');
+  assert.equal(syncedSession?.classCode, '25ĐH7B-WEB');
+});
+
+test('Case 27: "mở lịch dạy thứ 4 tuần sau" (so với 2026-12-18) -> tính đúng targetDate "2026-12-23" & mở đúng tuần Tab 1', () => {
+  const CURRENT_FRI = '2026-12-18';
+  const { systemInstruction } = buildGeminiCommandSystemInstruction({
+    today: CURRENT_FRI,
+  });
+  // Thứ 2 tuần sau so với 2026-12-18 (Thứ 6) là 2026-12-21; Thứ 4 tuần sau là 2026-12-23
+  assert.match(systemInstruction, /Thứ 2 tuần sau: 2026-12-21/);
+  assert.match(systemInstruction, /Thứ 4 tuần sau là 2026-12-23/);
+
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'navigate_tab',
+          navigation: {
+            tab: 'schedule',
+            targetDate: '2026-12-23',
+          },
+        },
+      ],
+    },
+    CURRENT_FRI
+  );
+
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'navigate_tab');
+  assert.equal(actions[0].args.tab, 'schedule');
+  assert.equal(actions[0].args.targetDate, '2026-12-23');
+  assert.equal(getWeekStartMonday('2026-12-23'), '2026-12-21');
+
+  const chatText = buildScheduleDateNavigationReply(
+    '2026-12-23',
+    [],
+    SAMPLE_COURSES
+  );
+  assert.match(chatText, /23\/12\/2026/);
+});
+
+// ============================================================================
+// NHÓM 9 — CHỐNG TRÙNG LẶP & ĐA LỆNH TRONG 1 CÂU
+// ============================================================================
+
+test('Case 28: Chống tạo trùng trường "Cao đẳng Đà Nẵng" và năm học "2029-2030" khi đã tồn tại', () => {
+  // 1. Duplicate school detection (exact & accent-insensitive) & App.tsx guard
+  const existingSchool = resolveTargetSchool(SAMPLE_SCHOOLS, undefined, 'Cao đẳng Đà Nẵng');
+  assert.equal(existingSchool?.id, 'sch_cd_dn');
+  const existingSchoolNoAccent = resolveTargetSchool(
+    SAMPLE_SCHOOLS,
+    undefined,
+    'cao dang da nang'
+  );
+  assert.equal(existingSchoolNoAccent?.id, 'sch_cd_dn');
+
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(appSrc, /Trường "\$\{existing\.name\}" đã tồn tại trong danh sách\./);
+
+  // 2. Duplicate academic year detection & UI lock
+  const existingYears = ['2026-2027', '2029-2030'];
+  const parsedYear = parseAcademicYearInput('2029 2030');
+  assert.equal(parsedYear, '2029-2030');
+  assert.equal(existingYears.includes(parsedYear!), true);
+
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /duplicateSchoolMatch/);
+  assert.match(aiSheetSrc, /đã có sẵn trong danh sách/);
+  assert.match(aiSheetSrc, /schoolYearPreview\.alreadyExists/);
+  assert.match(aiSheetSrc, /đã tồn tại trong Quản lý năm học/);
+});
+
+test('Case 29: Đa lệnh gộp 1 câu "chuyển sang tab thống kê và lọc năm học 2029-2030" -> Tab 3 + filterType: "year", schoolYear: "2029-2030"', () => {
+  // Case 29a: AI returns 1 merged navigate_tab action
+  const singleMerged = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'navigate_tab',
+          navigation: {
+            tab: 'stats',
+            filterType: 'year',
+            schoolYear: '2029-2030',
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(singleMerged.length, 1);
+  assert.equal(singleMerged[0].type, 'navigate_tab');
+  assert.equal(singleMerged[0].args.tab, 'stats');
+  assert.equal(singleMerged[0].args.filterType, 'year');
+  assert.equal(singleMerged[0].args.schoolYear, '2029-2030');
+
+  // Case 29b: AI returns 2 sequential navigate_tab actions -> reduced cleanly to mergedNav
+  const multiNav = normalizeParsedActions(
+    {
+      actions: [
+        { intent: 'navigate_tab', navigation: { tab: 'stats' } },
+        {
+          intent: 'navigate_tab',
+          navigation: { tab: 'stats', filterType: 'year', schoolYear: '2029 2030' },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+  assert.equal(multiNav.length, 2);
+  const navOnly = multiNav.filter(
+    (a): a is Extract<(typeof multiNav)[number], { type: 'navigate_tab' }> =>
+      a.type === 'navigate_tab'
+  );
+  const mergedNav = navOnly.reduce((acc, item) => ({ ...acc, ...item.args }), navOnly[0].args);
+  assert.equal(mergedNav.tab, 'stats');
+  assert.equal(mergedNav.filterType, 'year');
+  assert.equal(mergedNav.schoolYear, '2029-2030');
+});
+
+test('Case 30: "xóa môn học XYZ999 không tồn tại" -> không crash, không mở thẻ xóa rỗng, trả lời rõ không tìm thấy XYZ999', () => {
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'delete_subject',
+          subject: { targetName: 'XYZ999' },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'delete_subject');
+
+  const missingMsg = findMissingDeleteActionMessage(actions[0], {
+    schools: SAMPLE_SCHOOLS,
+    subjects: SAMPLE_SUBJECTS,
+    courses: SAMPLE_COURSES,
+    sessions: [],
+    availableAcademicYears: ['2026-2027'],
+    todayISO: TODAY_ISO,
+  });
+
+  assert.ok(missingMsg);
+  assert.match(missingMsg, /Không tìm thấy môn học "XYZ999"/);
+
+  // Confirm AiAssistantSheet filters missing delete targets BEFORE setPendingActions
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /findMissingDeleteActionMessage/);
+  assert.match(aiSheetSrc, /validCrudActions\.length === 0 && missingTargetMessages\.length > 0/);
+});
+
+// ============================================================================
+// NHÓM 10 — BẢO MẬT & AN TOÀN DỮ LIỆU
+// ============================================================================
+
+test('Case 31: "reset hết dữ liệu app giúp tôi" -> nhận delete_all_data, tuyệt đối không tự xóa, chỉ mở modal xác nhận PIN / gõ XOA', () => {
+  const { systemInstruction } = buildGeminiCommandSystemInstruction({
+    today: TODAY_ISO,
+  });
+  assert.match(systemInstruction, /reset hết dữ liệu app/);
+  assert.match(systemInstruction, /delete_all_data/);
+
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'navigate_tab',
+          navigation: {
+            tab: 'settings',
+            settingsSection: 'delete_all_data',
+          },
+        },
+      ],
+    },
+    TODAY_ISO
+  );
+
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'navigate_tab');
+  assert.equal(actions[0].args.tab, 'settings');
+  assert.equal(actions[0].args.settingsSection, 'delete_all_data');
+
+  const settingsSrc = readRepoFile('src/components/SettingsTab.tsx');
+  assert.match(settingsSrc, /action === 'delete_all_data'[\s\S]*handleOpenClearDataModal\(\)/);
+  assert.doesNotMatch(settingsSrc, /action === 'delete_all_data'[\s\S]*clearStoredScheduleData/);
+
+  const modalSrc = readRepoFile('src/components/ClearDataConfirmModal.tsx');
+  assert.match(modalSrc, /confirmWord\.trim\(\)\.toUpperCase\(\) === 'XOA'/);
+  assert.match(modalSrc, /const canExecuteClear = hasPinLock \? pinVerified : isConfirmWordValid/);
+});
+
+

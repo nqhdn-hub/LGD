@@ -4,6 +4,7 @@ import type {
   AiAddSubjectArgs,
   AiCommandRequestContext,
   AiDeleteSessionArgs,
+  AiParsedAction,
   AiUpdateClassArgs,
   AiUpdateSessionArgs,
   AiUpdateSubjectArgs,
@@ -17,9 +18,15 @@ import type {
   Subject,
   TeachingSession,
 } from '../types/schedule';
-import { inferAcademicTerm } from './academic';
-import { getDayOfWeek, getTodayISO } from './date';
+import {
+  getCourseAcademicTerm,
+  getSessionAcademicTerm,
+  inferAcademicTerm,
+  parseAcademicYearInput,
+} from './academic';
+import { getCurrentMinutes, getDayOfWeek, getTodayISO } from './date';
 import { getPeriodRangeDetails, SHIFT_MAP } from './periods';
+import { isSessionTaught } from './scheduleEngine';
 import { normalizeSearchText } from './string';
 import {
   composeClassCode,
@@ -80,14 +87,40 @@ export function resolveTargetSchool(
     if (byId) return byId;
   }
   const clean = normalizeTextKey(targetName);
-  if (!clean) return undefined;
+  const asciiClean = normalizeSearchText(targetName ?? '');
+  if (!clean && !asciiClean) return undefined;
+
+  const stripSchoolPrefixVi = (v: string) => v.replace(/^trường\s+/i, '').trim();
+  const stripSchoolPrefixAscii = (v: string) => v.replace(/^truong\s+/i, '').trim();
+
+  const cleanNoPrefix = stripSchoolPrefixVi(clean);
+  const asciiNoPrefix = stripSchoolPrefixAscii(asciiClean);
+
   return (
-    schools.find((s) => normalizeTextKey(s.name) === clean) ||
-    schools.find(
-      (s) =>
-        normalizeTextKey(s.name).includes(clean) ||
-        clean.includes(normalizeTextKey(s.name))
-    )
+    schools.find((s) => {
+      const sClean = normalizeTextKey(s.name);
+      const sAscii = normalizeSearchText(s.name);
+      const sCleanNoPrefix = stripSchoolPrefixVi(sClean);
+      const sAsciiNoPrefix = stripSchoolPrefixAscii(sAscii);
+      return (
+        (clean && (sClean === clean || sCleanNoPrefix === cleanNoPrefix)) ||
+        (asciiClean && (sAscii === asciiClean || sAsciiNoPrefix === asciiNoPrefix))
+      );
+    }) ||
+    schools.find((s) => {
+      const sClean = normalizeTextKey(s.name);
+      const sAscii = normalizeSearchText(s.name);
+      const sCleanNoPrefix = stripSchoolPrefixVi(sClean);
+      const sAsciiNoPrefix = stripSchoolPrefixAscii(sAscii);
+      return (
+        (cleanNoPrefix &&
+          (sCleanNoPrefix.includes(cleanNoPrefix) ||
+            cleanNoPrefix.includes(sCleanNoPrefix))) ||
+        (asciiNoPrefix &&
+          (sAsciiNoPrefix.includes(asciiNoPrefix) ||
+            asciiNoPrefix.includes(sAsciiNoPrefix)))
+      );
+    })
   );
 }
 
@@ -380,10 +413,19 @@ export function computeUpdateSubjectDraft(
   const initialCode = formatSubjectCode((aiCodeRaw ?? target?.code ?? '').toString())
     .trim()
     .toUpperCase();
-  const aiName =
+  const rawAiName =
     typeof payload.name === 'string' && payload.name.trim()
       ? formatSubjectName(payload.name)
       : '';
+  const targetCodeNorm = formatSubjectCode(target?.code);
+  const aiName =
+    rawAiName &&
+    target &&
+    targetCodeNorm &&
+    formatSubjectCode(rawAiName) === targetCodeNorm &&
+    formatSubjectCode(target.name) !== targetCodeNorm
+      ? ''
+      : rawAiName;
   const rawAiPeriods = payload.totalPeriods ?? payload.defaultPeriods;
   const validAiPeriods =
     typeof rawAiPeriods === 'number' &&
@@ -696,3 +738,398 @@ export function buildScheduleDateNavigationReply(
     `Đã mở lịch dạy tuần chứa ngày ${formattedDate}.`,
   ].join('\n');
 }
+
+export interface SchoolTaughtClassItem {
+  key: string;
+  classCode: string;
+  className: string;
+  subjectName: string;
+  taughtPeriods: number;
+  totalPeriods: number;
+  taughtSessionCount: number;
+  academicYear?: string;
+  isStandalone: boolean;
+}
+
+export interface SchoolTaughtStatsResult {
+  school: School | undefined;
+  items: SchoolTaughtClassItem[];
+  totalClasses: number;
+  totalTaughtPeriods: number;
+  totalTaughtSessions: number;
+  replyText: string;
+}
+
+export function buildSchoolTaughtStatsReply(params: {
+  schools: School[];
+  courses: Course[];
+  sessions: TeachingSession[];
+  subjects?: Subject[];
+  schoolId?: string;
+  schoolName?: string;
+  schoolYear?: string;
+  todayISO?: string;
+  nowMinutes?: number;
+}): SchoolTaughtStatsResult {
+  const targetSchool = resolveTargetSchool(
+    params.schools,
+    params.schoolId,
+    params.schoolName
+  );
+  if (!targetSchool) {
+    return {
+      school: undefined,
+      items: [],
+      totalClasses: 0,
+      totalTaughtPeriods: 0,
+      totalTaughtSessions: 0,
+      replyText: params.schoolName
+        ? `Không tìm thấy trường "${params.schoolName}" trong danh sách trường dạy.`
+        : 'Không xác định được trường cần thống kê.',
+    };
+  }
+
+  const todayISO = params.todayISO ?? getTodayISO();
+  const nowMinutes = params.nowMinutes ?? getCurrentMinutes();
+  const subjectMap = new Map((params.subjects ?? []).map((s) => [s.id, s]));
+  const courseMap = new Map(params.courses.map((c) => [c.id, c]));
+
+  const schoolCourses = params.courses.filter((c) => {
+    if (c.schoolId !== targetSchool.id) return false;
+    if (params.schoolYear && getCourseAcademicTerm(c).academicYear !== params.schoolYear) {
+      return false;
+    }
+    return true;
+  });
+
+  const items: SchoolTaughtClassItem[] = [];
+
+  for (const course of schoolCourses) {
+    const taughtSessions = params.sessions.filter(
+      (s) =>
+        s.courseId === course.id &&
+        s.status !== 'off' &&
+        isSessionTaught(s, todayISO, nowMinutes)
+    );
+    if (taughtSessions.length === 0) continue;
+
+    const taughtPeriods = taughtSessions.reduce((sum, s) => sum + s.periodCount, 0);
+    const linkedSubject = course.subjectId
+      ? subjectMap.get(course.subjectId)
+      : undefined;
+    const subjectName = (linkedSubject?.name || course.name).trim();
+
+    items.push({
+      key: course.id,
+      classCode: course.classCode || course.className || subjectName,
+      className: course.className || course.classCode,
+      subjectName,
+      taughtPeriods,
+      totalPeriods: course.totalPeriods,
+      taughtSessionCount: taughtSessions.length,
+      academicYear: getCourseAcademicTerm(course).academicYear,
+      isStandalone: false,
+    });
+  }
+
+  const standaloneBuckets = new Map<string, SchoolTaughtClassItem>();
+  for (const s of params.sessions) {
+    if (s.courseId || s.schoolId !== targetSchool.id || s.status === 'off') continue;
+    if (!isSessionTaught(s, todayISO, nowMinutes)) continue;
+    const term = getSessionAcademicTerm(s, courseMap);
+    if (params.schoolYear && term.academicYear !== params.schoolYear) continue;
+
+    const classCode = (s.classCode || s.courseName).trim();
+    const subjectName = s.courseName.trim();
+    const bucketKey = `${classCode.toLowerCase()}::${subjectName.toLowerCase()}`;
+    const existing = standaloneBuckets.get(bucketKey);
+    if (existing) {
+      existing.taughtPeriods += s.periodCount;
+      existing.taughtSessionCount += 1;
+    } else {
+      standaloneBuckets.set(bucketKey, {
+        key: `standalone_${bucketKey}`,
+        classCode,
+        className: classCode,
+        subjectName,
+        taughtPeriods: s.periodCount,
+        totalPeriods: 0,
+        taughtSessionCount: 1,
+        academicYear: term.academicYear,
+        isStandalone: true,
+      });
+    }
+  }
+  items.push(...standaloneBuckets.values());
+
+  items.sort(
+    (a, b) =>
+      a.subjectName.localeCompare(b.subjectName, 'vi') ||
+      a.classCode.localeCompare(b.classCode, 'vi')
+  );
+
+  const totalClasses = items.length;
+  const totalTaughtPeriods = items.reduce((sum, item) => sum + item.taughtPeriods, 0);
+  const totalTaughtSessions = items.reduce(
+    (sum, item) => sum + item.taughtSessionCount,
+    0
+  );
+
+  if (items.length === 0) {
+    const yearNote = params.schoolYear ? ` trong năm học ${params.schoolYear}` : '';
+    const scheduledNote =
+      schoolCourses.length > 0
+        ? ` Hiện có ${schoolCourses.length} lớp đang lên lịch nhưng chưa phát sinh buổi đã dạy.`
+        : '';
+    return {
+      school: targetSchool,
+      items,
+      totalClasses: 0,
+      totalTaughtPeriods: 0,
+      totalTaughtSessions: 0,
+      replyText: `Trường ${targetSchool.name} hiện chưa có lớp nào đã dạy${yearNote}.${scheduledNote}`,
+    };
+  }
+
+  const lines = [
+    `Các lớp đã dạy tại ${targetSchool.name}${params.schoolYear ? ` (${params.schoolYear})` : ''}:`,
+    ...items.map((item) => {
+      const periodText =
+        item.totalPeriods > 0
+          ? `${item.taughtPeriods}/${item.totalPeriods} tiết`
+          : `${item.taughtPeriods} tiết`;
+      const standaloneTag = item.isStandalone ? ' · Buổi lẻ' : '';
+      return `• ${item.classCode} — ${item.subjectName}: ${periodText} (${item.taughtSessionCount} buổi đã dạy)${standaloneTag}`;
+    }),
+    '',
+    `Tổng cộng: ${totalClasses} lớp · ${totalTaughtPeriods} tiết (${totalTaughtSessions} buổi đã dạy). Đã đồng bộ bộ lọc Tab 3 theo trường ${targetSchool.name}.`,
+  ];
+
+  return {
+    school: targetSchool,
+    items,
+    totalClasses,
+    totalTaughtPeriods,
+    totalTaughtSessions,
+    replyText: lines.join('\n'),
+  };
+}
+
+export interface MonthTaughtStatsResult {
+  month: string;
+  startDate: string;
+  endDate: string;
+  totalTaughtPeriods: number;
+  totalTaughtSessions: number;
+  fixedPeriods: number;
+  visitingPeriods: number;
+  bySchool: Array<{
+    schoolId: string;
+    schoolName: string;
+    periods: number;
+    sessions: number;
+  }>;
+  replyText: string;
+}
+
+export function buildMonthTaughtStatsReply(params: {
+  month: string;
+  sessions: TeachingSession[];
+  schools?: School[];
+  todayISO?: string;
+  nowMinutes?: number;
+}): MonthTaughtStatsResult {
+  const cleanMonth = params.month.trim();
+  const match = /^(\d{4})-(\d{2})$/.exec(cleanMonth);
+  if (!match) {
+    return {
+      month: cleanMonth,
+      startDate: '',
+      endDate: '',
+      totalTaughtPeriods: 0,
+      totalTaughtSessions: 0,
+      fixedPeriods: 0,
+      visitingPeriods: 0,
+      bySchool: [],
+      replyText: 'Tháng thống kê chưa đúng định dạng (YYYY-MM).',
+    };
+  }
+
+  const yearNum = Number(match[1]);
+  const monthNum = Number(match[2]);
+  const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+  const startDate = `${cleanMonth}-01`;
+  const endDate = `${cleanMonth}-${String(daysInMonth).padStart(2, '0')}`;
+  const monthLabel = `${match[2]}/${match[1]}`;
+
+  const todayISO = params.todayISO ?? getTodayISO();
+  const nowMinutes = params.nowMinutes ?? getCurrentMinutes();
+  const schoolMap = new Map((params.schools ?? []).map((s) => [s.id, s.name]));
+
+  const taughtInMonth = params.sessions.filter(
+    (s) =>
+      s.date >= startDate &&
+      s.date <= endDate &&
+      s.status !== 'off' &&
+      isSessionTaught(s, todayISO, nowMinutes)
+  );
+
+  const totalTaughtPeriods = taughtInMonth.reduce((sum, s) => sum + s.periodCount, 0);
+  const totalTaughtSessions = taughtInMonth.length;
+  const fixedPeriods = taughtInMonth
+    .filter((s) => s.scheduleType === 'fixed')
+    .reduce((sum, s) => sum + s.periodCount, 0);
+  const visitingPeriods = totalTaughtPeriods - fixedPeriods;
+
+  const schoolBuckets = new Map<
+    string,
+    { schoolId: string; schoolName: string; periods: number; sessions: number }
+  >();
+  for (const s of taughtInMonth) {
+    const existing = schoolBuckets.get(s.schoolId);
+    if (existing) {
+      existing.periods += s.periodCount;
+      existing.sessions += 1;
+    } else {
+      schoolBuckets.set(s.schoolId, {
+        schoolId: s.schoolId,
+        schoolName: schoolMap.get(s.schoolId) || 'Trường khác',
+        periods: s.periodCount,
+        sessions: 1,
+      });
+    }
+  }
+  const bySchool = Array.from(schoolBuckets.values()).sort(
+    (a, b) => b.periods - a.periods || a.schoolName.localeCompare(b.schoolName, 'vi')
+  );
+
+  if (totalTaughtSessions === 0) {
+    return {
+      month: cleanMonth,
+      startDate,
+      endDate,
+      totalTaughtPeriods: 0,
+      totalTaughtSessions: 0,
+      fixedPeriods: 0,
+      visitingPeriods: 0,
+      bySchool: [],
+      replyText: `Trong tháng ${monthLabel} hiện chưa có buổi nào đã dạy. Đã chuyển Tab 3 sang tháng ${monthLabel}.`,
+    };
+  }
+
+  const lines = [
+    `Tổng số tiết đã dạy trong tháng ${monthLabel} (${formatDateVi(startDate)} – ${formatDateVi(endDate)}): ${totalTaughtPeriods} tiết (${totalTaughtSessions} buổi đã dạy).`,
+    `• Cố định: ${fixedPeriods} tiết · Thỉnh giảng: ${visitingPeriods} tiết`,
+    ...bySchool.map(
+      (b) => `• ${b.schoolName}: ${b.periods} tiết (${b.sessions} buổi)`
+    ),
+    '',
+    `Đã đồng bộ bộ lọc Tab 3 sang tháng ${monthLabel}.`,
+  ];
+
+  return {
+    month: cleanMonth,
+    startDate,
+    endDate,
+    totalTaughtPeriods,
+    totalTaughtSessions,
+    fixedPeriods,
+    visitingPeriods,
+    bySchool,
+    replyText: lines.join('\n'),
+  };
+}
+
+export function findMissingDeleteActionMessage(
+  action: AiParsedAction,
+  state: {
+    schools: School[];
+    subjects: Subject[];
+    courses: Course[];
+    sessions: TeachingSession[];
+    availableAcademicYears: string[];
+    todayISO?: string;
+  }
+): string | null {
+  if (action.type === 'delete_subject') {
+    const target = resolveTargetSubject(
+      state.subjects,
+      action.args.targetId,
+      action.args.targetName
+    );
+    if (!target) {
+      const label = action.args.targetName || action.args.targetId || 'cần xóa';
+      return `Không tìm thấy môn học "${label}" trong danh mục.`;
+    }
+    return null;
+  }
+
+  if (action.type === 'delete_school') {
+    const target = resolveTargetSchool(
+      state.schools,
+      action.args.targetId,
+      action.args.targetName
+    );
+    if (!target) {
+      const label = action.args.targetName || action.args.targetId || 'cần xóa';
+      return `Không tìm thấy trường "${label}" trong danh sách.`;
+    }
+    return null;
+  }
+
+  if (action.type === 'delete_class') {
+    const target = resolveTargetCourse(
+      state.courses,
+      action.args.targetId,
+      action.args.targetClassCode,
+      action.args.targetClassName
+    );
+    if (!target) {
+      const label =
+        action.args.targetClassCode ||
+        action.args.targetClassName ||
+        action.args.targetId ||
+        'cần xóa';
+      return `Không tìm thấy lớp học "${label}" trong danh sách.`;
+    }
+    return null;
+  }
+
+  if (action.type === 'delete_session') {
+    const todayISO = state.todayISO ?? getTodayISO();
+    const target = resolveTargetSession(
+      state.sessions,
+      {
+        targetId: action.args.targetId,
+        courseName: action.args.courseName,
+        classCode: action.args.classCode,
+        date: action.args.date,
+        startPeriod: action.args.startPeriod,
+        room: action.args.room,
+      },
+      todayISO
+    );
+    if (!target) {
+      const label =
+        action.args.classCode ||
+        action.args.courseName ||
+        (action.args.date ? formatDateVi(action.args.date) : '') ||
+        action.args.targetId ||
+        'phù hợp';
+      return `Không tìm thấy buổi dạy "${label}" để xóa.`;
+    }
+    return null;
+  }
+
+  if (action.type === 'delete_school_year') {
+    const parsedYear = parseAcademicYearInput(action.args.year) || action.args.year;
+    if (!state.availableAcademicYears.includes(parsedYear)) {
+      return `Không tìm thấy năm học ${parsedYear} trong danh sách Quản lý năm học.`;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+

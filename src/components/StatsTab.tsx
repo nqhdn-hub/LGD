@@ -33,6 +33,7 @@ export interface StatsExternalCommand {
   periodView?: 'month' | 'term';
   schoolYear?: string;
   month?: string;
+  schoolId?: string;
 }
 
 interface StatsTabProps {
@@ -133,7 +134,34 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       setCourseYear(externalStatsCommand.schoolYear);
       onStatYearChange(externalStatsCommand.schoolYear);
     }
-  }, [externalStatsCommand, onStatYearChange]);
+    if (externalStatsCommand.schoolId !== undefined) {
+      setCourseSchoolFilter(externalStatsCommand.schoolId);
+      setCourseStatusFilter('all');
+      if (!externalStatsCommand.schoolYear) {
+        setCourseYear('all');
+      }
+      const nextExpanded: Record<string, boolean> = {};
+      for (const course of courses) {
+        if (
+          externalStatsCommand.schoolId !== 'all' &&
+          course.schoolId !== externalStatsCommand.schoolId
+        ) {
+          continue;
+        }
+        const linkedSubject = course.subjectId
+          ? subjectMap.get(course.subjectId)
+          : undefined;
+        const trimmedName = (linkedSubject?.name || course.name)
+          .trim()
+          .replace(/\s+/g, ' ');
+        const normalizedKey = (trimmedName || course.classCode.trim()).toLowerCase();
+        if (normalizedKey) {
+          nextExpanded[normalizedKey] = true;
+        }
+      }
+      setExpandedCourseGroups((prev) => ({ ...prev, ...nextExpanded }));
+    }
+  }, [externalStatsCommand, onStatYearChange, courses, subjectMap]);
 
   // 1. Perspective: Theo Trường
   const schoolStats = useMemo(() => {

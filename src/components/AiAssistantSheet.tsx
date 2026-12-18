@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   BookOpen,
   Building2,
   CalendarCog,
@@ -60,9 +61,12 @@ import {
   formatSubjectName,
   normalizeSubjectKey,
 } from '../utils/subjects';
+import { normalizeSearchText } from '../utils/string';
 import {
   buildCompactSessionsContext,
+  buildMonthTaughtStatsReply,
   buildScheduleDateNavigationReply,
+  buildSchoolTaughtStatsReply,
   computeAddClassPreview,
   computeAddSessionPreview,
   computeAddSubjectDraft,
@@ -70,6 +74,7 @@ import {
   computeUpdateClassPreview,
   computeUpdateSessionPreview,
   computeUpdateSubjectDraft,
+  findMissingDeleteActionMessage,
   formatDateVi,
   formatStatusLabel,
   matchSchoolByName,
@@ -759,6 +764,76 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
           return;
         }
 
+        if (mergedNav.tab === 'stats' && (mergedNav.schoolId || mergedNav.schoolName)) {
+          const statsResult = buildSchoolTaughtStatsReply({
+            schools,
+            courses,
+            sessions,
+            subjects,
+            schoolId: mergedNav.schoolId,
+            schoolName: mergedNav.schoolName,
+            schoolYear: mergedNav.schoolYear,
+          });
+          const syncedNav: AiNavigateTabArgs = {
+            ...mergedNav,
+            filterType: mergedNav.filterType || 'subject',
+            ...(statsResult.school
+              ? {
+                  schoolId: statsResult.school.id,
+                  schoolName: statsResult.school.name,
+                }
+              : {}),
+          };
+
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: createId('msg'),
+              role: 'assistant',
+              text: statsResult.replyText,
+              ...(statsResult.school
+                ? {
+                    actionNav: {
+                      label: `Xem Tab 3 · ${statsResult.school.name}`,
+                      nav: syncedNav,
+                    },
+                  }
+                : {}),
+            },
+          ]);
+          onNavigateAction(syncedNav, { keepOpen: true });
+          return;
+        }
+
+        if (mergedNav.tab === 'stats' && mergedNav.month && !mergedNav.schoolId && !mergedNav.schoolName) {
+          const monthResult = buildMonthTaughtStatsReply({
+            month: mergedNav.month,
+            sessions,
+            schools,
+          });
+          const syncedNav: AiNavigateTabArgs = {
+            ...mergedNav,
+            filterType: 'month',
+            month: mergedNav.month,
+          };
+          const [y, m] = mergedNav.month.split('-');
+
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: createId('msg'),
+              role: 'assistant',
+              text: monthResult.replyText,
+              actionNav: {
+                label: `Xem Tab 3 · Tháng ${m}/${y}`,
+                nav: syncedNav,
+              },
+            },
+          ]);
+          onNavigateAction(syncedNav, { keepOpen: true });
+          return;
+        }
+
         const replyText =
           mergedNav.tab === 'courses' && mergedNav.searchQuery !== undefined
             ? mergedNav.searchQuery.trim()
@@ -777,13 +852,51 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
         return;
       }
 
-      if (crudActions.length > 0) {
-        setPendingActions(crudActions);
-        setBatchTotalCount(crudActions.length);
+      const missingTargetMessages: string[] = [];
+      const validCrudActions: AiParsedAction[] = [];
+      for (const act of crudActions) {
+        const missingMsg = findMissingDeleteActionMessage(act, {
+          schools,
+          subjects,
+          courses,
+          sessions,
+          availableAcademicYears,
+          todayISO,
+        });
+        if (missingMsg) {
+          missingTargetMessages.push(missingMsg);
+        } else {
+          validCrudActions.push(act);
+        }
+      }
+
+      if (validCrudActions.length > 0) {
+        setPendingActions(validCrudActions);
+        setBatchTotalCount(validCrudActions.length);
         if (navActions.length > 0) {
           setQueuedNavAction(navActions[navActions.length - 1].args);
         }
       }
+
+      if (validCrudActions.length === 0 && missingTargetMessages.length > 0) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createId('msg'),
+            role: 'assistant',
+            text: missingTargetMessages.join('\n'),
+          },
+        ]);
+        return;
+      }
+
+      const baseReply =
+        payload.message ||
+        (validCrudActions.length > 0
+          ? validCrudActions.length > 1
+            ? `Mình đã phân tích ${validCrudActions.length} thao tác. Vui lòng kiểm tra và xác nhận từng bước.`
+            : 'Mình đã phân tích xong thông tin. Vui lòng kiểm tra và xác nhận.'
+          : 'Mình chưa rõ yêu cầu của bạn. Bạn thử diễn đạt cụ thể hơn nhé.');
 
       setMessages((prev) => [
         ...prev,
@@ -791,12 +904,9 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
           id: createId('msg'),
           role: 'assistant',
           text:
-            payload.message ||
-            (crudActions.length > 0
-              ? crudActions.length > 1
-                ? `Mình đã phân tích ${crudActions.length} thao tác. Vui lòng kiểm tra và xác nhận từng bước.`
-                : 'Mình đã phân tích xong thông tin. Vui lòng kiểm tra và xác nhận.'
-              : 'Mình chưa rõ yêu cầu của bạn. Bạn thử diễn đạt cụ thể hơn nhé.'),
+            missingTargetMessages.length > 0
+              ? `${missingTargetMessages.join('\n')}\n\n${baseReply}`
+              : baseReply,
         },
       ]);
     } catch (err) {
@@ -874,15 +984,17 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   const duplicateSchoolMatch = useMemo(() => {
     if (!pendingAction) return undefined;
     const cleanKey = normalizeTextKey(draftSchoolName);
-    if (!cleanKey) return undefined;
+    const asciiKey = normalizeSearchText(draftSchoolName);
+    if (!cleanKey && !asciiKey) return undefined;
+    const isExactSchoolMatch = (s: School) =>
+      normalizeTextKey(s.name) === cleanKey ||
+      (Boolean(asciiKey) && normalizeSearchText(s.name) === asciiKey);
     if (pendingAction.type === 'add_school') {
-      return schools.find((s) => normalizeTextKey(s.name) === cleanKey);
+      return schools.find(isExactSchoolMatch);
     }
     if (pendingAction.type === 'update_school' && updateSchoolPreview?.target) {
       return schools.find(
-        (s) =>
-          s.id !== updateSchoolPreview.target?.id &&
-          normalizeTextKey(s.name) === cleanKey
+        (s) => s.id !== updateSchoolPreview.target?.id && isExactSchoolMatch(s)
       );
     }
     return undefined;
@@ -1479,7 +1591,11 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                         onClick={() => onNavigateAction(msg.actionNav!.nav)}
                         className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-[11px] font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors cursor-pointer"
                       >
-                        <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {msg.actionNav.nav.tab === 'stats' ? (
+                          <BarChart3 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        )}
                         {msg.actionNav.label}
                       </button>
                     </div>

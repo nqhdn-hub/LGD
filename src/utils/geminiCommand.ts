@@ -631,7 +631,13 @@ export function normalizeSingleActionItem(
         ? (item.navigation as Record<string, unknown>)
         : item;
     const settingsSection = normalizeSettingsSection(rawArgs.settingsSection);
-    const filterType = normalizeStatsFilterType(rawArgs.filterType);
+    const schoolId = cleanStr(
+      rawArgs.schoolId ?? rawArgs.targetSchoolId ?? item.schoolId ?? item.targetSchoolId
+    );
+    const schoolName = cleanStr(
+      rawArgs.schoolName ?? rawArgs.targetSchoolName ?? item.schoolName ?? item.targetSchoolName
+    );
+    let filterType = normalizeStatsFilterType(rawArgs.filterType ?? item.filterType);
     const rawSchoolYear = cleanStr(rawArgs.schoolYear);
     const parsedSchoolYear = rawSchoolYear ? parseAcademicYearInput(rawSchoolYear) : null;
     const schoolYear =
@@ -663,16 +669,24 @@ export function normalizeSingleActionItem(
     let tab = normalizeAppTab(rawArgs.tab ?? item.tab);
     if (!tab) {
       if (settingsSection) tab = 'settings';
-      else if (filterType || schoolYear || month) tab = 'stats';
+      else if (filterType || schoolYear || month || schoolId || schoolName) tab = 'stats';
       else if (searchQuery !== undefined) tab = 'courses';
       else if (targetDate) tab = 'schedule';
     }
     if (!tab) return null;
 
+    if (tab === 'stats' && (schoolId || schoolName) && !filterType) {
+      filterType = 'subject';
+    } else if (tab === 'stats' && month && !filterType) {
+      filterType = 'month';
+    }
+
     const normalized: AiNavigateTabArgs = {
       tab,
       ...(targetDate ? { targetDate } : {}),
       ...(filterType ? { filterType } : {}),
+      ...(schoolId ? { schoolId } : {}),
+      ...(schoolName ? { schoolName } : {}),
       ...(schoolYear ? { schoolYear } : {}),
       ...(month ? { month } : {}),
       ...(settingsSection ? { settingsSection } : {}),
@@ -860,6 +874,8 @@ const ACTION_ITEM_SCHEMA = {
             'Từ khóa tìm kiếm/lọc cho Tab 2 (courses), vd "Lập trình", "CSDL". Nếu người dùng nói "bỏ lọc" hoặc "hiện tất cả", trả về chuỗi rỗng "".',
         },
         filterType: { type: 'STRING', enum: ['school', 'year', 'month', 'subject'], nullable: true },
+        schoolId: { type: 'STRING', nullable: true, description: 'ID trường dạy khớp từ ngữ cảnh khi người dùng yêu cầu thống kê các lớp/giờ của một trường cụ thể.' },
+        schoolName: { type: 'STRING', nullable: true, description: 'Tên trường dạy khi người dùng yêu cầu thống kê các lớp/giờ của trường đó (vd "Cao đẳng Đà Nẵng").' },
         schoolYear: { type: 'STRING', nullable: true, description: 'Năm học dạng YYYY-YYYY để lọc ở Tab 3 Thống kê, vd 2026-2027.' },
         month: { type: 'STRING', nullable: true, description: 'Tháng dạng YYYY-MM.' },
         settingsSection: {
@@ -934,8 +950,8 @@ export function buildGeminiCommandSystemInstruction(
     '- `tab`: `"schedule"` (Tab 1 Lịch dạy), `"courses"` (Tab 2 Lớp & Môn), `"stats"` (Tab 3 Thống kê), `"settings"` (Tab 4 Cài đặt).',
     `- Với Tab 1 (\`schedule\`): Khi người dùng hỏi hoặc yêu cầu mở/xem lịch dạy của một ngày cụ thể (vd "mở lịch dạy ngày 25/12/2026", "xem lịch dạy thứ 4 tuần sau", "lịch dạy hôm nay", "ngày mai dạy mấy giờ"), BẮT BUỘC trả về \`tab: "schedule"\` kèm \`targetDate\` theo chuẩn "YYYY-MM-DD" (dựa vào ngày hôm nay ${todayIso} và mốc Thứ 2 tuần sau ${nextMondayIso}, trong đó tuần tính từ Thứ 2 đến Chủ nhật; ví dụ Thứ 4 tuần sau là ${addIsoDaysUtc(nextMondayIso, 2)}).`,
     '- Với Tab 2 (`courses`): khi người dùng ra lệnh tìm/lọc môn học, lớp học hoặc trường học (vd: "tìm những môn học có tên Lập trình", "lọc môn Cơ sở dữ liệu", "tìm lớp 25ĐH7B"), BẮT BUỘC trả về `tab: "courses"` và `searchQuery` chứa đúng từ khóa cần tìm (vd `"Lập trình"`, `"Cơ sở dữ liệu"`, `"25ĐH7B"`). Nếu người dùng nói "bỏ lọc", "xóa tìm kiếm" hoặc "hiện tất cả", trả về `tab: "courses"` và `searchQuery: ""` (chuỗi rỗng).',
-    '- Với Tab 3 (`stats`): CHỈ dùng khi người dùng muốn XEM/LỌC thống kê, ví dụ `"thống kê năm học 2029-2030"`, `"xem thống kê theo năm học"` → `navigate_tab` với `tab: "stats"`, `filterType: "year"`, `schoolYear: "2029-2030"`. Các giá trị `filterType`: `"year"` (Theo Năm học), `"month"` (Theo Tháng), `"subject"` (Theo Môn học), `"school"` (Theo Trường); kèm `schoolYear` ("YYYY-YYYY") hoặc `month` ("YYYY-MM"). Lưu ý phân biệt: `"tạo năm học 2029 2030"` / `"thêm năm học 2029-2030"` → `add_school_year`, KHÔNG phải `navigate_tab`.',
-    '- Với Tab 4 (`settings`): hỗ trợ `settingsSection`: `"manage_subjects"` (mở modal Quản lý môn học), `"manage_schools"` (mục Trường dạy), `"export_json"` (Xuất JSON), `"import_json"` (Nhập JSON), `"api_key"` (cấu hình Gemini API Key), `"security_pin"` (bảo mật PIN), `"delete_all_data"` (mở modal Xóa hết dữ liệu có xác nhận bảo mật).',
+    '- Với Tab 3 (`stats`): CHỈ dùng khi người dùng muốn XEM/LỌC thống kê, ví dụ `"thống kê năm học 2029-2030"`, `"xem thống kê theo năm học"` → `navigate_tab` với `tab: "stats"`, `filterType: "year"`, `schoolYear: "2029-2030"`. Khi người dùng hỏi tổng số tiết đã dạy theo tháng (vd `"tổng số tiết đã dạy trong tháng 12/2026"`, `"tháng 12/2026 dạy bao nhiêu tiết"`) → trả về `navigate_tab` với `tab: "stats"`, `filterType: "month"`, `month: "2026-12"`. Khi người dùng hỏi/yêu cầu thống kê các lớp đã dạy của một trường cụ thể (vd `"thống kê các lớp đã dạy của trường Cao đẳng Đà Nẵng"`, `"xem các lớp của trường Bách Khoa"`), BẮT BUỘC trả về `navigate_tab` với `tab: "stats"`, `filterType: "subject"`, kèm `schoolId` (khớp từ danh sách Trường trong ngữ cảnh) và `schoolName` (tên trường). Các giá trị `filterType`: `"year"` (Theo Năm học), `"month"` (Theo Tháng), `"subject"` (Theo Môn học/Lớp), `"school"` (Theo Trường); kèm `schoolYear` ("YYYY-YYYY") hoặc `month` ("YYYY-MM"). Lưu ý phân biệt: `"tạo năm học 2029 2030"` / `"thêm năm học 2029-2030"` → `add_school_year`, KHÔNG phải `navigate_tab`.',
+    '- Với Tab 4 (`settings`): hỗ trợ `settingsSection`: `"manage_subjects"` (mở modal Quản lý môn học), `"manage_schools"` (mục Trường dạy), `"export_json"` (Xuất JSON), `"import_json"` (Nhập JSON), `"api_key"` (cấu hình Gemini API Key), `"security_pin"` (bảo mật PIN), `"delete_all_data"` (mở modal Xóa hết dữ liệu có xác nhận bảo mật — dùng khi người dùng muốn xóa toàn bộ/reset hết dữ liệu app, KHÔNG dùng cho xóa 1 môn/lớp/trường đơn lẻ).',
     '- Nếu câu lệnh quá mơ hồ/thiếu thông tin bắt buộc tương ứng, trả `actions: [{ intent: "unknown" }]` và `message` tiếng Việt hướng dẫn ngắn gọn.',
     '',
     '### Ngữ cảnh dữ liệu hiện có trên máy:',
@@ -1010,6 +1026,13 @@ export function describeSingleActionPreview(action: AiParsedAction): string {
     case 'navigate_tab':
       if (action.args.tab === 'schedule' && action.args.targetDate) {
         return `Mở lịch dạy ngày ${action.args.targetDate.split('-').reverse().join('/')}`;
+      }
+      if (action.args.tab === 'stats' && (action.args.schoolName || action.args.schoolId)) {
+        return `Thống kê các lớp của trường "${action.args.schoolName || action.args.schoolId}"`;
+      }
+      if (action.args.tab === 'stats' && action.args.month) {
+        const [y, m] = action.args.month.split('-');
+        return `Thống kê số tiết tháng ${m}/${y}`;
       }
       return action.args.searchQuery !== undefined
         ? action.args.searchQuery.trim()
