@@ -628,17 +628,75 @@ export function normalizeSingleActionItem(
       }
     };
 
+    const cmdWeekdays = extractWeekdaysFromCommand(rawCommand);
+    const cmdWeekdaySet = new Set(cmdWeekdays);
+
     const rawSchedules = Array.isArray(rawArgs.schedules)
       ? rawArgs.schedules
       : Array.isArray(item.schedules)
       ? item.schedules
       : [];
+    const rawWeekdays = Array.isArray(rawArgs.weekdays)
+      ? rawArgs.weekdays
+      : Array.isArray(item.weekdays)
+      ? item.weekdays
+      : [];
+
+    const parseRawNumericDow = (val: unknown): number | undefined => {
+      if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 8) {
+        return val;
+      }
+      if (typeof val === 'string' && /^[0-8]$/.test(val.trim())) {
+        return Number(val.trim());
+      }
+      return undefined;
+    };
+
+    const collectedNumericDows: number[] = [];
+    for (const entry of rawSchedules) {
+      if (entry && typeof entry === 'object') {
+        const n = parseRawNumericDow((entry as Record<string, unknown>).dayOfWeek);
+        if (n !== undefined) collectedNumericDows.push(n);
+      }
+    }
+    for (const wd of rawWeekdays) {
+      const n = parseRawNumericDow(wd);
+      if (n !== undefined) collectedNumericDows.push(n);
+    }
+    const singleRawNum = parseRawNumericDow(rawArgs.dayOfWeek);
+    if (singleRawNum !== undefined) collectedNumericDows.push(singleRawNum);
+
+    const shiftViToJsDow = (n: number): number | undefined => {
+      if (n === 8) return 0;
+      if (n >= 2 && n <= 7) return n - 1;
+      return undefined;
+    };
+
+    const shouldConvertViNumbering =
+      cmdWeekdays.length > 0 &&
+      collectedNumericDows.length > 0 &&
+      collectedNumericDows.some((n) => !cmdWeekdaySet.has(n)) &&
+      collectedNumericDows.every((n) => {
+        const shifted = shiftViToJsDow(n);
+        return shifted !== undefined && cmdWeekdaySet.has(shifted);
+      });
+
+    const resolveDowValue = (val: unknown): number | undefined => {
+      const num = parseRawNumericDow(val);
+      if (num !== undefined) {
+        if (shouldConvertViNumbering) {
+          return shiftViToJsDow(num);
+        }
+        return num >= 0 && num <= 6 ? num : num === 7 ? 6 : 0;
+      }
+      return parseTargetWeekday(val as string | undefined);
+    };
+
     for (const entry of rawSchedules) {
       if (!entry || typeof entry !== 'object') continue;
       const rec = entry as Record<string, unknown>;
       const dow =
-        clampInt(rec.dayOfWeek, 0, 6) ??
-        parseTargetWeekday(rec.dayOfWeek as string | number | undefined) ??
+        resolveDowValue(rec.dayOfWeek) ??
         parseTargetWeekday(cleanStr(rec.label ?? rec.weekday));
       if (dow === undefined) continue;
       const slotStart = clampInt(rec.startPeriod, 1, 14);
@@ -675,23 +733,13 @@ export function normalizeSingleActionItem(
       });
     };
 
-    const rawWeekdays = Array.isArray(rawArgs.weekdays)
-      ? rawArgs.weekdays
-      : Array.isArray(item.weekdays)
-      ? item.weekdays
-      : [];
     for (const wd of rawWeekdays) {
-      const dow =
-        clampInt(wd, 0, 6) ?? parseTargetWeekday(wd as string | number | undefined);
-      pushDayIfMissing(dow);
+      pushDayIfMissing(resolveDowValue(wd));
     }
 
-    const singleDow =
-      clampInt(rawArgs.dayOfWeek, 0, 6) ??
-      parseTargetWeekday(rawArgs.dayOfWeek as string | number | undefined);
-    pushDayIfMissing(singleDow);
+    pushDayIfMissing(resolveDowValue(rawArgs.dayOfWeek));
 
-    for (const cmdDow of extractWeekdaysFromCommand(rawCommand)) {
+    for (const cmdDow of cmdWeekdays) {
       pushDayIfMissing(cmdDow);
     }
 

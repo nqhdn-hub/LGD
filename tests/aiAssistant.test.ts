@@ -2536,6 +2536,32 @@ test('Case 37: "tạo lớp 26ĐH học môn xử lý âm thanh học vào sáng
   assert.equal(recoveredActions[0].args.startDate, '2027-02-15');
   assert.deepEqual(recoveredActions[0].args.weekdays, [3, 5]);
 
+  // 4C. If Gemini used Vietnamese 2..8 numbering (4 = Thứ 4, 6 = Thứ 6), convert cleanly to [3, 5] without phantom Thu 5/Thu 7
+  const viNumberedActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'add_class',
+          course: {
+            className: '26ĐH',
+            subjectName: 'Xử lý âm thanh',
+            schedules: [
+              { dayOfWeek: 4, shift: 'morning' },
+              { dayOfWeek: 6, shift: 'morning' },
+            ],
+            startDate: '15/2',
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    rawCmd
+  );
+  assert.equal(viNumberedActions[0].type, 'add_class');
+  assert.deepEqual(viNumberedActions[0].args.weekdays, [3, 5]);
+  assert.equal(viNumberedActions[0].args.startDate, '2027-02-15');
+
   // 5. computeAddClassPreview outputs both Thứ 4 & Thứ 6, Ca Sáng (Tiết 1–5), and startDate 2027-02-15 (HK2)
   const preview = computeAddClassPreview(recoveredActions[0].args, {
     subjects: SAMPLE_SUBJECTS,
