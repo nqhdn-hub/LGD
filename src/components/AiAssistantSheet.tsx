@@ -60,6 +60,7 @@ import {
   formatSubjectCode,
   formatSubjectName,
   normalizeSubjectKey,
+  suggestSubjectCode,
 } from '../utils/subjects';
 import { BottomSheet } from './BottomSheet';
 
@@ -812,24 +813,43 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
       );
       setDraftSchoolColor(target?.color ?? SCHOOL_COLOR_PALETTE[0].hex);
     } else if (pendingAction.type === 'add_subject') {
-      setDraftSubjName(pendingAction.args.name);
-      setDraftSubjCode(pendingAction.args.code ?? '');
-      setDraftSubjPeriods(
-        String(pendingAction.args.defaultPeriods || DEFAULT_SUBJECT_PERIODS)
-      );
+      const resolvedName = formatSubjectName(pendingAction.args.name);
+      const rawCode =
+        pendingAction.args.code ||
+        pendingAction.args.subjectCode ||
+        pendingAction.args.maMon ||
+        '';
+      const resolvedCode =
+        formatSubjectCode(rawCode).trim().toUpperCase() || suggestSubjectCode(resolvedName);
+      const resolvedPeriods =
+        pendingAction.args.totalPeriods ??
+        pendingAction.args.defaultPeriods ??
+        DEFAULT_SUBJECT_PERIODS;
+      setDraftSubjName(resolvedName);
+      setDraftSubjCode(resolvedCode);
+      setDraftSubjPeriods(String(resolvedPeriods || DEFAULT_SUBJECT_PERIODS));
     } else if (pendingAction.type === 'update_subject') {
       const target = resolveTargetSubject(
         subjects,
         pendingAction.args.targetId,
         pendingAction.args.targetName
       );
+      const rawCode =
+        pendingAction.args.code ||
+        pendingAction.args.subjectCode ||
+        pendingAction.args.maMon;
       setDraftSubjName(
         pendingAction.args.name ?? target?.name ?? pendingAction.args.targetName ?? ''
       );
-      setDraftSubjCode(pendingAction.args.code ?? target?.code ?? '');
+      setDraftSubjCode(
+        rawCode !== undefined
+          ? formatSubjectCode(rawCode).trim().toUpperCase()
+          : (target?.code ?? '')
+      );
       setDraftSubjPeriods(
         String(
-          pendingAction.args.defaultPeriods ??
+          pendingAction.args.totalPeriods ??
+            pendingAction.args.defaultPeriods ??
             target?.defaultPeriods ??
             DEFAULT_SUBJECT_PERIODS
         )
@@ -1070,12 +1090,18 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
           }),
           navActions[0].args
         );
+        const replyText =
+          mergedNav.tab === 'courses' && mergedNav.searchQuery !== undefined
+            ? mergedNav.searchQuery.trim()
+              ? `Đã chuyển sang Tab 2 và lọc theo từ khóa: "${mergedNav.searchQuery.trim()}".`
+              : 'Đã chuyển sang Tab 2 và bỏ lọc để hiển thị tất cả lớp & môn.'
+            : payload.message || 'Đang điều hướng giao diện theo yêu cầu của bạn...';
         setMessages((prev) => [
           ...prev,
           {
             id: createId('msg'),
             role: 'assistant',
-            text: payload.message || 'Đang điều hướng giao diện theo yêu cầu của bạn...',
+            text: replyText,
           },
         ]);
         onNavigateAction(mergedNav);
@@ -1328,14 +1354,14 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
     // 2. SUBJECT CRUD
     if (pendingAction.type === 'add_subject') {
       const cleanName = formatSubjectName(draftSubjName);
-      const cleanCode = formatSubjectCode(draftSubjCode);
+      const cleanCode = formatSubjectCode(draftSubjCode).trim().toUpperCase();
       const parsedPeriods = Number(draftSubjPeriods);
       if (!cleanName) {
         onNotify('Tên môn học không được để trống.');
         return;
       }
-      if (!Number.isFinite(parsedPeriods) || parsedPeriods < 1) {
-        onNotify('Số tiết phải lớn hơn 0.');
+      if (!Number.isFinite(parsedPeriods) || parsedPeriods < 1 || parsedPeriods > 500) {
+        onNotify('Số tiết phải từ 1 đến 500.');
         return;
       }
       const created = onCreateSubject({
@@ -2081,15 +2107,39 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                   {stepBadge}
                 </div>
 
+                {/* Live Summary Preview */}
+                <div className="rounded-xl border border-blue-200/80 dark:border-blue-500/30 bg-white/95 dark:bg-[#2C2C2E] px-2.5 py-2 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F4F4F5] break-words">
+                      {formatSubjectName(draftSubjName) || 'Chưa nhập tên môn'}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-semibold ${
+                          formatSubjectCode(draftSubjCode)
+                            ? 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300'
+                            : 'bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-[#A1A1AA]'
+                        }`}
+                      >
+                        {formatSubjectCode(draftSubjCode) || 'CHƯA CÓ MÃ'}
+                      </span>
+                      <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-white/10 px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-slate-700 dark:text-[#D4D4D8]">
+                        {Number(draftSubjPeriods) > 0 ? Math.round(Number(draftSubjPeriods)) : 45} tiết
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="space-y-2 rounded-xl border border-white/80 dark:border-white/10 bg-white/90 dark:bg-[#2C2C2E]/90 p-2.5">
                   <div>
                     <label className="block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] mb-1">
-                      Tên môn học
+                      Tên môn học <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
                       value={draftSubjName}
                       onChange={(e) => setDraftSubjName(e.target.value)}
+                      placeholder="VD: Lập trình Web"
                       className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 text-xs font-semibold text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
                     />
                   </div>
@@ -2110,7 +2160,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA] mb-1">
-                        Số tiết
+                        Số tiết <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="number"
@@ -2149,7 +2199,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                     className="inline-flex h-9 flex-[1.4] items-center justify-center gap-1 rounded-xl bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
                   >
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                    Xác nhận thực hiện
+                    Xác nhận lưu
                   </button>
                 </div>
               </div>

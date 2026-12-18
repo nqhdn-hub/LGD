@@ -14,6 +14,26 @@ export function formatSubjectCode(raw: string | undefined): string {
   return (raw ?? '').trim().toLocaleUpperCase('vi').replace(/\s+/g, '');
 }
 
+export function suggestSubjectCode(rawName: string | undefined): string {
+  const cleanName = formatSubjectName(rawName);
+  if (!cleanName) return '';
+  const ascii = cleanName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toUpperCase();
+  const tokens = ascii.match(/[A-Z0-9]+/g) ?? [];
+  if (tokens.length === 0) return '';
+  if (tokens.length === 1) {
+    return tokens[0].slice(0, 6);
+  }
+  return tokens
+    .map((token) => (/^\d+$/.test(token) ? token : token[0]))
+    .join('')
+    .slice(0, 10);
+}
+
 export function formatClassName(raw: string | undefined): string {
   return (raw ?? '').trim().replace(/\s+/g, ' ').toLocaleUpperCase('vi');
 }

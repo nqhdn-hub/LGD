@@ -8,11 +8,13 @@ import {
   Copy,
   Pencil,
   Plus,
+  Search,
   Settings,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useHistoryLayer } from '../hooks/useHistoryNavigation';
-import type { Course, ScheduleType, School, SemesterType, TeachingSession } from '../types/schedule';
+import type { Course, ScheduleType, School, SemesterType, Subject, TeachingSession } from '../types/schedule';
 import {
   formatTermShort,
   getCourseAcademicTerm,
@@ -47,8 +49,10 @@ interface CoursesTabProps {
   onDeleteCourse: (courseId: string) => void;
   onOpenSettings: () => void;
   readOnly?: boolean;
+  subjects?: Subject[];
   externalSearchQuery?: string;
   onExternalSearchChange?: (q: string) => void;
+  onSearchFocusChange?: (focused: boolean) => void;
   isActive?: boolean;
   onFabOpenChange?: (open: boolean) => void;
   subjectsCount?: number;
@@ -76,8 +80,10 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   onDeleteCourse,
   onOpenSettings,
   readOnly = false,
+  subjects = [],
   externalSearchQuery,
   onExternalSearchChange,
+  onSearchFocusChange,
   isActive = true,
   onFabOpenChange,
   subjectsCount = 0,
@@ -139,6 +145,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
     () => new Map(schools.map((s, idx) => [s.id, idx])),
     [schools]
   );
+  const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
   const effectiveSchoolFilter =
@@ -171,9 +178,17 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
         if (effectiveSchoolFilter !== 'all' && c.schoolId !== effectiveSchoolFilter) return false;
         if (typeFilter !== 'all' && c.scheduleType !== typeFilter) return false;
         if (qNorm) {
-          const matchName = normalizeSearchText(c.name).includes(qNorm);
-          const matchCode = normalizeSearchText(c.classCode).includes(qNorm);
-          if (!matchName && !matchCode) return false;
+          const linkedSubject = c.subjectId ? subjectMap.get(c.subjectId) : undefined;
+          const school = schoolMap.get(c.schoolId);
+          const hasMatch = [
+            c.name,
+            c.classCode,
+            c.className,
+            linkedSubject?.name,
+            linkedSubject?.code,
+            school?.name,
+          ].some((field) => normalizeSearchText(field).includes(qNorm));
+          if (!hasMatch) return false;
         }
         return true;
       })
@@ -207,6 +222,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
     searchQuery,
     schoolMap,
     schoolOrderMap,
+    subjectMap,
   ]);
 
   const selectedCourse = selectedCourseId
@@ -484,6 +500,31 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                 </option>
               ))}
             </select>
+          </div>
+
+          {/* Compact Pinned Search Bar */}
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400 dark:text-[#A1A1AA]" />
+            <input
+              type="search"
+              value={searchQuery}
+              onFocus={() => onSearchFocusChange?.(true)}
+              onBlur={() => onSearchFocusChange?.(false)}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm tên môn, mã môn, tên lớp hoặc trường..."
+              aria-label="Tìm tên môn, mã môn, tên lớp hoặc trường"
+              className="h-9 w-full rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-[#2C2C2E] pl-8.5 pr-8.5 text-xs font-medium text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 dark:placeholder:text-[#A1A1AA] shadow-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Xóa bộ lọc tìm kiếm"
+                className="absolute right-1.5 flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-[#3A3A3C] dark:hover:text-[#F4F4F5] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {schools.length > 0 && (
@@ -798,18 +839,30 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                   ? 'Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc.'
                   : 'Thử chọn năm học hoặc học kỳ khác để xem danh sách lớp học.'}
               </p>
-              {(yearFilter !== 'all' || semesterFilter !== 'all') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onYearFilterChange('all');
-                    onSemesterFilterChange('all');
-                  }}
-                  className="mt-1 inline-flex min-h-[36px] items-center rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-950/60 cursor-pointer"
-                >
-                  Xem tất cả năm học &amp; học kỳ
-                </button>
-              )}
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                {searchQuery.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Xóa từ khóa tìm kiếm
+                  </button>
+                )}
+                {(yearFilter !== 'all' || semesterFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onYearFilterChange('all');
+                      onSemesterFilterChange('all');
+                    }}
+                    className="inline-flex min-h-[36px] items-center rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-950/60 cursor-pointer"
+                  >
+                    Xem tất cả năm học &amp; học kỳ
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}

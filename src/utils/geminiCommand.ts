@@ -19,6 +19,7 @@ import type {
   AiUpdateSubjectArgs,
 } from '../types/ai';
 import type { AppTab, ScheduleType, SessionStatus, ShiftType } from '../types/schedule';
+import { suggestSubjectCode } from './subjects';
 
 export const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite';
 export const GEMINI_FALLBACK_MODELS = [
@@ -86,7 +87,8 @@ function normalizeSubjectCode(val: unknown): string | undefined {
 }
 
 function normalizeAppTab(val: unknown): AppTab | undefined {
-  const s = cleanStr(val).toLowerCase();
+  const raw = typeof val === 'number' && Number.isFinite(val) ? String(val) : val;
+  const s = cleanStr(raw).toLowerCase();
   if (s === 'schedule' || s === 'tab1' || s === '1' || s.includes('lich')) return 'schedule';
   if (s === 'courses' || s === 'tab2' || s === '2' || s.includes('lop') || s.includes('mon'))
     return 'courses';
@@ -227,15 +229,33 @@ function normalizeSingleActionItem(
       item.subject && typeof item.subject === 'object'
         ? (item.subject as Record<string, unknown>)
         : item;
-    const subjName = cleanStr(rawArgs.name ?? rawArgs.subjectName);
+    const subjName = cleanStr(
+      rawArgs.name ?? rawArgs.subjectName ?? item.name ?? item.subjectName
+    );
     if (!subjName) return null;
-    const code = normalizeSubjectCode(rawArgs.code ?? rawArgs.subjectCode);
-    const defaultPeriods =
-      clampInt(rawArgs.defaultPeriods ?? rawArgs.totalPeriods, 1, 500) ?? 45;
+    const explicitCode = normalizeSubjectCode(
+      rawArgs.code ??
+        rawArgs.subjectCode ??
+        rawArgs.maMon ??
+        item.code ??
+        item.subjectCode ??
+        item.maMon
+    );
+    const code = explicitCode || suggestSubjectCode(subjName);
+    const totalPeriods =
+      clampInt(
+        rawArgs.totalPeriods ??
+          rawArgs.defaultPeriods ??
+          item.totalPeriods ??
+          item.defaultPeriods,
+        1,
+        500
+      ) ?? 45;
     const normalized: AiAddSubjectArgs = {
       name: subjName,
       ...(code ? { code } : {}),
-      defaultPeriods,
+      defaultPeriods: totalPeriods,
+      totalPeriods,
     };
     return { type: 'add_subject', args: normalized };
   }
@@ -248,15 +268,29 @@ function normalizeSingleActionItem(
     const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id);
     const targetName = cleanStr(rawArgs.targetName ?? rawArgs.oldName);
     const name = cleanStr(rawArgs.name ?? rawArgs.newName);
-    const code = normalizeSubjectCode(rawArgs.code ?? rawArgs.subjectCode);
-    const defaultPeriods = clampInt(rawArgs.defaultPeriods ?? rawArgs.totalPeriods, 1, 500);
-    if (!targetId && !targetName && !name) return null;
+    const code = normalizeSubjectCode(
+      rawArgs.code ??
+        rawArgs.subjectCode ??
+        rawArgs.maMon ??
+        item.code ??
+        item.subjectCode ??
+        item.maMon
+    );
+    const defaultPeriods = clampInt(
+      rawArgs.totalPeriods ??
+        rawArgs.defaultPeriods ??
+        item.totalPeriods ??
+        item.defaultPeriods,
+      1,
+      500
+    );
+    if (!targetId && !targetName && !name && !code && defaultPeriods === undefined) return null;
     const normalized: AiUpdateSubjectArgs = {
       ...(targetId ? { targetId } : {}),
       ...(targetName ? { targetName } : {}),
       ...(name ? { name } : {}),
       ...(code ? { code } : {}),
-      ...(defaultPeriods !== undefined ? { defaultPeriods } : {}),
+      ...(defaultPeriods !== undefined ? { defaultPeriods, totalPeriods: defaultPeriods } : {}),
     };
     return { type: 'update_subject', args: normalized };
   }
@@ -462,7 +496,7 @@ function normalizeSingleActionItem(
   }
 
   // Navigation / UI Action
-  if (intent === 'navigate_tab' || intent === 'ui_action') {
+  if (intent === 'navigate_tab' || intent === 'navigate' || intent === 'ui_action') {
     const rawArgs =
       item.navigation && typeof item.navigation === 'object'
         ? (item.navigation as Record<string, unknown>)
@@ -478,10 +512,20 @@ function normalizeSingleActionItem(
     const rawMonth = cleanStr(rawArgs.month);
     const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : undefined;
 
-    let tab = normalizeAppTab(rawArgs.tab);
+    const rawSearchVal =
+      rawArgs.searchQuery !== undefined
+        ? rawArgs.searchQuery
+        : item.searchQuery !== undefined
+        ? item.searchQuery
+        : undefined;
+    const hasSearchQuery = rawSearchVal !== undefined && rawSearchVal !== null;
+    const searchQuery = hasSearchQuery ? cleanStr(rawSearchVal) : undefined;
+
+    let tab = normalizeAppTab(rawArgs.tab ?? item.tab);
     if (!tab) {
       if (settingsSection) tab = 'settings';
       else if (filterType || schoolYear || month) tab = 'stats';
+      else if (searchQuery !== undefined) tab = 'courses';
     }
     if (!tab) return null;
 
@@ -491,6 +535,7 @@ function normalizeSingleActionItem(
       ...(schoolYear ? { schoolYear } : {}),
       ...(month ? { month } : {}),
       ...(settingsSection ? { settingsSection } : {}),
+      ...(searchQuery !== undefined ? { searchQuery } : {}),
     };
     return { type: 'navigate_tab', args: normalized };
   }
@@ -561,13 +606,27 @@ const ACTION_ITEM_SCHEMA = {
     subject: {
       type: 'OBJECT',
       nullable: true,
-      description: 'Dùng cho add_subject / update_subject / delete_subject.',
+      description:
+        'Dùng cho add_subject / update_subject / delete_subject. Với add_subject BẮT BUỘC điền đủ 3 trường: name (tên môn học), code (mã môn học viết hoa, vd "LTW", "CSDL"), và totalPeriods (số tiết).',
       properties: {
         targetId: { type: 'STRING', nullable: true, description: 'ID môn học cũ cần sửa/xóa (khớp từ ngữ cảnh).' },
         targetName: { type: 'STRING', nullable: true, description: 'Tên môn cũ cần sửa/xóa.' },
-        name: { type: 'STRING', nullable: true, description: 'Tên môn học mới hoặc cần thêm.' },
-        code: { type: 'STRING', nullable: true, description: 'Mã môn viết tắt in hoa.' },
-        defaultPeriods: { type: 'INTEGER', nullable: true, description: 'Tổng số tiết mặc định.' },
+        name: { type: 'STRING', description: 'Tên môn học mới hoặc cần thêm (bắt buộc với add_subject).' },
+        code: {
+          type: 'STRING',
+          description:
+            'Mã môn học viết hoa, ví dụ "LTW", "CSDL" (bắt buộc với add_subject). Nếu người dùng nói rõ mã (vd "mã LTW") phải giữ đúng "LTW"; nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn.',
+        },
+        totalPeriods: {
+          type: 'INTEGER',
+          description:
+            'Tổng số tiết của môn học, ví dụ 45, 60 (bắt buộc với add_subject, mặc định 45 nếu người dùng không nêu).',
+        },
+        defaultPeriods: {
+          type: 'INTEGER',
+          nullable: true,
+          description: 'Tổng số tiết mặc định (tương đương totalPeriods).',
+        },
       },
     },
     course: {
@@ -615,9 +674,15 @@ const ACTION_ITEM_SCHEMA = {
     navigation: {
       type: 'OBJECT',
       nullable: true,
-      description: 'Dùng cho navigate_tab (chuyển tab, đặt bộ lọc thống kê hoặc mở mục cài đặt).',
+      description: 'Dùng cho navigate_tab (chuyển tab, tìm/lọc ở Tab 2, đặt bộ lọc thống kê hoặc mở mục cài đặt).',
       properties: {
         tab: { type: 'STRING', enum: ['schedule', 'courses', 'stats', 'settings'] },
+        searchQuery: {
+          type: 'STRING',
+          nullable: true,
+          description:
+            'Từ khóa tìm kiếm/lọc cho Tab 2 (courses), vd "Lập trình", "CSDL". Nếu người dùng nói "bỏ lọc" hoặc "hiện tất cả", trả về chuỗi rỗng "".',
+        },
         filterType: { type: 'STRING', enum: ['school', 'year', 'month', 'subject'], nullable: true },
         schoolYear: { type: 'STRING', nullable: true, description: 'Năm học dạng YYYY-YYYY, vd 2026-2027.' },
         month: { type: 'STRING', nullable: true, description: 'Tháng dạng YYYY-MM.' },
@@ -679,13 +744,14 @@ export function buildGeminiCommandSystemInstruction(
     '',
     '### 1. Nhóm CRUD dữ liệu (khớp `targetId` từ danh sách ngữ cảnh bên dưới khi sửa/xóa!):',
     '- **Trường dạy**: `add_school` (name, shortName?, address?), `update_school` (targetId/targetName, name?, shortName?, address?), `delete_school` (targetId/targetName). Không yêu cầu môn học/lớp học khi thêm/sửa/xóa trường.',
-    '- **Môn học**: `add_subject` (name, code?, defaultPeriods mặc định 45), `update_subject` (targetId/targetName, name?, code?, defaultPeriods?), `delete_subject` (targetId/targetName).',
+    '- **Môn học**: `add_subject` (BẮT BUỘC điền đủ 3 trường trong `subject`: `name` [tên môn học], `code` [mã môn học viết hoa, ví dụ "LTW", "CSDL" — nếu người dùng nói rõ mã như "mã LTW" phải giữ đúng `"LTW"`, nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn], và `totalPeriods` [số tiết, mặc định 45 nếu không nêu]), `update_subject` (targetId/targetName, name?, code?, totalPeriods?), `delete_subject` (targetId/targetName).',
     '- **Lớp học**: `add_class` (subjectName, subjectCode?, className, schoolName?, scheduleType?, totalPeriods?, startDate?, dayOfWeek?, shift?, startPeriod?, endPeriod?, room?), `update_class` (targetId/targetClassCode/targetClassName và các trường cần sửa như room, className, totalPeriods, schedule...), `delete_class` (targetId/targetClassCode/targetClassName).',
     '- **Buổi dạy**: `add_session` (courseName, classCode?, date, startPeriod?, endPeriod?, shift?, room?, note?, status?), `update_session` (targetId/classCode/courseName/matchDate và các trường mới như date, startPeriod, endPeriod, room, note, status: "scheduled"|"completed"|"off"), `delete_session` (targetId/classCode/courseName/date/startPeriod).',
     '- Hệ thống tiết chuẩn: Sáng = tiết 1-5 (`morning`), Chiều = tiết 6-10 (`afternoon`), Tối = tiết 11-14 (`evening`). Thứ trong tuần: 1=Thứ 2..6=Thứ 7, 0=Chủ nhật.',
     '',
     '### 2. Nhóm Điều hướng & Thao tác giao diện (`navigate_tab`):',
     '- `tab`: `"schedule"` (Tab 1 Lịch dạy), `"courses"` (Tab 2 Lớp & Môn), `"stats"` (Tab 3 Thống kê), `"settings"` (Tab 4 Cài đặt).',
+    '- Với Tab 2 (`courses`): khi người dùng ra lệnh tìm/lọc môn học, lớp học hoặc trường học (vd: "tìm những môn học có tên Lập trình", "lọc môn Cơ sở dữ liệu", "tìm lớp 25ĐH7B"), BẮT BUỘC trả về `tab: "courses"` và `searchQuery` chứa đúng từ khóa cần tìm (vd `"Lập trình"`, `"Cơ sở dữ liệu"`, `"25ĐH7B"`). Nếu người dùng nói "bỏ lọc", "xóa tìm kiếm" hoặc "hiện tất cả", trả về `tab: "courses"` và `searchQuery: ""` (chuỗi rỗng).',
     '- Với Tab 3 (`stats`): hỗ trợ `filterType`: `"year"` (Theo Năm học), `"month"` (Theo Tháng), `"subject"` (Theo Môn học), `"school"` (Theo Trường); kèm `schoolYear` ("YYYY-YYYY") hoặc `month` ("YYYY-MM").',
     '- Với Tab 4 (`settings`): hỗ trợ `settingsSection`: `"manage_subjects"` (mở modal Quản lý môn học), `"manage_schools"` (mục Trường dạy), `"export_json"` (Xuất JSON), `"import_json"` (Nhập JSON), `"api_key"` (cấu hình Gemini API Key), `"security_pin"` (bảo mật PIN), `"delete_all_data"` (mở modal Xóa hết dữ liệu có xác nhận bảo mật).',
     '- Nếu câu lệnh quá mơ hồ/thiếu thông tin bắt buộc tương ứng, trả `actions: [{ intent: "unknown" }]` và `message` tiếng Việt hướng dẫn ngắn gọn.',
@@ -728,7 +794,7 @@ function describeSingleActionPreview(action: AiParsedAction): string {
     case 'delete_school':
       return `Xóa trường "${action.args.targetName}"`;
     case 'add_subject':
-      return `Thêm môn "${action.args.name}"`;
+      return `Thêm môn "${action.args.name}"${action.args.code ? ` [${action.args.code}]` : ''} (${action.args.totalPeriods ?? action.args.defaultPeriods} tiết)`;
     case 'update_subject':
       return `Cập nhật môn "${action.args.targetName || action.args.name || ''}"`;
     case 'delete_subject':
@@ -746,7 +812,11 @@ function describeSingleActionPreview(action: AiParsedAction): string {
     case 'delete_session':
       return `Xóa buổi dạy ${action.args.classCode || action.args.courseName || ''}`;
     case 'navigate_tab':
-      return `Chuyển giao diện (${action.args.tab})`;
+      return action.args.searchQuery !== undefined
+        ? action.args.searchQuery.trim()
+          ? `Chuyển Tab 2 và lọc "${action.args.searchQuery.trim()}"`
+          : 'Chuyển Tab 2 và bỏ lọc'
+        : `Chuyển giao diện (${action.args.tab})`;
   }
 }
 
@@ -985,9 +1055,20 @@ async function callSingleGeminiModel(options: {
     if (actions.length > 0) {
       const hasCrud = actions.some((a) => a.type !== 'navigate_tab');
       const summaryLine = actions.map(describeSingleActionPreview).join(' · ');
+      const navWithSearch = actions.find(
+        (a): a is Extract<AiParsedAction, { type: 'navigate_tab' }> =>
+          a.type === 'navigate_tab' &&
+          a.args.tab === 'courses' &&
+          a.args.searchQuery !== undefined
+      );
+      const searchReply = navWithSearch
+        ? navWithSearch.args.searchQuery!.trim()
+          ? `Đã chuyển sang Tab 2 và lọc theo từ khóa: "${navWithSearch.args.searchQuery!.trim()}".`
+          : 'Đã chuyển sang Tab 2 và bỏ lọc để hiển thị tất cả lớp & môn.'
+        : undefined;
       const previewText = hasCrud
         ? `Mình đã phân tích xong: ${summaryLine}. Hãy kiểm tra thẻ xác nhận bên dưới trước khi thực hiện.`
-        : cleanStr(parsedObj.message) || `Đã nhận lệnh: ${summaryLine}.`;
+        : searchReply || cleanStr(parsedObj.message) || `Đã nhận lệnh: ${summaryLine}.`;
 
       return {
         kind: 'ok',

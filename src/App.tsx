@@ -2729,7 +2729,19 @@ export default function App() {
       }
 
       if (nav.tab === 'courses') {
-        notify('Đã chuyển sang Tab 2 — Lớp & Môn.');
+        setSelectedCourseId(null);
+        if (nav.searchQuery !== undefined) {
+          const trimmedQuery = nav.searchQuery.trim();
+          setGlobalSearchQuery(trimmedQuery);
+          setGlobalSearchOpen(false);
+          if (trimmedQuery) {
+            notify(`Đã chuyển sang Tab 2 và lọc theo từ khóa: "${trimmedQuery}".`);
+          } else {
+            notify('Đã chuyển sang Tab 2 và bỏ lọc hiển thị tất cả.');
+          }
+        } else {
+          notify('Đã chuyển sang Tab 2 — Lớp & Môn.');
+        }
         return;
       }
 
@@ -3383,8 +3395,10 @@ export default function App() {
                   onDeleteCourse={handleDeleteCourse}
                   onOpenSettings={handleOpenSettings}
                   readOnly={isReadOnlyViewer}
+                  subjects={activeData.subjects}
                   externalSearchQuery={globalSearchQuery}
                   onExternalSearchChange={setGlobalSearchQuery}
+                  onSearchFocusChange={setIsSearchFocused}
                   isActive={activeTab === 'courses'}
                   onFabOpenChange={setCoursesFabOpen}
                 />

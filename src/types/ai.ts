@@ -22,7 +22,10 @@ export interface AiDeleteSchoolArgs {
 export interface AiAddSubjectArgs {
   name: string;
   code?: string;
+  subjectCode?: string;
+  maMon?: string;
   defaultPeriods: number;
+  totalPeriods?: number;
 }
 
 export interface AiUpdateSubjectArgs {
@@ -30,7 +33,10 @@ export interface AiUpdateSubjectArgs {
   targetName?: string;
   name?: string;
   code?: string;
+  subjectCode?: string;
+  maMon?: string;
   defaultPeriods?: number;
+  totalPeriods?: number;
 }
 
 export interface AiDeleteSubjectArgs {
@@ -129,6 +135,7 @@ export interface AiNavigateTabArgs {
   schoolYear?: string;
   month?: string;
   settingsSection?: AiSettingsSection;
+  searchQuery?: string;
 }
 
 export type AiParsedAction =
