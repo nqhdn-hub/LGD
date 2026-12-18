@@ -146,6 +146,7 @@ export interface AiRescheduleSessionArgs {
   targetWeekdayText?: string;
   sameWeek?: boolean;
   relativeWeek?: 'same' | 'next';
+  sourceShift?: ShiftType;
   shift?: ShiftType;
   startPeriod?: number;
   endPeriod?: number;

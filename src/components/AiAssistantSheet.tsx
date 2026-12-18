@@ -11,11 +11,17 @@ import {
   CalendarDays,
   CalendarPlus,
   Check,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Eye,
   GraduationCap,
+  GripHorizontal,
   KeyRound,
   Loader2,
+  Maximize2,
   Mic,
   MicOff,
+  Minus,
   Pencil,
   Send,
   Sparkles,
@@ -91,7 +97,18 @@ import {
   resolveTargetSchool,
   resolveTargetSubject,
 } from '../utils/aiHelpers';
-import { BottomSheet } from './BottomSheet';
+import { useHistoryLayer } from '../hooks/useHistoryNavigation';
+import {
+  clampFloatingPosition,
+  getDefaultFloatingPosition,
+  getFloatingPanelSize,
+  loadSavedFloatingPosition,
+  loadSavedFloatingPrefs,
+  saveFloatingPosition,
+  saveFloatingPrefs,
+  type FloatingPosition,
+  type FloatingViewport,
+} from '../utils/floatingWindow';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -188,15 +205,6 @@ interface AiAssistantSheetProps {
   onNotify: (msg: string) => void;
 }
 
-const EXAMPLE_PROMPTS = [
-  'Thêm trường Cao đẳng Đà Nẵng',
-  'Đổi tên môn Lập trình web thành LTW nâng cao',
-  'Sửa phòng học lớp 25ĐH7B sang B204',
-  'Chuyển sang tab thống kê, lọc theo năm học',
-];
-
-
-
 interface DiffRowProps {
   label: string;
   before: string;
@@ -262,13 +270,7 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   onRefreshApiKey,
   onNotify,
 }) => {
-  const [messages, setMessages] = useState<ChatEntry[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text: 'Xin chào! Bạn có thể gõ hoặc nói tiếng Việt để Thêm / Sửa / Xóa trường dạy, môn học, lớp học, buổi dạy hoặc chuyển nhanh giữa các tab.',
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatEntry[]>([]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
   const [pendingActions, setPendingActions] = useState<AiParsedAction[]>([]);
@@ -293,7 +295,70 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   const baseInputBeforeVoiceRef = useRef<string>('');
   const requestAbortRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const floatingPanelRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef<boolean>(false);
+
+  const [viewport, setViewport] = useState<FloatingViewport>(() => {
+    if (typeof window === 'undefined') return { width: 1280, height: 800 };
+    return {
+      width: window.visualViewport?.width ?? window.innerWidth,
+      height: window.visualViewport?.height ?? window.innerHeight,
+    };
+  });
+  const [isMinimized, setIsMinimized] = useState(false);
+  const [compactHeight, setCompactHeight] = useState<boolean>(
+    () => loadSavedFloatingPrefs().compactHeight
+  );
+  const [isTranslucent, setIsTranslucent] = useState<boolean>(
+    () => loadSavedFloatingPrefs().translucent
+  );
+  const [isDragging, setIsDragging] = useState(false);
+  const [rawPosition, setRawPosition] = useState<FloatingPosition>(() => {
+    const initialVp: FloatingViewport =
+      typeof window === 'undefined'
+        ? { width: 1280, height: 800 }
+        : {
+            width: window.visualViewport?.width ?? window.innerWidth,
+            height: window.visualViewport?.height ?? window.innerHeight,
+          };
+    const initialSize = getFloatingPanelSize(initialVp, {
+      minimized: false,
+      compactHeight: loadSavedFloatingPrefs().compactHeight,
+    });
+    const saved = loadSavedFloatingPosition();
+    return saved
+      ? clampFloatingPosition(saved, initialSize, initialVp)
+      : getDefaultFloatingPosition(initialSize, initialVp);
+  });
+
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+
+  useHistoryLayer(open, onClose);
+
+  const panelSize = useMemo(
+    () =>
+      getFloatingPanelSize(viewport, {
+        minimized: isMinimized,
+        compactHeight,
+      }),
+    [viewport, isMinimized, compactHeight]
+  );
+
+  const clampedPosition = useMemo(
+    () => clampFloatingPosition(rawPosition, panelSize, viewport),
+    [rawPosition, panelSize, viewport]
+  );
+
+  const clampedPosRef = useRef<FloatingPosition>(clampedPosition);
+  clampedPosRef.current = clampedPosition;
 
   const pendingAction = pendingActions[0] ?? null;
   const currentStepNumber =
@@ -305,6 +370,44 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   const cleanPropKey = (geminiApiKey ?? '').trim();
   const hasUsableKey = cleanPropKey.length > 0 || hasSavedKey;
   const todayISO = getTodayISO();
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      setIsMinimized(false);
+    }
+    wasOpenRef.current = open;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const syncViewport = () => {
+      setViewport({
+        width: window.visualViewport?.width ?? window.innerWidth,
+        height: window.visualViewport?.height ?? window.innerHeight,
+      });
+    };
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === 'Escape' &&
+        floatingPanelRef.current?.contains(document.activeElement)
+      ) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (!open) {
@@ -327,22 +430,92 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
       }
       setIsListening(false);
       setSpeechError(null);
+      setIsDragging(false);
+      dragSessionRef.current = null;
       return;
     }
     if (cleanPropKey.length === 0 && hasSavedKey && onRefreshApiKey) {
       void onRefreshApiKey();
     }
-    if (hasUsableKey) {
+    if (hasUsableKey && !isMinimized) {
       const timer = window.setTimeout(() => {
-        inputRef.current?.focus();
+        inputRef.current?.focus({ preventScroll: true });
       }, 90);
       return () => window.clearTimeout(timer);
     }
-  }, [open, hasUsableKey, cleanPropKey.length, hasSavedKey, onRefreshApiKey]);
+  }, [open, isMinimized, hasUsableKey, cleanPropKey.length, hasSavedKey, onRefreshApiKey]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, pendingAction, loading]);
+    const container = chatScrollRef.current;
+    if (!container) return;
+    container.scrollTop = container.scrollHeight;
+  }, [messages, pendingAction, loading, isMinimized, compactHeight]);
+
+  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, select, textarea, [data-no-drag="true"]')) {
+      return;
+    }
+    const startPos = clampedPosRef.current;
+    dragSessionRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originX: startPos.x,
+      originY: startPos.y,
+    };
+    setIsDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic environments without pointer capture
+    }
+  };
+
+  const handleHeaderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+    const nextX = session.originX + (e.clientX - session.startClientX);
+    const nextY = session.originY + (e.clientY - session.startClientY);
+    const bounded = clampFloatingPosition({ x: nextX, y: nextY }, panelSize, viewport);
+    setRawPosition(bounded);
+  };
+
+  const finishHeaderDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+    dragSessionRef.current = null;
+    setIsDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+    const nextX = session.originX + (e.clientX - session.startClientX);
+    const nextY = session.originY + (e.clientY - session.startClientY);
+    const finalPos = clampFloatingPosition({ x: nextX, y: nextY }, panelSize, viewport);
+    setRawPosition(finalPos);
+    saveFloatingPosition(finalPos);
+  };
+
+  const handleToggleCompactHeight = () => {
+    setCompactHeight((prev) => {
+      const next = !prev;
+      saveFloatingPrefs({ compactHeight: next, translucent: isTranslucent });
+      return next;
+    });
+  };
+
+  const handleToggleTranslucent = () => {
+    setIsTranslucent((prev) => {
+      const next = !prev;
+      saveFloatingPrefs({ compactHeight, translucent: next });
+      return next;
+    });
+  };
 
   // Previews for resolved target records
   const updateSchoolPreview = useMemo(() => {
@@ -1534,134 +1707,285 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
       </span>
     ) : null;
 
-  return (
-    <BottomSheet
-      open={open}
-      onClose={onClose}
-      title="Trợ lý AI"
-      subtitle="Ra lệnh tiếng Việt: Thêm / Sửa / Xóa dữ liệu & điều hướng nhanh"
-      maxWidthClass="sm:max-w-xl"
-      footer={
-        hasUsableKey ? (
-          <div className="space-y-1.5">
-            {speechError && (
-              <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 leading-snug">
-                {speechError}
-              </p>
-            )}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void sendCommand(inputText);
-              }}
-              className="flex items-center gap-1.5"
-            >
-              <input
-                ref={inputRef}
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                disabled={loading}
-                placeholder={
-                  isListening
-                    ? 'Đang nghe tiếng Việt...'
-                    : 'VD: Đổi tên môn LTW, sửa phòng lớp 25ĐH7B, mở tab thống kê...'
-                }
-                aria-label="Nhập câu lệnh cho Trợ lý AI"
-                className="min-w-0 flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs sm:text-sm text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              />
+  if (!open) return null;
 
-              {speechSupported && (
-                <button
-                  type="button"
-                  onClick={toggleVoiceInput}
-                  disabled={loading}
-                  aria-label={isListening ? 'Dừng nhập giọng nói' : 'Nhập bằng giọng nói tiếng Việt'}
-                  title={isListening ? 'Đang nghe — bấm để dừng' : 'Nhập giọng nói tiếng Việt'}
-                  className={`flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
-                    isListening
-                      ? 'border-rose-500 bg-rose-600 text-white animate-pulse'
-                      : 'border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A]'
-                  }`}
-                >
-                  {isListening ? (
-                    <MicOff className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Mic className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-              )}
+  const floatingSurfaceClass = isTranslucent
+    ? 'bg-white/75 dark:bg-[#2C2C2E]/72 backdrop-blur-md border-slate-300/75 dark:border-white/20'
+    : 'bg-white/95 dark:bg-[#2C2C2E]/95 backdrop-blur-xl border-slate-200/90 dark:border-white/15';
 
-              <button
-                type="submit"
-                disabled={loading || !inputText.trim()}
-                aria-label="Gửi lệnh cho Trợ lý AI"
-                className="flex h-[42px] px-3.5 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                {loading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Send className="h-4 w-4" aria-hidden="true" />
-                )}
-                <span className="hidden sm:inline">Gửi</span>
-              </button>
-            </form>
-          </div>
-        ) : null
-      }
-    >
-      {!hasUsableKey ? (
-        <div className="rounded-2xl border border-amber-200/80 dark:border-amber-500/30 bg-amber-50/85 dark:bg-amber-950/30 p-4 space-y-3">
-          <div className="flex items-start gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
-              <KeyRound className="h-4 w-4" aria-hidden="true" />
-            </div>
-            <div className="space-y-1 min-w-0">
-              <p className="text-xs sm:text-sm font-semibold text-amber-950 dark:text-amber-100">
-                {hasSavedKey
-                  ? 'API Key đang được khóa hoặc chưa giải mã'
-                  : 'Chưa cấu hình Gemini API Key cá nhân'}
-              </p>
-              <p className="text-xs text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
-                Vui lòng nhập và lưu Gemini API Key cá nhân của bạn trong mục{' '}
-                <strong>Trợ lý AI</strong> ở <strong>Tab 4 (Cài đặt)</strong> để sử dụng tính năng này.
-              </p>
-            </div>
-          </div>
+  const footerContent = hasUsableKey ? (
+    <div className="space-y-1">
+      {speechError && (
+        <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 leading-snug">
+          {speechError}
+        </p>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void sendCommand(inputText);
+        }}
+        className="flex items-center gap-1.5"
+      >
+        <input
+          ref={inputRef}
+          type="text"
+          value={inputText}
+          onChange={(e) => setInputText(e.target.value)}
+          disabled={loading}
+          placeholder={
+            isListening
+              ? 'Đang nghe tiếng Việt...'
+              : 'Nhập hoặc nói lệnh tiếng Việt...'
+          }
+          aria-label="Nhập câu lệnh cho Trợ lý AI"
+          className="min-w-0 flex-1 min-h-[38px] rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white/95 dark:bg-[#3A3A3C] px-2.5 text-xs text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+        />
 
+        {speechSupported && (
           <button
             type="button"
-            onClick={onJumpToApiKeySettings}
-            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+            onClick={toggleVoiceInput}
+            disabled={loading}
+            aria-label={isListening ? 'Dừng nhập giọng nói' : 'Nhập bằng giọng nói tiếng Việt'}
+            title={isListening ? 'Đang nghe — bấm để dừng' : 'Nhập giọng nói tiếng Việt'}
+            className={`flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+              isListening
+                ? 'border-rose-500 bg-rose-600 text-white animate-pulse'
+                : 'border-slate-200 dark:border-[#3F3F42] bg-white/95 dark:bg-[#3A3A3C] text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A]'
+            }`}
           >
-            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-            Đi tới cấu hình ở Tab 4
+            {isListening ? (
+              <MicOff className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Mic className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading || !inputText.trim()}
+          aria-label="Gửi lệnh cho Trợ lý AI"
+          className="flex h-[38px] px-3 shrink-0 items-center justify-center gap-1 rounded-xl bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+        >
+          {loading ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          <span className="hidden sm:inline">Gửi</span>
+        </button>
+      </form>
+    </div>
+  ) : null;
+
+  return (
+    <div className="fixed inset-0 z-50 pointer-events-none" aria-live="polite">
+      {isMinimized ? (
+        <div
+          ref={floatingPanelRef}
+          role="dialog"
+          aria-modal="false"
+          aria-label="Trợ lý AI thu gọn"
+          style={{
+            position: 'fixed',
+            left: `${clampedPosition.x}px`,
+            top: `${clampedPosition.y}px`,
+            width: `${panelSize.width}px`,
+            height: `${panelSize.height}px`,
+            pointerEvents: 'auto',
+          }}
+          className={`flex items-center justify-between gap-2 rounded-2xl border shadow-xl px-2.5 ${floatingSurfaceClass} ${
+            isDragging ? '' : 'transition-colors duration-150'
+          }`}
+        >
+          <div
+            onPointerDown={handleHeaderPointerDown}
+            onPointerMove={handleHeaderPointerMove}
+            onPointerUp={finishHeaderDrag}
+            onPointerCancel={finishHeaderDrag}
+            style={{ touchAction: 'none' }}
+            className={`flex min-w-0 flex-1 items-center gap-2 py-2 select-none ${
+              isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            }`}
+          >
+            <GripHorizontal
+              className="h-4 w-4 shrink-0 text-slate-400 dark:text-[#A1A1AA]"
+              aria-hidden="true"
+            />
+            <Sparkles
+              className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400"
+              aria-hidden="true"
+            />
+            <span className="text-xs font-semibold text-slate-900 dark:text-[#F4F4F5] truncate whitespace-nowrap">
+              Trợ lý AI
+            </span>
+            {(loading || pendingAction) && (
+              <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400 truncate whitespace-nowrap">
+                · {loading ? 'Đang xử lý' : 'Chờ xác nhận'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsMinimized(false)}
+              aria-label="Mở rộng Trợ lý AI"
+              title="Mở rộng cửa sổ chat"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-[#D4D4D8] dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer"
+            >
+              <Maximize2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng Trợ lý AI"
+              title="Đóng"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-rose-100/70 hover:text-rose-700 dark:text-[#A1A1AA] dark:hover:bg-rose-950/50 dark:hover:text-rose-300 transition-colors cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="space-y-3">
-          {/* Quick Example Prompts */}
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-[#A1A1AA]">
-              Gợi ý câu lệnh nhanh:
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {EXAMPLE_PROMPTS.map((sample) => (
-                <button
-                  key={sample}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => void sendCommand(sample)}
-                  className="rounded-xl border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-[#3A3A3C]/70 px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-700 dark:text-[#F4F4F5] hover:border-blue-300 hover:bg-blue-50/70 dark:hover:border-blue-500/40 dark:hover:bg-blue-950/30 transition-colors cursor-pointer"
-                >
-                  {sample}
-                </button>
-              ))}
+        <div
+          ref={floatingPanelRef}
+          role="dialog"
+          aria-modal="false"
+          aria-label="Trợ lý AI"
+          style={{
+            position: 'fixed',
+            left: `${clampedPosition.x}px`,
+            top: `${clampedPosition.y}px`,
+            width: `${panelSize.width}px`,
+            height: `${panelSize.height}px`,
+            pointerEvents: 'auto',
+          }}
+          className={`flex flex-col overflow-hidden rounded-2xl border shadow-2xl ${floatingSurfaceClass} ${
+            isDragging ? 'shadow-2xl ring-2 ring-blue-500/30' : 'transition-colors duration-150'
+          }`}
+        >
+          {/* Draggable Header Bar */}
+          <div
+            onPointerDown={handleHeaderPointerDown}
+            onPointerMove={handleHeaderPointerMove}
+            onPointerUp={finishHeaderDrag}
+            onPointerCancel={finishHeaderDrag}
+            style={{ touchAction: 'none' }}
+            className={`flex items-center justify-between gap-1.5 px-2.5 py-1 border-b border-slate-200/70 dark:border-white/10 shrink-0 select-none ${
+              isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <GripHorizontal
+                className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-[#A1A1AA]"
+                aria-hidden="true"
+              />
+              <Sparkles
+                className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400"
+                aria-hidden="true"
+              />
+              <h2 className="text-xs font-semibold text-slate-900 dark:text-[#F4F4F5] leading-tight truncate whitespace-nowrap">
+                Trợ lý AI
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleCompactHeight}
+                aria-label={compactHeight ? 'Mở rộng chiều cao cửa sổ' : 'Thu nhỏ chiều cao cửa sổ'}
+                aria-pressed={compactHeight}
+                title={compactHeight ? 'Mở rộng chiều cao' : 'Thu nhỏ chiều cao để dễ nhìn lịch'}
+                className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                  compactHeight
+                    ? 'bg-blue-100/90 text-blue-700 dark:bg-blue-500/25 dark:text-blue-300'
+                    : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-white/10 dark:hover:text-[#F4F4F5]'
+                }`}
+              >
+                {compactHeight ? (
+                  <ChevronsUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronsDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleTranslucent}
+                aria-label={isTranslucent ? 'Tắt độ trong suốt nhẹ' : 'Bật độ trong suốt nhẹ'}
+                aria-pressed={isTranslucent}
+                title={isTranslucent ? 'Chuyển nền rõ nét' : 'Độ trong suốt nhẹ để xem dữ liệu phía sau'}
+                className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                  isTranslucent
+                    ? 'bg-blue-100/90 text-blue-700 dark:bg-blue-500/25 dark:text-blue-300'
+                    : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-white/10 dark:hover:text-[#F4F4F5]'
+                }`}
+              >
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsMinimized(true)}
+                aria-label="Thu gọn Trợ lý AI"
+                title="Thu gọn thành thanh nổi"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-[#A1A1AA] dark:hover:bg-white/10 dark:hover:text-[#F4F4F5] transition-colors cursor-pointer"
+              >
+                <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Đóng Trợ lý AI"
+                title="Đóng"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-rose-100/70 hover:text-rose-700 dark:text-[#A1A1AA] dark:hover:bg-rose-950/50 dark:hover:text-rose-300 transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             </div>
           </div>
 
-          {/* Chat Transcript */}
-          <div className="space-y-2.5">
+          {/* Scrollable Chat & Confirm Cards Body */}
+          <div
+            ref={chatScrollRef}
+            className="flex-1 min-h-0 overflow-y-auto px-2.5 sm:px-3 py-2"
+          >
+            {!hasUsableKey ? (
+              <div className="rounded-2xl border border-amber-200/80 dark:border-amber-500/30 bg-amber-50/85 dark:bg-amber-950/30 p-3 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-xs font-semibold text-amber-950 dark:text-amber-100">
+                      {hasSavedKey
+                        ? 'API Key đang được khóa hoặc chưa giải mã'
+                        : 'Chưa cấu hình Gemini API Key cá nhân'}
+                    </p>
+                    <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
+                      Vui lòng nhập và lưu Gemini API Key cá nhân của bạn trong mục{' '}
+                      <strong>Trợ lý AI</strong> ở <strong>Tab 4 (Cài đặt)</strong> để sử dụng tính năng này.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onJumpToApiKeySettings}
+                  className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                >
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                  Đi tới cấu hình ở Tab 4
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {/* Chat Transcript */}
+                <div className="space-y-2">
             {messages.map((msg) => (
               <div
                 key={msg.id}
@@ -3271,9 +3595,18 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
             )}
 
             <div ref={messagesEndRef} />
+              </div>
+            </div>
+          )}
           </div>
+
+          {footerContent && (
+            <div className="shrink-0 border-t border-slate-200/70 dark:border-white/10 px-2.5 py-2 bg-white/60 dark:bg-[#2C2C2E]/60 backdrop-blur-md">
+              {footerContent}
+            </div>
+          )}
         </div>
       )}
-    </BottomSheet>
+    </div>
   );
 };

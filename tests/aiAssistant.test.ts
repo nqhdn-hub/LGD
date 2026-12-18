@@ -48,6 +48,8 @@ import {
   GEMINI_RETRY_DELAYS_MS,
   normalizeParsedActions,
   parseCommandWithGeminiRest,
+  resolveSourceClauseInfo,
+  splitRescheduleClauses,
 } from '../src/utils/geminiCommand';
 import { loadAppData, normalizeAppData, saveAppDataAuto } from '../src/utils/storage';
 import { normalizeSearchText } from '../src/utils/string';
@@ -56,6 +58,15 @@ import {
   syncSubjectUpdateAcrossCoursesAndSessions,
   validateDeleteSubject,
 } from '../src/utils/subjects';
+import {
+  clampFloatingPosition,
+  getDefaultFloatingPosition,
+  getFloatingPanelSize,
+  loadSavedFloatingPosition,
+  loadSavedFloatingPrefs,
+  saveFloatingPosition,
+  saveFloatingPrefs,
+} from '../src/utils/floatingWindow';
 
 const TODAY_ISO = '2026-12-17';
 const TOMORROW_ISO = '2026-12-18';
@@ -2789,6 +2800,213 @@ test('Case 38: Dời lịch sang thứ X tuần sau/tuần tới ("Dời lịch 
   assert.equal(nextWeekToiActions[0].args.newDate, '2026-12-24');
   assert.equal(nextWeekToiActions[0].args.relativeWeek, 'next');
 });
+
+test('Case 39: Cửa sổ Trợ lý AI nổi lơ lửng tinh gọn (Draggable Floating Window) không chặn nền, bỏ quick chips/lời chào dài và thu gọn kích thước', () => {
+  // 1. Mobile 360px viewport sizing (normal, compact height, minimized)
+  const mobileVp = { width: 360, height: 640 };
+  const mobileNormal = getFloatingPanelSize(mobileVp, { minimized: false, compactHeight: false });
+  const mobileCompact = getFloatingPanelSize(mobileVp, { minimized: false, compactHeight: true });
+  const mobileMin = getFloatingPanelSize(mobileVp, { minimized: true, compactHeight: false });
+  assert.equal(mobileNormal.width, 336); // calc(100vw - 24px)
+  assert.ok(mobileNormal.height <= 360 && mobileNormal.height >= 240);
+  assert.ok(mobileCompact.height < mobileNormal.height);
+  assert.equal(mobileMin.height, 48);
+
+  // 2. Desktop viewport sizing (compact width 340-360, max height 410) + viewport clamping
+  const desktopVp = { width: 1440, height: 900 };
+  const desktopSize = getFloatingPanelSize(desktopVp, { minimized: false, compactHeight: false });
+  assert.ok(desktopSize.width >= 340 && desktopSize.width <= 360);
+  assert.ok(desktopSize.height <= 420);
+  const clampedNegative = clampFloatingPosition({ x: -200, y: -150 }, desktopSize, desktopVp);
+  assert.deepEqual(clampedNegative, { x: 8, y: 8 });
+  const clampedOverflow = clampFloatingPosition({ x: 3000, y: 3000 }, desktopSize, desktopVp);
+  assert.equal(clampedOverflow.x, desktopVp.width - desktopSize.width - 8);
+  assert.equal(clampedOverflow.y, desktopVp.height - desktopSize.height - 8);
+
+  const defaultMobilePos = getDefaultFloatingPosition(mobileNormal, mobileVp);
+  assert.ok(defaultMobilePos.x >= 8 && defaultMobilePos.y >= 8);
+
+  // 3. localStorage persistence for position & compact/translucent preferences
+  const memStorage = createMemoryStorage();
+  saveFloatingPosition({ x: 184, y: 92 }, memStorage);
+  assert.deepEqual(loadSavedFloatingPosition(memStorage), { x: 184, y: 92 });
+
+  saveFloatingPrefs({ compactHeight: true, translucent: true }, memStorage);
+  assert.deepEqual(loadSavedFloatingPrefs(memStorage), {
+    compactHeight: true,
+    translucent: true,
+  });
+
+  // 4. Verify AiAssistantSheet markup wires compact non-blocking floating window, no quick chips or welcome message
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.doesNotMatch(aiSheetSrc, /<BottomSheet\b/);
+  assert.doesNotMatch(aiSheetSrc, /EXAMPLE_PROMPTS/);
+  assert.doesNotMatch(aiSheetSrc, /Xin chào! Hãy nhập hoặc nói lệnh/);
+  assert.match(aiSheetSrc, /useState<ChatEntry\[]>\(\[\]\)/);
+  assert.match(aiSheetSrc, /pointer-events-none/);
+  assert.match(aiSheetSrc, /pointerEvents:\s*'auto'/);
+  assert.match(aiSheetSrc, /GripHorizontal/);
+  assert.match(aiSheetSrc, /touchAction:\s*'none'/);
+  assert.match(aiSheetSrc, /onPointerDown=\{handleHeaderPointerDown\}/);
+  assert.match(aiSheetSrc, /onPointerMove=\{handleHeaderPointerMove\}/);
+  assert.match(aiSheetSrc, /onPointerUp=\{finishHeaderDrag\}/);
+  assert.match(aiSheetSrc, /aria-label="Thu gọn Trợ lý AI"/);
+  assert.match(aiSheetSrc, /aria-label=\{compactHeight \? 'Mở rộng chiều cao cửa sổ' : 'Thu nhỏ chiều cao cửa sổ'\}/);
+  assert.match(aiSheetSrc, /aria-label=\{isTranslucent \? 'Tắt độ trong suốt nhẹ' : 'Bật độ trong suốt nhẹ'\}/);
+  assert.match(aiSheetSrc, /toggleVoiceInput/);
+});
+
+test('Case 40: Tách 2 vế câu dời lịch ("chiều thứ 7 tuần sau sang thứ 3 tuần kế tiếp" -> 26/12 -> 29/12) và chặn mở thẻ lỗi rỗng khi không tìm thấy buổi dạy', () => {
+  const todayDec18 = '2026-12-18'; // Thứ 6
+
+  // 1. splitRescheduleClauses + resolveSourceClauseInfo
+  const split = splitRescheduleClauses(
+    'đổi lịch chiều thứ 7 tuần sau sang thứ 3 tuần kế tiếp'
+  );
+  assert.equal(split.hasConnector, true);
+  assert.match(split.sourceClause, /chieu thu 7 tuan sau/);
+  assert.match(split.destClause, /^thu 3 tuan ke tiep/);
+
+  const sourceInfo = resolveSourceClauseInfo(split.sourceClause, todayDec18);
+  assert.equal(sourceInfo.date, '2026-12-26');
+  assert.equal(sourceInfo.hasExplicitWeekModifier, true);
+  assert.equal(sourceInfo.sourceShift, 'afternoon');
+
+  // 2. normalizeParsedActions overrides wrong AI matchDate (2026-12-19) + stale targetId + wrong newDate (2026-12-15/22)
+  const actions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            targetId: 'ses_sat_1219',
+            matchDate: '2026-12-19',
+            newDate: '2026-12-15',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    'đổi lịch chiều thứ 7 tuần sau sang thứ 3 tuần kế tiếp'
+  );
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].type, 'reschedule_session');
+  assert.equal(actions[0].args.matchDate, '2026-12-26');
+  assert.equal(actions[0].args.newDate, '2026-12-29');
+  assert.equal(actions[0].args.sourceShift, 'afternoon');
+  assert.equal(actions[0].args.targetId, undefined);
+  assert.equal(actions[0].args.relativeWeek, 'next');
+  assert.equal(actions[0].args.sameWeek, false);
+
+  // 3. "tuần sau sang thứ 3 tuần đó" -> source 2026-12-26, destination 2026-12-22
+  const sameWeekDestActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            matchDate: '2026-12-19',
+            newDate: '2026-12-15',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    'đổi lịch chiều thứ 7 tuần sau sang thứ 3 tuần đó'
+  );
+  assert.equal(sameWeekDestActions[0].type, 'reschedule_session');
+  assert.equal(sameWeekDestActions[0].args.matchDate, '2026-12-26');
+  assert.equal(sameWeekDestActions[0].args.newDate, '2026-12-22');
+  assert.equal(sameWeekDestActions[0].args.sameWeek, true);
+
+  // 4. Bare "chiều thứ 7 sang thứ 3 tuần sau" -> source 2026-12-19, destination 2026-12-22
+  const bareSourceActions = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'reschedule_session',
+          session: {
+            matchDate: '2026-12-19',
+            newDate: '2026-12-15',
+            markOff: false,
+            reschedule: true,
+          },
+        },
+      ],
+    },
+    todayDec18,
+    undefined,
+    'đổi lịch chiều thứ 7 sang thứ 3 tuần sau'
+  );
+  assert.equal(bareSourceActions[0].type, 'reschedule_session');
+  assert.equal(bareSourceActions[0].args.matchDate, '2026-12-19');
+  assert.equal(bareSourceActions[0].args.newDate, '2026-12-22');
+
+  // 5. Preview disambiguates afternoon session on 2026-12-26 vs morning session on same day & schedules to 2026-12-29
+  const morningDec26: TeachingSession = {
+    id: 'ses_sat_1226_morning',
+    courseId: 'crs_25dh7b',
+    schoolId: 'sch_cd_dn',
+    scheduleType: 'fixed',
+    courseName: 'Lập trình web',
+    classCode: '25ĐH7B',
+    date: '2026-12-26',
+    room: 'A101',
+    shift: 'morning',
+    startPeriod: 1,
+    endPeriod: 4,
+    periodCount: 4,
+    startTime: '07:00',
+    endTime: '10:20',
+    status: 'scheduled',
+    isStandalone: true,
+  };
+  const afternoonDec26: TeachingSession = {
+    ...morningDec26,
+    id: 'ses_sat_1226_afternoon',
+    room: 'B204',
+    shift: 'afternoon',
+    startPeriod: 6,
+    endPeriod: 9,
+    startTime: '12:45',
+    endTime: '16:05',
+  };
+  const preview = computeRescheduleSessionPreview(
+    actions[0].args,
+    SAMPLE_COURSES,
+    [morningDec26, afternoonDec26],
+    todayDec18
+  );
+  assert.equal(preview.target?.id, 'ses_sat_1226_afternoon');
+  assert.equal(preview.target?.date, '2026-12-26');
+  assert.equal(preview.resultingSession?.date, '2026-12-29');
+  assert.equal(preview.error, undefined);
+
+  // 6. Suppress empty red confirmation card when no session exists on 2026-12-26 (even if a session exists on 2026-12-19)
+  const sat1219Only: TeachingSession = {
+    ...afternoonDec26,
+    id: 'ses_sat_1219',
+    date: '2026-12-19',
+  };
+  const missingMsg = findMissingDeleteActionMessage(actions[0], {
+    schools: SAMPLE_SCHOOLS,
+    subjects: SAMPLE_SUBJECTS,
+    courses: SAMPLE_COURSES,
+    sessions: [sat1219Only],
+    availableAcademicYears: ['2026-2027'],
+    todayISO: todayDec18,
+  });
+  assert.ok(missingMsg);
+  assert.match(missingMsg, /Không tìm thấy buổi dạy phù hợp/);
+  assert.match(missingMsg, /26\/12\/2026/);
+});
+
 
 
 

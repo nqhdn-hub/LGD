@@ -313,12 +313,15 @@ export function resolveTargetSession(
     date?: string;
     startPeriod?: number;
     room?: string;
+    sourceShift?: ShiftType;
   },
   todayISO: string
 ): TeachingSession | undefined {
   if (opts.targetId) {
     const byId = sessions.find((s) => s.id === opts.targetId);
-    if (byId) return byId;
+    if (byId && (!opts.date || byId.date === opts.date)) {
+      return byId;
+    }
   }
 
   const codeKey = normalizeTextKey(opts.classCode);
@@ -355,6 +358,9 @@ export function resolveTargetSession(
     }
     if (typeof opts.startPeriod === 'number' && s.startPeriod === opts.startPeriod) {
       score += 40;
+    }
+    if (opts.sourceShift && s.shift === opts.sourceShift) {
+      score += 45;
     }
     if (codeKey) {
       const sCode = normalizeTextKey(s.classCode);
@@ -393,8 +399,8 @@ export function resolveTargetSession(
     }
   }
 
-  // Tier 3: Match without strict date constraint when code/name/room given
-  if (candidates.length === 0 && (codeKey || nameKey || roomKey)) {
+  // Tier 3: Match without strict date constraint only when no explicit date was specified
+  if (candidates.length === 0 && !opts.date && (codeKey || nameKey || roomKey)) {
     candidates = sessions.filter((s) => {
       if (roomKey && !isRoomMatch(s.room)) return false;
       return isCodeOrNameMatch(s);
@@ -922,6 +928,7 @@ export function computeRescheduleSessionPreview(
         courseName: args.courseName,
         classCode: args.classCode,
         date: args.matchDate,
+        sourceShift: args.sourceShift,
       },
       todayISO
     ) ??
@@ -932,6 +939,7 @@ export function computeRescheduleSessionPreview(
         courseName: args.courseName,
         classCode: args.classCode,
         date: args.matchDate,
+        sourceShift: args.sourceShift,
       },
       todayISO
     );
@@ -1608,6 +1616,33 @@ export function findMissingDeleteActionMessage(
         action.args.targetId ||
         'cần xóa';
       return `Không tìm thấy lớp học "${label}" trong danh sách.`;
+    }
+    return null;
+  }
+
+  if (action.type === 'reschedule_session') {
+    const todayISO = state.todayISO ?? getTodayISO();
+    const activeFirst = state.sessions.filter((s) => s.status !== 'off');
+    const lookupPool = activeFirst.length > 0 ? activeFirst : state.sessions;
+    const lookupOpts = {
+      targetId: action.args.targetId,
+      courseName: action.args.courseName,
+      classCode: action.args.classCode,
+      date: action.args.matchDate,
+      sourceShift: action.args.sourceShift,
+    };
+    const target =
+      resolveTargetSession(lookupPool, lookupOpts, todayISO) ??
+      resolveTargetSession(state.sessions, lookupOpts, todayISO);
+    if (!target) {
+      const subjectLabel =
+        action.args.classCode || action.args.courseName
+          ? ` (${action.args.classCode || action.args.courseName})`
+          : '';
+      const dateLabel = action.args.matchDate
+        ? ` ngày ${formatDateVi(action.args.matchDate)}`
+        : '';
+      return `Không tìm thấy buổi dạy phù hợp${subjectLabel}${dateLabel} để dời lịch.`;
     }
     return null;
   }
