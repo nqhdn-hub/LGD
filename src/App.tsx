@@ -205,6 +205,7 @@ export default function App() {
   const latestDataRef = React.useRef<AppData>(data);
   latestDataRef.current = data;
   const lastCloudHashRef = React.useRef<string | null>(null);
+  const pendingLocalPushRef = React.useRef<boolean>(false);
   const migratedUidsRef = React.useRef<Set<string>>(new Set());
   const lastResumeSyncCheckRef = React.useRef<number>(0);
 
@@ -501,6 +502,7 @@ export default function App() {
     const unsubscribe = subscribeUserScheduleDoc(uid, {
       onRemoteData: (remoteData, remoteHash, syncedAt) => {
         if (isLockedRef.current || !hasUnlockedLocalDataRef.current) return;
+        if (pendingLocalPushRef.current) return;
         setSyncError(null);
         setIsSyncing(false);
         setLastSyncedAt(syncedAt);
@@ -618,16 +620,19 @@ export default function App() {
       return;
     }
 
+    pendingLocalPushRef.current = true;
     setIsSyncing(true);
     const timer = window.setTimeout(() => {
-      lastCloudHashRef.current = currentHash;
       pushUserScheduleDoc(uid, data, clientIdRef.current)
         .then(() => {
+          lastCloudHashRef.current = currentHash;
+          pendingLocalPushRef.current = false;
           setSyncError(null);
           setIsSyncing(false);
           setLastSyncedAt(Date.now());
         })
         .catch((err) => {
+          pendingLocalPushRef.current = false;
           setIsSyncing(false);
           const { code, message } = formatFirestoreErrorMessage(err);
           if (code !== 'unavailable') {
@@ -636,7 +641,10 @@ export default function App() {
         });
     }, 350);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      pendingLocalPushRef.current = false;
+      window.clearTimeout(timer);
+    };
   }, [data, authUser?.uid, accessMode]);
 
   const handleGoogleSignIn = useCallback(async () => {

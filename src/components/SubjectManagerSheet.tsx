@@ -167,6 +167,7 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
         defaultPeriods: parsedPeriods,
       });
       if (created) {
+        setSearchQuery('');
         resetForm();
       }
     }
@@ -355,21 +356,20 @@ export const SubjectManagerSheet: React.FC<SubjectManagerSheetProps> = ({
                       <div className="text-[13px] font-semibold text-slate-900 dark:text-[#F4F4F5] leading-snug break-words">
                         {subj.name}
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-[#A1A1AA] tabular-nums">
-                        {subj.code && (
-                          <span className="inline-flex items-center rounded-md bg-blue-100/75 dark:bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-blue-700 dark:text-blue-300">
-                            {subj.code}
-                          </span>
-                        )}
-                        {subj.defaultPeriods && (
-                          <span className="font-medium text-slate-600 dark:text-[#D4D4D8]">
-                            Mặc định {subj.defaultPeriods} tiết
-                          </span>
-                        )}
-                        <span>
-                          {linked.length > 0 ? `${linked.length} lớp học` : 'Chưa có lớp'}
-                        </span>
-                      </div>
+                      {(subj.code || subj.defaultPeriods) && (
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+                          {subj.code && (
+                            <span className="inline-flex items-center rounded-md bg-blue-100/75 dark:bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-blue-700 dark:text-blue-300">
+                              {subj.code}
+                            </span>
+                          )}
+                          {subj.defaultPeriods && (
+                            <span className="font-medium text-slate-600 dark:text-[#D4D4D8]">
+                              Mặc định {subj.defaultPeriods} tiết
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
