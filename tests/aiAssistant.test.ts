@@ -45,6 +45,7 @@ import {
   describeSingleActionPreview,
   detectAutoOffRescheduleCommand,
   detectSessionStatusCommand,
+  detectUpdateSubjectCodeCommand,
   extractNextWeekDestinationWeekday,
   extractWeekdaysFromCommand,
   GEMINI_FALLBACK_MODELS,
@@ -58,6 +59,7 @@ import {
 import { loadAppData, normalizeAppData, saveAppDataAuto } from '../src/utils/storage';
 import { normalizeSearchText } from '../src/utils/string';
 import {
+  applySubjectUpdateInAppData,
   mergeSubjectsWithLocal,
   syncSubjectUpdateAcrossCoursesAndSessions,
   validateDeleteSubject,
@@ -3416,6 +3418,235 @@ test('Case 42: AI Bot off-marking defaults to autoReschedule = true and skips co
     /const commitMarkOffWithMakeup = useCallback[\s\S]*markSessionOffWithReschedule[\s\S]*applyAtomicStateMutation\([\s\S]*,\s*true\s*\)/
   );
 });
+
+// ============================================================================
+// NHÓM 19 — ĐỔI MÃ MÔN HỌC (update_subject): TÁCH TARGET vs NEW CODE & SYNC LỚP
+// ============================================================================
+
+test('Case 43: Có môn s1 { name: "Thiết kế minh họa Illustrator", code: "TKMH" } -> "đổi mã môn TKMH thành TK26" và "đổi mã môn thiết kế minh họa Illustrator thành TK26" -> s1.code === "TK26" + đồng bộ lớp/buổi dạy', async () => {
+  const s1: Subject = {
+    id: 's1',
+    name: 'Thiết kế minh họa Illustrator',
+    code: 'TKMH',
+    defaultPeriods: 45,
+  };
+  const linkedCourse: Course = {
+    id: 'c_illustrator',
+    schoolId: 'sch_cd_dn',
+    subjectId: 's1',
+    name: 'Thiết kế minh họa Illustrator',
+    className: '26ĐH1A',
+    classCode: '26ĐH1A-TKMH',
+    academicYear: '2026-2027',
+    semester: 'hk1',
+    scheduleType: 'fixed',
+    totalPeriods: 45,
+    startDate: '2026-12-14',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    weeklySlots: [],
+  };
+  const linkedSession: TeachingSession = {
+    id: 'ses_illustrator_1',
+    courseId: 'c_illustrator',
+    schoolId: 'sch_cd_dn',
+    scheduleType: 'fixed',
+    courseName: 'Thiết kế minh họa Illustrator',
+    classCode: '26ĐH1A-TKMH',
+    date: '2026-12-21',
+    room: 'P301',
+    shift: 'morning',
+    startPeriod: 1,
+    endPeriod: 3,
+    periodCount: 3,
+    startTime: '07:00',
+    endTime: '09:25',
+    status: 'scheduled',
+  };
+
+  // 1. System prompt explicitly documents separated target lookup vs newCode fields
+  const { systemInstruction } = buildGeminiCommandSystemInstruction({
+    today: '2026-12-18',
+    subjects: [s1],
+  });
+  assert.match(systemInstruction, /oldCode/);
+  assert.match(systemInstruction, /newCode/);
+  assert.match(systemInstruction, /targetSubject/);
+
+  // 2. Deterministic parser handles both code-to-code & name-to-code commands
+  assert.deepEqual(detectUpdateSubjectCodeCommand('đổi mã môn TKMH thành TK26'), {
+    oldCode: 'TKMH',
+    targetSubject: 'TKMH',
+    newCode: 'TK26',
+  });
+  assert.deepEqual(
+    detectUpdateSubjectCodeCommand('đổi mã môn thiết kế minh họa Illustrator thành TK26'),
+    {
+      targetSubject: 'thiết kế minh họa Illustrator',
+      newCode: 'TK26',
+    }
+  );
+  // Must not hijack class code changes ("mã lớp")
+  assert.equal(detectUpdateSubjectCodeCommand('đổi mã lớp 26ĐH1A-TKMH thành 26ĐH1B-TKMH'), null);
+
+  // 3. Normalization succeeds even when Gemini swaps shared `code` / puts code into `name` / misclassifies intent
+  const cmdByCode = 'đổi mã môn TKMH thành TK26';
+  for (const rawPayload of [
+    {
+      intent: 'update_subject',
+      subject: { targetId: 's1', oldCode: 'TKMH', newCode: 'TK26', code: 'TK26' },
+    },
+    {
+      intent: 'update_subject',
+      subject: { code: 'TKMH', newCode: 'TK26' },
+    },
+    {
+      intent: 'update_subject',
+      subject: { targetId: 's1', code: 'TKMH', name: 'TK26' },
+    },
+    {
+      intent: 'update_class',
+      classData: { targetClassCode: 'TKMH', className: 'TK26' },
+    },
+    { intent: 'unknown' },
+  ]) {
+    const actions = normalizeParsedActions(
+      { actions: [rawPayload] },
+      '2026-12-18',
+      undefined,
+      cmdByCode
+    );
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].type, 'update_subject');
+    if (actions[0].type === 'update_subject') {
+      assert.equal(actions[0].args.oldCode, 'TKMH');
+      assert.equal(actions[0].args.newCode, 'TK26');
+      assert.equal(actions[0].args.code, 'TK26');
+      assert.equal(actions[0].args.name, undefined);
+
+      const draft = computeUpdateSubjectDraft(actions[0].args, [s1]);
+      assert.equal(draft.target?.id, 's1');
+      assert.equal(draft.name, 'Thiết kế minh họa Illustrator');
+      assert.equal(draft.code, 'TK26');
+      assert.equal(draft.periods, '45');
+    }
+  }
+
+  // 4. Command by full/partial subject name (including decomposed "hoạ" Unicode)
+  const cmdByName = 'đổi mã môn thiết kế minh hoạ illustrator thành tk26';
+  const nameAction = normalizeParsedActions(
+    {
+      actions: [
+        {
+          intent: 'update_subject',
+          subject: {
+            targetSubject: 'thiết kế minh hoạ illustrator',
+            newCode: 'tk26',
+            name: 'TK26',
+          },
+        },
+      ],
+    },
+    '2026-12-18',
+    undefined,
+    cmdByName
+  )[0];
+  assert.equal(nameAction.type, 'update_subject');
+  if (nameAction.type === 'update_subject') {
+    const draft = computeUpdateSubjectDraft(nameAction.args, [s1]);
+    assert.equal(draft.target?.id, 's1');
+    assert.equal(draft.name, 'Thiết kế minh họa Illustrator');
+    assert.equal(draft.code, 'TK26');
+  }
+
+  // Also partial match: "đổi mã môn thiết kế illustrator thành TK26"
+  const resolvedPartial = resolveTargetSubject([s1], undefined, 'thiết kế illustrator');
+  assert.equal(resolvedPartial?.id, 's1');
+
+  // Preview text displays Mã môn: TKMH → TK26
+  const previewTitle = describeSingleActionPreview({
+    type: 'update_subject',
+    args: {
+      targetId: 's1',
+      subjectId: 's1',
+      targetName: 'Thiết kế minh họa Illustrator',
+      oldCode: 'TKMH',
+      newCode: 'TK26',
+      code: 'TK26',
+    },
+  });
+  assert.match(previewTitle, /Mã môn: TKMH → TK26/);
+
+  // 5. Execute shared updateSubject logic (id priority + fallback by oldCode), verify linked course/session + persistence
+  const initialData: AppData = {
+    version: 1,
+    schools: SAMPLE_SCHOOLS,
+    subjects: [s1],
+    courses: [linkedCourse],
+    sessions: [linkedSession],
+    academicYears: ['2026-2027'],
+  };
+
+  // Both by id/subjectId + newCode and by oldCode + newCode alone
+  const resById = applySubjectUpdateInAppData(initialData, {
+    id: 's1',
+    subjectId: 's1',
+    oldCode: 'TKMH',
+    newCode: 'tk26 ',
+    code: 'tk26 ',
+    name: 'Thiết kế minh họa Illustrator',
+    defaultPeriods: 45,
+  });
+  assert.equal(resById.ok, true);
+  assert.equal(resById.oldCode, 'TKMH');
+  assert.equal(resById.codeChanged, true);
+  assert.equal(resById.syncedClassCount, 1);
+  assert.equal(resById.nextData.subjects[0].id, 's1');
+  assert.equal(resById.nextData.subjects[0].code, 'TK26');
+  assert.equal(resById.nextData.courses[0].classCode, '26ĐH1A-TK26');
+  assert.equal(resById.nextData.sessions[0].classCode, '26ĐH1A-TK26');
+
+  const resByOldCode = applySubjectUpdateInAppData(initialData, {
+    oldCode: 'TKMH',
+    newCode: 'TK26',
+  });
+  assert.equal(resByOldCode.ok, true);
+  assert.equal(resByOldCode.nextData.subjects[0].code, 'TK26');
+  assert.equal(resByOldCode.nextData.courses[0].classCode, '26ĐH1A-TK26');
+
+  // Verify localStorage + Cloud payload persistence
+  const prevLS = (globalThis as { localStorage?: Storage }).localStorage;
+  const memStorage = createMemoryStorage();
+  (globalThis as { localStorage: Storage }).localStorage = memStorage;
+  try {
+    await saveAppDataAuto(resById.nextData, null);
+    const reloaded = loadAppData();
+    assert.equal(reloaded.subjects.find((s) => s.id === 's1')?.code, 'TK26');
+    assert.equal(reloaded.courses[0].classCode, '26ĐH1A-TK26');
+  } finally {
+    if (prevLS) {
+      (globalThis as { localStorage: Storage }).localStorage = prevLS;
+    } else {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    }
+  }
+
+  const cloudPayload = buildCloudSchedulePayload(resById.nextData, 'client_test_update_subj');
+  assert.equal(cloudPayload.subjects.find((s) => s.id === 's1')?.code, 'TK26');
+  assert.equal(cloudPayload.courses[0].classCode, '26ĐH1A-TK26');
+
+  // 6. Verify confirmation UI card & App handler wiring
+  const aiSheetSrc = readRepoFile('src/components/AiAssistantSheet.tsx');
+  assert.match(aiSheetSrc, /Cập nhật · Môn học/);
+  assert.match(aiSheetSrc, /Mã môn:\s*\{updateSubjectPreview\.target\.code \|\| 'Chưa có'\}\s*→/);
+  assert.match(aiSheetSrc, /subjectId:\s*target\.id[\s\S]*newCode:\s*cleanCode/);
+
+  const appSrc = readRepoFile('src/App.tsx');
+  assert.match(
+    appSrc,
+    /const handleUpdateSubject = useCallback[\s\S]*applySubjectUpdateInAppData\(latestDataRef\.current, updated\)[\s\S]*persistLocalAndCloudImmediate\(nextData, nextHash\)/
+  );
+});
+
 
 
 

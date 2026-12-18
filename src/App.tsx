@@ -147,6 +147,7 @@ import type {
   AiSettingsSection,
 } from './types/ai';
 import {
+  applySubjectUpdateInAppData,
   composeClassCode,
   doesCourseMatchSubjectForSync,
   formatSubjectCode,
@@ -155,6 +156,7 @@ import {
   resolveBaseClassNameForSubjectUpdate,
   syncSubjectUpdateAcrossCoursesAndSessions,
   validateDeleteSubject,
+  type SubjectUpdateInput,
 } from './utils/subjects';
 import {
   findSessionsByDateAndShift,
@@ -1593,61 +1595,18 @@ export default function App() {
   );
 
   const handleUpdateSubject = useCallback(
-    (updated: Subject): boolean => {
+    (updated: SubjectUpdateInput): boolean => {
       if (isReadOnlyViewer) return false;
-      const cleanName = formatSubjectName(updated.name);
-      const cleanCode = formatSubjectCode(updated.code ?? '');
-      const key = normalizeSubjectKey(cleanName);
-      if (!cleanName || !key) return false;
-
-      const currentSubjects = latestDataRef.current.subjects ?? [];
-      const duplicate = currentSubjects.find(
-        (s) => s.id !== updated.id && normalizeSubjectKey(s.name) === key
-      );
-      if (duplicate) {
-        notify(`Môn học "${duplicate.name}" đã tồn tại trong danh mục.`);
+      const result = applySubjectUpdateInAppData(latestDataRef.current, updated);
+      if (!result.ok || !result.updatedSubject) {
+        if (result.error) {
+          notify(result.error);
+        }
         return false;
       }
 
-      const prevSubject = currentSubjects.find((s) => s.id === updated.id);
-      const oldCode = formatSubjectCode(prevSubject?.code);
-      const oldName = prevSubject?.name;
-      const codeChanged = oldCode !== cleanCode;
-
-      const rawPeriods = Number(updated.defaultPeriods);
-      if (!Number.isFinite(rawPeriods) || rawPeriods < 1 || rawPeriods > 500) {
-        notify('Số tiết môn học phải từ 1 đến 500.');
-        return false;
-      }
-      const cleanPeriods = Math.round(rawPeriods);
-
-      const cleanSubject: Subject = {
-        ...updated,
-        name: cleanName,
-        ...(cleanCode ? { code: cleanCode } : { code: undefined }),
-        defaultPeriods: cleanPeriods,
-        updatedAt: new Date().toISOString(),
-      };
-
-      const applySubjectUpdate = (prev: AppData): { next: AppData; syncedClassCount: number } => {
-        const synced = syncSubjectUpdateAcrossCoursesAndSessions(
-          prev,
-          cleanSubject,
-          oldCode,
-          oldName
-        );
-        return {
-          syncedClassCount: synced.syncedClassCount,
-          next: {
-            ...prev,
-            subjects: synced.subjects,
-            courses: synced.courses,
-            sessions: synced.sessions,
-          },
-        };
-      };
-
-      const { next: nextData, syncedClassCount } = applySubjectUpdate(latestDataRef.current);
+      const cleanSubject = result.updatedSubject;
+      const nextData = result.nextData;
       const nextHash = computeAppDataHash(nextData);
 
       pendingDeletedSubjectIdsRef.current.delete(cleanSubject.id);
@@ -1657,12 +1616,12 @@ export default function App() {
       latestDataRef.current = nextData;
       lastKnownLocalHashRef.current = nextHash;
 
-      setData((prev) => applySubjectUpdate(prev).next);
+      setData((prev) => applySubjectUpdateInAppData(prev, updated).nextData);
       void persistLocalAndCloudImmediate(nextData, nextHash);
 
-      if (codeChanged) {
-        if (syncedClassCount > 0) {
-          notify(`Đã cập nhật mã môn và đồng bộ ${syncedClassCount} lớp học.`);
+      if (result.codeChanged) {
+        if (result.syncedClassCount > 0) {
+          notify(`Đã cập nhật mã môn và đồng bộ ${result.syncedClassCount} lớp học.`);
         } else {
           notify('Đã cập nhật mã môn. Chưa tìm thấy lớp nào thuộc môn này để đồng bộ.');
         }

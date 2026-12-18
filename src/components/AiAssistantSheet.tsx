@@ -73,6 +73,7 @@ import {
   formatSubjectCode,
   formatSubjectName,
   normalizeSubjectKey,
+  type SubjectUpdateInput,
 } from '../utils/subjects';
 import { normalizeSearchText } from '../utils/string';
 import {
@@ -185,7 +186,7 @@ interface AiAssistantSheetProps {
     code?: string;
     defaultPeriods: number;
   }) => Subject | null;
-  onUpdateSubject: (updated: Subject) => boolean;
+  onUpdateSubject: (updated: SubjectUpdateInput) => boolean;
   onDeleteSubject: (subjectId: string) => boolean | void;
   onCreateCourse: (course: Course) => boolean;
   onUpdateCourseMeta: (updatedCourse: Course) => void;
@@ -602,10 +603,17 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
       subjects,
       pendingAction.args.targetId,
       pendingAction.args.targetName,
-      pendingAction.args.name
+      pendingAction.args.name,
+      {
+        subjectId: pendingAction.args.subjectId,
+        targetSubject: pendingAction.args.targetSubject,
+        subjectName: pendingAction.args.subjectName,
+        oldCode: pendingAction.args.oldCode,
+        targetCode: pendingAction.args.targetCode,
+      }
     );
     const linkedClassesCount = target
-      ? courses.filter((c) => c.subjectId === target.id).length
+      ? findCoursesLinkedToSubject(target, courses).length
       : 0;
     return { target, linkedClassesCount, args: pendingAction.args };
   }, [pendingAction, subjects, courses]);
@@ -1392,19 +1400,22 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
         return;
       }
       const target = updateSubjectPreview.target;
-      const updatedSubject: Subject = {
+      const updatedSubjectPayload: SubjectUpdateInput = {
         ...target,
+        id: target.id,
+        subjectId: target.id,
+        oldCode: target.code,
         name: cleanName,
-        ...(cleanCode ? { code: cleanCode } : { code: undefined }),
+        ...(cleanCode ? { newCode: cleanCode, code: cleanCode } : { newCode: '', code: undefined }),
         defaultPeriods: Math.round(parsedPeriods),
       };
       if (!cleanCode) {
-        delete updatedSubject.code;
+        delete updatedSubjectPayload.code;
       }
-      const ok = onUpdateSubject(updatedSubject);
+      const ok = onUpdateSubject(updatedSubjectPayload);
       if (!ok) return;
       advanceActionQueue(
-        `Đã cập nhật môn "${updatedSubject.name}"${updatedSubject.code ? ` [${updatedSubject.code}]` : ''} (${updatedSubject.defaultPeriods} tiết).`
+        `Đã cập nhật môn "${cleanName}"${cleanCode ? ` [${cleanCode}]` : ''} (${Math.round(parsedPeriods)} tiết).`
       );
       return;
     }
@@ -2686,11 +2697,15 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                   <div className="flex items-start gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/90 dark:bg-rose-950/35 px-2.5 py-2 text-[11px] text-rose-700 dark:text-rose-200">
                     <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                     <span>
-                      Không tìm thấy môn học &ldquo;{updateSubjectPreview.args.targetName || updateSubjectPreview.args.name || updateSubjectPreview.args.targetId || 'cần sửa'}&rdquo; trong danh mục.
+                      Không tìm thấy môn học &ldquo;{updateSubjectPreview.args.targetName || updateSubjectPreview.args.subjectName || updateSubjectPreview.args.targetSubject || updateSubjectPreview.args.oldCode || updateSubjectPreview.args.name || updateSubjectPreview.args.targetId || 'cần sửa'}&rdquo; trong danh mục.
                     </span>
                   </div>
                 ) : (
                   <div className="space-y-2 rounded-xl border border-white/80 dark:border-white/10 bg-white/90 dark:bg-[#2C2C2E]/90 p-2.5">
+                    <div className="rounded-lg bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100">
+                      Mã môn: {updateSubjectPreview.target.code || 'Chưa có'} →{' '}
+                      {formatSubjectCode(draftSubjCode).trim().toUpperCase() || 'Chưa có'}
+                    </div>
                     <DiffRow
                       label="Tên môn"
                       before={updateSubjectPreview.target.name}

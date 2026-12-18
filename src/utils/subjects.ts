@@ -3,11 +3,11 @@ import type { AppData, Course, Subject } from '../types/schedule';
 export const DEFAULT_SUBJECT_PERIODS = 45;
 
 export function formatSubjectName(raw: string | undefined): string {
-  return (raw ?? '').trim().replace(/\s+/g, ' ');
+  return (raw ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
 }
 
 export function normalizeSubjectKey(raw: string | undefined): string {
-  return formatSubjectName(raw).toLowerCase();
+  return formatSubjectName(raw).toLocaleLowerCase('vi');
 }
 
 export function formatSubjectCode(raw: string | undefined): string {
@@ -222,17 +222,27 @@ export function syncSubjectUpdateAcrossCoursesAndSessions(
       c.subjectId === cleanSubject.id &&
       c.name === cleanSubject.name &&
       c.className === nextClassName &&
-      c.classCode === nextClassCode
+      c.classCode === nextClassCode &&
+      (!('subjectCode' in c) ||
+        formatSubjectCode((c as Course & { subjectCode?: string }).subjectCode) === cleanCode)
     ) {
       return c;
     }
-    return {
+    const updatedCourse: Course & { subjectCode?: string } = {
       ...c,
       subjectId: cleanSubject.id,
       name: cleanSubject.name,
       ...(nextClassName ? { className: nextClassName } : {}),
       classCode: nextClassCode,
     };
+    if ('subjectCode' in c) {
+      if (cleanCode) {
+        updatedCourse.subjectCode = cleanCode;
+      } else {
+        delete updatedCourse.subjectCode;
+      }
+    }
+    return updatedCourse;
   });
 
   const nextSessions =
@@ -257,6 +267,154 @@ export function syncSubjectUpdateAcrossCoursesAndSessions(
     courses: nextCourses,
     sessions: nextSessions,
     syncedClassCount: syncedCount,
+  };
+}
+
+export type SubjectUpdateInput = Partial<Subject> & {
+  id?: string;
+  subjectId?: string;
+  oldCode?: string;
+  targetCode?: string;
+  newCode?: string;
+  subjectCode?: string;
+  subjectName?: string;
+  targetName?: string;
+};
+
+export interface ApplySubjectUpdateResult {
+  ok: boolean;
+  error?: string;
+  duplicateName?: string;
+  updatedSubject?: Subject;
+  oldCode: string;
+  codeChanged: boolean;
+  syncedClassCount: number;
+  nextData: AppData;
+}
+
+/**
+ * Shared pure core helper for updateSubject (used by App.tsx & tests):
+ * 1. Resolves target subject by id/subjectId (priority), then oldCode/targetCode, then subjectName/name.
+ * 2. Updates subject code (newCode ?? code ?? subjectCode) trimmed & uppercased.
+ * 3. Propagates new code/name across all linked courses & sessions.
+ */
+export function applySubjectUpdateInAppData(
+  prev: AppData,
+  input: SubjectUpdateInput
+): ApplySubjectUpdateResult {
+  const currentSubjects = prev.subjects ?? [];
+  const candidateId = (input.subjectId ?? input.id ?? '').trim();
+  const candidateOldCode = formatSubjectCode(input.oldCode ?? input.targetCode);
+  const candidateLookupName = normalizeSubjectKey(
+    input.targetName ?? input.subjectName ?? input.name
+  );
+
+  const prevSubject =
+    (candidateId ? currentSubjects.find((s) => s.id === candidateId) : undefined) ??
+    (candidateOldCode
+      ? currentSubjects.find((s) => formatSubjectCode(s.code) === candidateOldCode)
+      : undefined) ??
+    (candidateLookupName
+      ? currentSubjects.find((s) => normalizeSubjectKey(s.name) === candidateLookupName)
+      : undefined);
+
+  if (!prevSubject) {
+    return {
+      ok: false,
+      error: 'Không tìm thấy môn học cần cập nhật trong danh mục.',
+      oldCode: candidateOldCode,
+      codeChanged: false,
+      syncedClassCount: 0,
+      nextData: prev,
+    };
+  }
+
+  const cleanName = formatSubjectName(input.name) || prevSubject.name;
+  const key = normalizeSubjectKey(cleanName);
+  if (!cleanName || !key) {
+    return {
+      ok: false,
+      error: 'Tên môn học không được để trống.',
+      oldCode: formatSubjectCode(prevSubject.code),
+      codeChanged: false,
+      syncedClassCount: 0,
+      nextData: prev,
+    };
+  }
+
+  const duplicate = currentSubjects.find(
+    (s) => s.id !== prevSubject.id && normalizeSubjectKey(s.name) === key
+  );
+  if (duplicate) {
+    return {
+      ok: false,
+      duplicateName: duplicate.name,
+      error: `Môn học "${duplicate.name}" đã tồn tại trong danh mục.`,
+      oldCode: formatSubjectCode(prevSubject.code),
+      codeChanged: false,
+      syncedClassCount: 0,
+      nextData: prev,
+    };
+  }
+
+  const hasExplicitNewCodeField =
+    input.newCode !== undefined ||
+    input.code !== undefined ||
+    input.subjectCode !== undefined;
+  const rawNextCode = input.newCode ?? input.code ?? input.subjectCode;
+  const cleanCode = hasExplicitNewCodeField
+    ? formatSubjectCode(rawNextCode)
+    : formatSubjectCode(prevSubject.code);
+
+  const oldCode = formatSubjectCode(prevSubject.code);
+  const oldName = prevSubject.name;
+  const codeChanged = oldCode !== cleanCode;
+
+  const rawPeriods = Number(input.defaultPeriods ?? prevSubject.defaultPeriods);
+  if (!Number.isFinite(rawPeriods) || rawPeriods < 1 || rawPeriods > 500) {
+    return {
+      ok: false,
+      error: 'Số tiết môn học phải từ 1 đến 500.',
+      oldCode,
+      codeChanged: false,
+      syncedClassCount: 0,
+      nextData: prev,
+    };
+  }
+  const cleanPeriods = Math.round(rawPeriods);
+
+  const cleanSubject: Subject = {
+    ...prevSubject,
+    ...(input.createdAt ? { createdAt: input.createdAt } : {}),
+    id: prevSubject.id,
+    name: cleanName,
+    ...(cleanCode ? { code: cleanCode } : {}),
+    defaultPeriods: cleanPeriods,
+    updatedAt: input.updatedAt || new Date().toISOString(),
+  };
+  if (!cleanCode) {
+    delete cleanSubject.code;
+  }
+
+  const synced = syncSubjectUpdateAcrossCoursesAndSessions(
+    prev,
+    cleanSubject,
+    oldCode,
+    oldName
+  );
+
+  return {
+    ok: true,
+    updatedSubject: cleanSubject,
+    oldCode,
+    codeChanged,
+    syncedClassCount: synced.syncedClassCount,
+    nextData: {
+      ...prev,
+      subjects: synced.subjects,
+      courses: synced.courses,
+      sessions: synced.sessions,
+    },
   };
 }
 

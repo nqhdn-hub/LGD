@@ -43,9 +43,16 @@ export interface AiAddSubjectArgs {
 
 export interface AiUpdateSubjectArgs {
   targetId?: string;
+  subjectId?: string;
+  targetSubject?: string;
   targetName?: string;
+  subjectName?: string;
+  oldCode?: string;
+  targetCode?: string;
   name?: string;
   code?: string;
+  newCode?: string;
+  newSubjectCode?: string;
   subjectCode?: string;
   maMon?: string;
   defaultPeriods?: number;

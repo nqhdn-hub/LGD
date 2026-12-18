@@ -771,6 +771,56 @@ export function detectAutoOffRescheduleCommand(
   };
 }
 
+export function detectUpdateSubjectCodeCommand(rawCommand?: string): {
+  targetSubject?: string;
+  oldCode?: string;
+  newCode: string;
+} | null {
+  const raw = cleanStr(rawCommand).normalize('NFC');
+  if (!raw) return null;
+
+  // Guard: do not match class code commands like "đổi mã lớp ..."
+  const ascii = normalizeAsciiCommand(raw);
+  if (!/\bma\s+mon\b/.test(ascii) || /\bma\s+lop\b/.test(ascii)) {
+    return null;
+  }
+
+  // Pattern 1: "đổi/sửa/cập nhật mã môn <tên môn hoặc mã cũ> thành/sang/là <mã mới>"
+  const renamePattern =
+    /(?:đổi|sửa|thay\s+đổi|cập\s+nhật|chuyển|đặt\s+lại|doi|sua|thay\s+doi|cap\s+nhat|chuyen|dat\s+lai)\s+(?:mã\s+môn(?:\s+học)?|ma\s+mon(?:\s+hoc)?)\s+(?:(?:của|cua)\s+)?(?:(?:môn(?:\s+học)?|mon(?:\s+hoc)?)\s+)?(.+?)\s+(?:thành|sang|là|thanh|la|->)\s+([0-9A-Za-zÀ-Ỹà-ỹĐđ._-]{1,24})(?:[.!?\s]*$|\s+(?:nhé|nhe|giúp|giup|với|voi|đi|di)\b)/i;
+  const renameMatch = renamePattern.exec(raw);
+  if (renameMatch) {
+    const rawTarget = cleanStr(renameMatch[1]);
+    const newCode = normalizeSubjectCode(renameMatch[2]);
+    if (rawTarget && newCode) {
+      const isSingleCompactToken = !/\s/.test(rawTarget) && rawTarget.length <= 24;
+      const oldCode = isSingleCompactToken ? normalizeSubjectCode(rawTarget) : undefined;
+      return {
+        targetSubject: rawTarget,
+        ...(oldCode ? { oldCode } : {}),
+        newCode,
+      };
+    }
+  }
+
+  // Pattern 2: "thêm/đặt/gán mã môn <mã mới> cho môn <tên môn>"
+  const assignPattern =
+    /(?:thêm|đặt|gán|cấp|tạo|sửa|đổi|them|dat|gan|cap|tao|sua|doi)\s+(?:mã\s+môn(?:\s+học)?|ma\s+mon(?:\s+hoc)?)\s+([0-9A-Za-zÀ-Ỹà-ỹĐđ._-]{1,24})\s+(?:cho|của|cho\s+môn|của\s+môn|cua|cua\s+mon)\s+(?:(?:môn(?:\s+học)?|mon(?:\s+hoc)?)\s+)?(.+?)(?:[.!?\s]*$)/i;
+  const assignMatch = assignPattern.exec(raw);
+  if (assignMatch) {
+    const newCode = normalizeSubjectCode(assignMatch[1]);
+    const rawTarget = cleanStr(assignMatch[2]).replace(/[.!?]+$/, '').trim();
+    if (rawTarget && newCode) {
+      return {
+        targetSubject: rawTarget,
+        newCode,
+      };
+    }
+  }
+
+  return null;
+}
+
 export function normalizeSingleActionItem(
   item: Record<string, unknown>,
   todayIso: string,
@@ -1092,35 +1142,82 @@ export function normalizeSingleActionItem(
     return { type: 'add_subject', args: normalized };
   }
 
-  if (intent === 'update_subject') {
+  if (
+    intent === 'update_subject' ||
+    (detectUpdateSubjectCodeCommand(rawCommand) &&
+      (intent === 'update_class' ||
+        intent === 'unknown' ||
+        intent === 'navigate_tab' ||
+        !intent))
+  ) {
     const rawArgs =
       item.subject && typeof item.subject === 'object'
         ? (item.subject as Record<string, unknown>)
         : item.data && typeof item.data === 'object'
         ? (item.data as Record<string, unknown>)
         : item;
-    const targetId = cleanStr(rawArgs.targetId ?? rawArgs.id ?? item.targetId ?? item.id);
-    const targetName = cleanStr(
-      rawArgs.targetName ??
-        rawArgs.oldName ??
-        rawArgs.subjectName ??
-        item.targetName ??
-        item.oldName ??
-        item.subjectName
+    const detectedSubjectCodeCmd = detectUpdateSubjectCodeCommand(rawCommand);
+
+    const targetId = cleanStr(
+      rawArgs.targetId ??
+        rawArgs.subjectId ??
+        rawArgs.id ??
+        item.targetId ??
+        item.subjectId ??
+        item.id
     );
-    const name = cleanStr(rawArgs.name ?? rawArgs.newName ?? item.name ?? item.newName);
-    const code = normalizeSubjectCode(
+    const oldCode = normalizeSubjectCode(
+      rawArgs.oldCode ??
+        rawArgs.targetCode ??
+        item.oldCode ??
+        item.targetCode ??
+        detectedSubjectCodeCmd?.oldCode
+    );
+    const targetSubject = cleanStr(
+      rawArgs.targetSubject ?? item.targetSubject ?? detectedSubjectCodeCmd?.targetSubject
+    );
+    const subjectName = cleanStr(rawArgs.subjectName ?? item.subjectName);
+    const aiTargetName = cleanStr(
+      rawArgs.targetName ?? rawArgs.oldName ?? item.targetName ?? item.oldName
+    );
+    const rawNewCode = normalizeSubjectCode(
+      rawArgs.newCode ??
+        rawArgs.newSubjectCode ??
+        item.newCode ??
+        item.newSubjectCode ??
+        detectedSubjectCodeCmd?.newCode
+    );
+    const rawSharedCode = normalizeSubjectCode(
       rawArgs.code ??
         rawArgs.subjectCode ??
         rawArgs.maMon ??
-        rawArgs.newCode ??
-        rawArgs.newSubjectCode ??
         item.code ??
         item.subjectCode ??
-        item.maMon ??
-        item.newCode ??
-        item.newSubjectCode
+        item.maMon
     );
+    // Prioritize explicit newCode; ignore shared `code` if it merely repeats `oldCode`
+    const code =
+      rawNewCode ||
+      (rawSharedCode && (!oldCode || rawSharedCode !== oldCode) ? rawSharedCode : undefined);
+
+    const effectiveTargetName =
+      (aiTargetName && normalizeSubjectCode(aiTargetName) !== code ? aiTargetName : '') ||
+      subjectName ||
+      targetSubject ||
+      oldCode ||
+      aiTargetName;
+
+    const rawAiNewName = cleanStr(rawArgs.name ?? rawArgs.newName ?? item.name ?? item.newName);
+    const rawAiNameCode = normalizeSubjectCode(rawAiNewName);
+    // Prevent AI accidentally putting `oldCode` or `newCode` into `name` during a code-change command
+    const name =
+      rawAiNewName &&
+      ((code && rawAiNameCode === code) ||
+        (oldCode && rawAiNameCode === oldCode) ||
+        (detectedSubjectCodeCmd && !rawArgs.newName && !item.newName))
+        ? ''
+        : rawAiNewName;
+
     const rawPeriods =
       rawArgs.totalPeriods ??
       rawArgs.defaultPeriods ??
@@ -1136,12 +1233,25 @@ export function normalizeSingleActionItem(
       Number.isFinite(numericPeriods) && numericPeriods > 0
         ? clampInt(numericPeriods, 1, 500)
         : undefined;
-    if (!targetId && !targetName && !name && !code && defaultPeriods === undefined) return null;
+    if (
+      !targetId &&
+      !effectiveTargetName &&
+      !oldCode &&
+      !targetSubject &&
+      !name &&
+      !code &&
+      defaultPeriods === undefined
+    ) {
+      return null;
+    }
     const normalized: AiUpdateSubjectArgs = {
-      ...(targetId ? { targetId } : {}),
-      ...(targetName ? { targetName } : {}),
+      ...(targetId ? { targetId, subjectId: targetId } : {}),
+      ...(targetSubject ? { targetSubject } : {}),
+      ...(effectiveTargetName ? { targetName: effectiveTargetName } : {}),
+      ...(subjectName ? { subjectName } : {}),
+      ...(oldCode ? { oldCode } : {}),
       ...(name ? { name } : {}),
-      ...(code ? { code } : {}),
+      ...(code ? { code, newCode: code } : {}),
       ...(defaultPeriods !== undefined ? { defaultPeriods, totalPeriods: defaultPeriods } : {}),
     };
     return { type: 'update_subject', args: normalized };
@@ -2079,20 +2189,29 @@ const ACTION_ITEM_SCHEMA = {
       type: 'OBJECT',
       nullable: true,
       description:
-        'Dùng cho add_subject / update_subject / delete_subject. Với add_subject BẮT BUỘC điền đủ 3 trường: name, code (viết hoa), totalPeriods. Với update_subject, điền targetId (khớp từ danh sách ngữ cảnh) + targetName, và CHỈ cập nhật các trường người dùng yêu cầu (ví dụ thêm/sửa mã môn -> điền code viết hoa như "TKMH", giữ nguyên name và totalPeriods cũ nếu người dùng không đổi).',
+        'Dùng cho add_subject / update_subject / delete_subject. Với add_subject BẮT BUỘC điền đủ 3 trường: name, code (viết hoa), totalPeriods. Với update_subject, TÁCH RIÊNG phần tìm môn cũ (targetId/subjectId/targetSubject/oldCode/targetName) và mã mới (newCode/code). TUYỆT ĐỐI KHÔNG dùng chung `code` để chứa mã cũ.',
       properties: {
         targetId: { type: 'STRING', nullable: true, description: 'ID môn học cũ cần sửa/xóa (khớp từ ngữ cảnh).' },
+        subjectId: { type: 'STRING', nullable: true, description: 'Alias của targetId: ID môn học cần sửa.' },
+        targetSubject: { type: 'STRING', nullable: true, description: 'Tên hoặc mã môn cũ dùng để tìm môn cần sửa (vd "TKMH" hoặc "Thiết kế minh họa Illustrator").' },
+        oldCode: { type: 'STRING', nullable: true, description: 'Mã môn CŨ dùng để tìm môn cần đổi mã (vd "TKMH"). Không ghi mã mới vào đây.' },
         targetName: { type: 'STRING', nullable: true, description: 'Tên môn cũ cần sửa/xóa.' },
+        subjectName: { type: 'STRING', nullable: true, description: 'Tên môn cũ dùng để tìm môn cần sửa.' },
         name: {
           type: 'STRING',
           nullable: true,
-          description: 'Tên môn học mới hoặc cần thêm (bắt buộc với add_subject; với update_subject chỉ điền nếu đổi tên hoặc giữ nguyên tên cũ).',
+          description: 'Tên môn học MỚI (chỉ điền với add_subject hoặc khi đổi tên môn; KHÔNG điền mã môn vào trường này).',
+        },
+        newCode: {
+          type: 'STRING',
+          nullable: true,
+          description: 'Với update_subject: Mã môn MỚI viết hoa dùng để ghi đè mã cũ (vd "TK26"). Tuyệt đối không ghi oldCode vào đây.',
         },
         code: {
           type: 'STRING',
           nullable: true,
           description:
-            'Mã môn học viết hoa, ví dụ "LTW", "CSDL", "TKMH". Bắt buộc với add_subject (giữ đúng mã nếu người dùng nêu, hoặc tự gợi ý viết tắt in hoa). Với update_subject, khi người dùng nói "thêm mã môn TKMH...", "đặt mã môn...", "sửa mã môn...", BẮT BUỘC trả về code đúng mã viết hoa (vd "TKMH").',
+            'Mã môn học MỚI viết hoa, ví dụ "LTW", "CSDL", "TK26". Bắt buộc với add_subject; với update_subject luôn điền mã MỚI (không chứa mã cũ).',
         },
         totalPeriods: {
           type: 'INTEGER',
@@ -2325,7 +2444,7 @@ export function buildGeminiCommandSystemInstruction(
     '### 1. Nhóm CRUD dữ liệu (khớp `targetId` từ danh sách ngữ cảnh bên dưới khi sửa/xóa!):',
     '- **Năm học (Tab 4 Quản lý năm học)**: `add_school_year` (`schoolYear.year`), `update_school_year` (`schoolYear.targetYear`, `schoolYear.year`), `delete_school_year` (`schoolYear.year`). QUY TẮC BẮT BUỘC: Khi người dùng dùng động từ tạo/thêm như `"tạo năm học 2029 2030"`, `"thêm năm học 2029-2030"`, `"mở năm học mới 2029/2030"`, BẮT BUỘC trả về `intent: "add_school_year"` với `schoolYear: { year: "2029-2030" }` (chuẩn hóa dấu cách hoặc `/` về `"YYYY-YYYY"`). TUYỆT ĐỐI KHÔNG trả về `navigate_tab` sang Tab 3 Thống kê.',
     '- **Trường dạy**: `add_school` (name, shortName?, address?), `update_school` (targetId/targetName, name?, shortName?, address?), `delete_school` (targetId/targetName). Không yêu cầu môn học/lớp học khi thêm/sửa/xóa trường.',
-    '- **Môn học**: `add_subject` (BẮT BUỘC điền đủ 3 trường trong `subject`: `name` [tên môn học], `code` [mã môn học viết hoa, ví dụ "LTW", "CSDL" — nếu người dùng nói rõ mã như "mã LTW" phải giữ đúng `"LTW"`, nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn], và `totalPeriods` [số tiết, mặc định 45 nếu không nêu]), `update_subject` (targetId/targetName, name?, code?, totalPeriods? — VÍ DỤ: khi người dùng nói "thêm mã môn TKMH cho môn thiết kế illustrator", "đặt mã môn...", "sửa mã môn...", BẮT BUỘC trả về action `update_subject` với `targetId` khớp môn đó trong ngữ cảnh, `targetName`, và `code: "TKMH"` viết hoa; giữ nguyên `name` và `totalPeriods` cũ nếu người dùng không đổi, tuyệt đối không trả `totalPeriods: 0`), `delete_subject` (targetId/targetName).',
+    '- **Môn học**: `add_subject` (BẮT BUỘC điền đủ 3 trường trong `subject`: `name` [tên môn học], `code` [mã môn học viết hoa, ví dụ "LTW", "CSDL" — nếu người dùng nói rõ mã như "mã LTW" phải giữ đúng `"LTW"`, nếu người dùng không nêu mã thì tự gợi ý mã viết tắt in hoa từ tên môn], và `totalPeriods` [số tiết, mặc định 45 nếu không nêu]), `update_subject`: TÁCH BIỆT HOÀN TOÀN 2 nhóm trường: (1) Nhóm tìm môn cũ (`targetId` / `subjectId` khớp từ danh sách ngữ cảnh, `targetSubject` / `targetName` / `subjectName` là tên môn cũ, `oldCode` là mã môn cũ nếu có), (2) Nhóm giá trị mới (`newCode` và `code` chứa MÃ MỚI viết hoa, `name` chỉ điền nếu người dùng thực sự muốn ĐỔI TÊN môn, `totalPeriods` chỉ điền nếu đổi số tiết — TUYỆT ĐỐI KHÔNG dùng chung `code` để vừa chứa mã cũ vừa chứa mã mới, KHÔNG ghi `oldCode` vào `code`/`newCode`, KHÔNG ghi mã mới vào `name`). VÍ DỤ: `"đổi mã môn TKMH thành TK26"` → `subject: { targetId: "...", oldCode: "TKMH", newCode: "TK26", code: "TK26" }`; `"đổi mã môn thiết kế minh họa Illustrator thành TK26"` → `subject: { targetId: "...", targetSubject: "Thiết kế minh họa Illustrator", subjectName: "Thiết kế minh họa Illustrator", newCode: "TK26", code: "TK26" }`; `"thêm mã môn TKMH cho môn thiết kế illustrator"` → `subject: { targetId: "...", targetSubject: "thiết kế illustrator", newCode: "TKMH", code: "TKMH" }`, `delete_subject` (targetId/targetName).',
     '- **Lớp học**: `add_class` (subjectName, subjectCode?, className, schoolName?, scheduleType?, totalPeriods?, startDate?, dayOfWeek?, weekdays?, schedules?, shift?, startPeriod?, endPeriod?, room? — QUY TẮC BẮT BUỘC: (1) Nếu câu lệnh có nhiều thứ học trong tuần hoặc dùng viết tắt `"t2"`, `"t3"`, `"t4"`, `"t5"`, `"t6"`, `"t7"`, `"cn"` (ví dụ `"vào sáng t4 t6"`, `"t2, t4, t6"`, `"thứ 3 và thứ 5"`), BẮT BUỘC bóc tách ĐẦY ĐỦ tất cả các thứ vào `weekdays` và `schedules` với quy ước `1=Thứ 2(t2), 2=Thứ 3(t3), 3=Thứ 4(t4), 4=Thứ 5(t5), 5=Thứ 6(t6), 6=Thứ 7(t7), 0=Chủ nhật(cn)`, tuyệt đối không bỏ sót khi có 2–3 thứ! VD `"tạo lớp 26ĐH học môn xử lý âm thanh học vào sáng t4 t6 từ ngày 15/2"` -> `weekdays: [3, 5]`, `schedules: [{ dayOfWeek: 3, shift: "morning" }, { dayOfWeek: 5, shift: "morning" }]`, `shift: "morning"`; (2) Nếu `startDate` người dùng chỉ ghi `"DD/MM"` không có năm như `"từ ngày 15/2"` mà ngày đó trong năm hiện tại đã qua so với ngày hôm nay, BẮT BUỘC cộng sang năm sau, VD hôm nay `' + todayIso + '` + `"15/2"` -> `startDate: "' + (Number(todayIso.slice(0, 4)) + 1) + '-02-15"`, tuyệt đối không trả về ngày hôm nay), `update_class` (targetId/targetClassCode/targetClassName và các trường cần sửa như room, className, totalPeriods, schedule...), `delete_class` (targetId/targetClassCode/targetClassName).',
     '- **Cập nhật trạng thái buổi dạy (`mark_session_status`)**: QUY TẮC BẮT BUỘC: Khi câu lệnh chứa các từ khóa `"đánh dấu ... đã dạy"`, `"chuyển ... sang đã dạy"`, `"báo đã dạy"`, `"đã hoàn thành"`, `"chưa dạy"` (và KHÔNG có từ `"dời"`, `"đổi sang ngày"`, `"chuyển sang ngày"`, `"dạy bù"`), BẮT BUỘC phân loại là `intent: "mark_session_status"`, TUYỆT ĐỐI KHÔNG gọi `reschedule_session`. Trả về `session: { targetId?, courseName?, classCode?, date: "YYYY-MM-DD", shift: "morning"|"afternoon"|"evening", status: "taught"|"untaught" }`. Ví dụ với hôm nay `' +
       todayIso +
@@ -2389,8 +2508,15 @@ export function describeSingleActionPreview(action: AiParsedAction): string {
       return `Xóa năm học ${action.args.year}`;
     case 'add_subject':
       return `Thêm môn "${action.args.name}"${action.args.code ? ` [${action.args.code}]` : ''} (${action.args.totalPeriods ?? action.args.defaultPeriods} tiết)`;
-    case 'update_subject':
-      return `Cập nhật môn "${action.args.targetName || action.args.name || ''}"${action.args.code ? ` [${action.args.code}]` : ''}`;
+    case 'update_subject': {
+      const nextCode = action.args.newCode || action.args.code;
+      const codeDiff = nextCode
+        ? action.args.oldCode && action.args.oldCode !== nextCode
+          ? ` [Mã môn: ${action.args.oldCode} → ${nextCode}]`
+          : ` [${nextCode}]`
+        : '';
+      return `Cập nhật môn "${action.args.targetName || action.args.subjectName || action.args.targetSubject || action.args.oldCode || action.args.name || ''}"${codeDiff}`;
+    }
     case 'delete_subject':
       return `Xóa môn "${action.args.targetName}"`;
     case 'add_class':

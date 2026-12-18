@@ -235,30 +235,78 @@ export function resolveTargetSubject(
   subjects: Subject[],
   targetId?: string,
   targetName?: string,
-  fallbackName?: string
+  fallbackName?: string,
+  extraLookup?: {
+    subjectId?: string;
+    targetSubject?: string;
+    subjectName?: string;
+    oldCode?: string;
+    targetCode?: string;
+  }
 ): Subject | undefined {
-  if (targetId) {
-    const byId = subjects.find((s) => s.id === targetId);
+  const effectiveId = (targetId ?? '').trim() || (extraLookup?.subjectId ?? '').trim();
+  if (effectiveId) {
+    const byId = subjects.find((s) => s.id === effectiveId);
     if (byId) return byId;
   }
-  const lookup = (targetName ?? '').trim() || (fallbackName ?? '').trim();
-  const key = normalizeSubjectKey(lookup);
-  const asciiKey = normalizeSearchText(lookup);
-  const code = formatSubjectCode(lookup);
-  if (!key && !asciiKey && !code) return undefined;
-  return (
-    subjects.find((s) => key && normalizeSubjectKey(s.name) === key) ||
-    subjects.find((s) => code && formatSubjectCode(s.code) === code) ||
-    subjects.find((s) => asciiKey && normalizeSearchText(s.name) === asciiKey) ||
-    subjects.find((s) => {
-      const sKey = normalizeSubjectKey(s.name);
-      const sAscii = normalizeSearchText(s.name);
-      return Boolean(
-        (key && sKey && (sKey.includes(key) || key.includes(sKey))) ||
-          (asciiKey && sAscii && (sAscii.includes(asciiKey) || asciiKey.includes(sAscii)))
-      );
-    })
+
+  const explicitOldCode = formatSubjectCode(extraLookup?.oldCode || extraLookup?.targetCode);
+  if (explicitOldCode) {
+    const byOldCode = subjects.find((s) => formatSubjectCode(s.code) === explicitOldCode);
+    if (byOldCode) return byOldCode;
+  }
+
+  const lookupCandidates = Array.from(
+    new Set(
+      [
+        extraLookup?.targetSubject,
+        targetName,
+        extraLookup?.subjectName,
+        fallbackName,
+      ]
+        .map((v) => (v ?? '').trim())
+        .filter(Boolean)
+    )
   );
+  if (lookupCandidates.length === 0) return undefined;
+
+  const fillerTokens = new Set(['mon', 'hoc', 'cua', 'cho']);
+  const toSignificantTokens = (ascii: string): string[] =>
+    ascii
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0 && !fillerTokens.has(t));
+
+  for (const lookup of lookupCandidates) {
+    const key = normalizeSubjectKey(lookup);
+    const asciiKey = normalizeSearchText(lookup);
+    const code = formatSubjectCode(lookup);
+    const matched =
+      subjects.find((s) => key && normalizeSubjectKey(s.name) === key) ||
+      subjects.find((s) => code && formatSubjectCode(s.code) === code) ||
+      subjects.find((s) => asciiKey && normalizeSearchText(s.name) === asciiKey) ||
+      subjects.find((s) => {
+        const sKey = normalizeSubjectKey(s.name);
+        const sAscii = normalizeSearchText(s.name);
+        return Boolean(
+          (key && sKey && (sKey.includes(key) || key.includes(sKey))) ||
+            (asciiKey && sAscii && (sAscii.includes(asciiKey) || asciiKey.includes(sAscii)))
+        );
+      }) ||
+      subjects.find((s) => {
+        const sAscii = normalizeSearchText(s.name);
+        if (!sAscii || !asciiKey) return false;
+        const qTokens = toSignificantTokens(asciiKey);
+        const sTokens = toSignificantTokens(sAscii);
+        if (qTokens.length >= 2 && qTokens.every((t) => sTokens.includes(t))) {
+          return true;
+        }
+        return sTokens.length >= 2 && sTokens.every((t) => qTokens.includes(t));
+      });
+    if (matched) return matched;
+  }
+
+  return undefined;
 }
 
 export function resolveTargetCourse(
@@ -540,30 +588,46 @@ export function computeUpdateSubjectDraft(
     subjects,
     payload.targetId,
     payload.targetName,
-    payload.name
+    payload.name,
+    {
+      subjectId: payload.subjectId,
+      targetSubject: payload.targetSubject,
+      subjectName: payload.subjectName,
+      oldCode: payload.oldCode,
+      targetCode: payload.targetCode,
+    }
   );
+  const cleanNonEmpty = (val: unknown): string | undefined =>
+    typeof val === 'string' && val.trim() ? val.trim() : undefined;
+
+  const aiNewCodeRaw =
+    cleanNonEmpty(payload.newCode) ?? cleanNonEmpty(payload.newSubjectCode);
   const aiCodeRaw =
-    (typeof payload.code === 'string' && payload.code.trim() ? payload.code : undefined) ??
-    (typeof payload.subjectCode === 'string' && payload.subjectCode.trim()
-      ? payload.subjectCode
-      : undefined) ??
-    (typeof payload.maMon === 'string' && payload.maMon.trim() ? payload.maMon : undefined);
+    aiNewCodeRaw ??
+    cleanNonEmpty(payload.code) ??
+    cleanNonEmpty(payload.subjectCode) ??
+    cleanNonEmpty(payload.maMon);
   const initialCode = formatSubjectCode((aiCodeRaw ?? target?.code ?? '').toString())
     .trim()
     .toUpperCase();
-  const rawAiName =
-    typeof payload.name === 'string' && payload.name.trim()
-      ? formatSubjectName(payload.name)
-      : '';
+
+  const rawAiName = cleanNonEmpty(payload.name) ? formatSubjectName(payload.name) : '';
   const targetCodeNorm = formatSubjectCode(target?.code);
-  const aiName =
-    rawAiName &&
-    target &&
-    targetCodeNorm &&
-    formatSubjectCode(rawAiName) === targetCodeNorm &&
-    formatSubjectCode(target.name) !== targetCodeNorm
-      ? ''
-      : rawAiName;
+  const oldCodeNorm = formatSubjectCode(payload.oldCode ?? payload.targetCode);
+  const rawAiNameAsCode = formatSubjectCode(rawAiName);
+  const isRawAiNameActuallyCode =
+    Boolean(rawAiNameAsCode) &&
+    ((Boolean(targetCodeNorm) &&
+      rawAiNameAsCode === targetCodeNorm &&
+      formatSubjectCode(target?.name) !== targetCodeNorm) ||
+      (Boolean(oldCodeNorm) &&
+        rawAiNameAsCode === oldCodeNorm &&
+        formatSubjectCode(target?.name) !== oldCodeNorm) ||
+      (Boolean(initialCode) &&
+        rawAiNameAsCode === initialCode &&
+        formatSubjectCode(target?.name) !== initialCode));
+  const aiName = isRawAiNameActuallyCode ? '' : rawAiName;
+
   const rawAiPeriods = payload.totalPeriods ?? payload.defaultPeriods;
   const validAiPeriods =
     typeof rawAiPeriods === 'number' &&
