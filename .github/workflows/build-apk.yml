@@ -124,7 +124,7 @@ jobs:
                   const oauthClients = Array.isArray(matchedClient.oauth_client) ? matchedClient.oauth_client : [];
                   const androidClients = oauthClients.filter((o) => Number(o?.client_type) === 1);
                   const webClients = oauthClients.filter((o) => Number(o?.client_type) === 3);
-                  console.log(`google-services.json validation -> package_name=com.lgdhung.app, client_type_1(Android)=${androidClients.length}, client_type_3(Web)=${webClients.length}`);
+                  console.log(`Confirmed android/app/google-services.json -> package_name=com.lgdhung.app, has_oauth_client=${oauthClients.length > 0} (total=${oauthClients.length}, client_type_1_Android=${androidClients.length}, client_type_3_Web=${webClients.length})`);
                   if (oauthClients.length === 0) {
                     console.warn("::warning::google-services.json oauth_client array is EMPTY! Add SHA-1 in Firebase Console and re-download google-services.json.");
                   }
@@ -294,20 +294,35 @@ jobs:
               }
             }
 
-            const possiblePaths = [
+            const findValuesXml = (dir) => {
+              if (!fs.existsSync(dir)) return [];
+              const results = [];
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                  results.push(...findValuesXml(full));
+                } else if (entry.isFile() && entry.name === "values.xml" && /google/i.test(full)) {
+                  results.push(full);
+                }
+              }
+              return results;
+            };
+
+            const preferredPaths = [
               "android/app/build/generated/res/processDebugGoogleServices/values/values.xml",
               "android/app/build/generated/res/google-services/debug/values/values.xml",
             ];
-            const valuesPath = possiblePaths.find((p) => fs.existsSync(p));
+            const discoveredPaths = findValuesXml("android/app/build/generated/res");
+            const valuesPath = preferredPaths.find((p) => fs.existsSync(p)) || discoveredPaths[0];
             if (valuesPath) {
               const xml = fs.readFileSync(valuesPath, "utf8");
               const hasDefaultWebClientId = /name="default_web_client_id"[^>]*>[^<]+</.test(xml) && !xml.includes("WILL_BE_OVERRIDDEN");
-              console.log(`Generated ${path.basename(valuesPath)} has default_web_client_id: ${hasDefaultWebClientId}`);
+              console.log(`Confirmed Google Services generated values.xml: ${valuesPath} (has default_web_client_id: ${hasDefaultWebClientId})`);
               if (!hasDefaultWebClientId) {
                 console.warn("::warning::default_web_client_id was NOT generated in values.xml! Check oauth_client client_type: 3 in google-services.json.");
               }
             } else {
-              console.warn("::warning::Google Services generated values.xml not found (google-services plugin may not have run).");
+              console.warn("::warning::Google Services generated values.xml not found under android/app/build/generated/res (ensure GOOGLE_SERVICES_JSON is set).");
             }
           '
 
