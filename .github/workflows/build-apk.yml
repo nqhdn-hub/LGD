@@ -104,11 +104,11 @@ jobs:
               JSON.parse(resolvedJson);
               fs.mkdirSync(path.dirname(googleServicesPath), { recursive: true });
               fs.writeFileSync(googleServicesPath, resolvedJson + "\n", "utf8");
-              console.log("Loaded android/app/google-services.json from GOOGLE_SERVICES_JSON.");
+              console.log("GOOGLE_SERVICES_JSON secret detected -> wrote android/app/google-services.json (content hidden).");
             } else if (fs.existsSync(googleServicesPath)) {
-              console.log("Using existing android/app/google-services.json from repository.");
+              console.log("GOOGLE_SERVICES_JSON secret is empty; using existing android/app/google-services.json from repository.");
             } else {
-              console.log("GOOGLE_SERVICES_JSON not set; falling back to firebase_config.xml.");
+              console.warn("::warning::GOOGLE_SERVICES_JSON secret is EMPTY and android/app/google-services.json does not exist. Native Google Sign-In will fail with error 10 (DEVELOPER_ERROR).");
             }
 
             if (fs.existsSync(googleServicesPath)) {
@@ -119,14 +119,20 @@ jobs:
                   (c) => c?.client_info?.android_client_info?.package_name === "com.lgdhung.app"
                 );
                 if (!matchedClient) {
-                  console.warn("::warning::google-services.json does not contain package_name com.lgdhung.app");
+                  console.warn("::warning::google-services.json does NOT contain package_name com.lgdhung.app. Native Google Sign-In will fail.");
                 } else {
                   const oauthClients = Array.isArray(matchedClient.oauth_client) ? matchedClient.oauth_client : [];
-                  const hasWebClient = oauthClients.some((o) => Number(o?.client_type) === 3);
-                  const hasAndroidClient = oauthClients.some((o) => Number(o?.client_type) === 1);
-                  console.log(`google-services.json check -> package_name=com.lgdhung.app, client_type_1(Android)=${hasAndroidClient}, client_type_3(Web)=${hasWebClient}`);
-                  if (!hasWebClient) {
-                    console.warn("::warning::google-services.json is missing oauth_client with client_type: 3 (Web Client ID). Re-download google-services.json after adding SHA-1 in Firebase Console.");
+                  const androidClients = oauthClients.filter((o) => Number(o?.client_type) === 1);
+                  const webClients = oauthClients.filter((o) => Number(o?.client_type) === 3);
+                  console.log(`google-services.json validation -> package_name=com.lgdhung.app, client_type_1(Android)=${androidClients.length}, client_type_3(Web)=${webClients.length}`);
+                  if (oauthClients.length === 0) {
+                    console.warn("::warning::google-services.json oauth_client array is EMPTY! Add SHA-1 in Firebase Console and re-download google-services.json.");
+                  }
+                  if (androidClients.length === 0) {
+                    console.warn("::warning::google-services.json is missing oauth_client client_type: 1 (Android client with SHA-1).");
+                  }
+                  if (webClients.length === 0) {
+                    console.warn("::warning::google-services.json is missing oauth_client client_type: 3 (Web client ID / default_web_client_id). Enable Google Sign-In provider in Firebase Auth and re-download google-services.json.");
                   }
                 }
               } catch (e) {
@@ -245,10 +251,65 @@ jobs:
           cd android
           ./gradlew assembleDebug
 
-      - name: Print APK SHA-1
+      - name: Print APK Signatures
         run: |
-          echo "=== FIXED DEBUG APK SHA-1 ==="
-          keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep SHA1
+          echo "=== APK SIGNATURES ==="
+          keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep -E "SHA1|SHA256"
+
+      - name: Verify Google Services Resource & SHA-1 Match
+        if: success()
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+            const path = require("path");
+
+            const certOut = execSync(
+              "keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk",
+              { encoding: "utf8" }
+            );
+            const sha1Match = certOut.match(/SHA1:\s*([0-9A-Fa-f:]+)/);
+            const apkSha1 = sha1Match ? sha1Match[1].replace(/:/g, "").toLowerCase() : "";
+            console.log("APK SHA1 (normalized):", apkSha1 || "NOT_FOUND");
+
+            const gsPath = "android/app/google-services.json";
+            if (!fs.existsSync(gsPath)) {
+              console.warn("::warning::android/app/google-services.json is missing; com.google.gms.google-services plugin did not run.");
+            } else {
+              const gs = JSON.parse(fs.readFileSync(gsPath, "utf8"));
+              const client = (gs.client || []).find(
+                (c) => c?.client_info?.android_client_info?.package_name === "com.lgdhung.app"
+              );
+              const hashes = (client?.oauth_client || [])
+                .filter((o) => Number(o?.client_type) === 1)
+                .map((o) => String(o?.android_info?.certificate_hash || "").replace(/:/g, "").toLowerCase())
+                .filter(Boolean);
+              if (apkSha1 && hashes.length > 0) {
+                console.log("SHA-1 matches google-services.json:", hashes.includes(apkSha1));
+                if (!hashes.includes(apkSha1)) {
+                  console.warn("::warning::APK SHA-1 does NOT match any certificate_hash in google-services.json! Add this APK SHA-1 to Firebase Console and update GOOGLE_SERVICES_JSON.");
+                }
+              } else {
+                console.warn("::warning::No Android client_type 1 certificate_hash found in google-services.json.");
+              }
+            }
+
+            const possiblePaths = [
+              "android/app/build/generated/res/processDebugGoogleServices/values/values.xml",
+              "android/app/build/generated/res/google-services/debug/values/values.xml",
+            ];
+            const valuesPath = possiblePaths.find((p) => fs.existsSync(p));
+            if (valuesPath) {
+              const xml = fs.readFileSync(valuesPath, "utf8");
+              const hasDefaultWebClientId = /name="default_web_client_id"[^>]*>[^<]+</.test(xml) && !xml.includes("WILL_BE_OVERRIDDEN");
+              console.log(`Generated ${path.basename(valuesPath)} has default_web_client_id: ${hasDefaultWebClientId}`);
+              if (!hasDefaultWebClientId) {
+                console.warn("::warning::default_web_client_id was NOT generated in values.xml! Check oauth_client client_type: 3 in google-services.json.");
+              }
+            } else {
+              console.warn("::warning::Google Services generated values.xml not found (google-services plugin may not have run).");
+            }
+          '
 
       - name: Print Debug Keystore SHA-1 Fingerprint
         if: success()
