@@ -58,7 +58,7 @@ export default async function handler(
   const bearerKey = authHeader.toLowerCase().startsWith('bearer ')
     ? authHeader.slice(7).trim()
     : '';
-  const apiKey = (headerKey || bearerKey).trim();
+  const apiKey = (headerKey || bearerKey || process.env.GEMINI_API_KEY || '').trim();
 
   if (!apiKey) {
     sendJson(res, 400, {

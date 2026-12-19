@@ -1794,7 +1794,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             )}
 
             {syncError && (
-              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-xs text-amber-800 dark:text-amber-200 leading-snug">
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-xs text-amber-800 dark:text-amber-200 leading-snug break-words select-text">
                 {syncError}
               </div>
             )}

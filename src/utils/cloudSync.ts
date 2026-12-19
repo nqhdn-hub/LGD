@@ -137,15 +137,49 @@ export function formatFirestoreErrorMessage(err: unknown): {
   };
 }
 
+export function extractAuthErrorDetails(err: unknown): {
+  code: string;
+  message: string;
+} {
+  if (typeof err === 'string') {
+    return { code: '', message: err.trim() };
+  }
+  if (typeof err === 'object' && err !== null) {
+    const obj = err as Record<string, unknown>;
+    const rawCode = obj.code ?? obj.errorCode ?? obj.status;
+    const code =
+      rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== ''
+        ? String(rawCode).trim()
+        : '';
+    const rawMsg =
+      obj.message ?? obj.errorMessage ?? obj.localizedDescription ?? obj.reason;
+    const message =
+      typeof rawMsg === 'string' && rawMsg.trim() !== '' ? rawMsg.trim() : '';
+    if (!code && !message) {
+      try {
+        const serialized = JSON.stringify(err);
+        if (serialized && serialized !== '{}') {
+          return { code: '', message: serialized };
+        }
+      } catch {
+        // Ignore unserializable error objects
+      }
+    }
+    return { code, message };
+  }
+  return { code: '', message: err ? String(err).trim() : '' };
+}
+
 export function formatAuthErrorMessage(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code ?? '')
-      : '';
-  const rawMessage =
-    typeof err === 'object' && err !== null && 'message' in err
-      ? String((err as { message?: unknown }).message ?? '')
-      : '';
+  const { code, message: rawMessage } = extractAuthErrorDetails(err);
+  const techDetail =
+    code && rawMessage
+      ? `[${code}] - ${rawMessage}`
+      : code
+      ? `[${code}]`
+      : rawMessage
+      ? rawMessage
+      : 'Không có mã lỗi chi tiết';
 
   const inIframe = (() => {
     try {
@@ -160,36 +194,38 @@ export function formatAuthErrorMessage(err: unknown): string {
     code === 'auth/cancelled-popup-request'
   ) {
     return inIframe
-      ? 'Khung xem trước hoặc trình duyệt đang chặn popup đăng nhập Google. Vui lòng mở ứng dụng ở tab mới hoặc chế độ PWA.'
-      : 'Trình duyệt đang chặn cửa sổ đăng nhập Google. Vui lòng cho phép popup và thử lại.';
+      ? `Khung xem trước hoặc trình duyệt đang chặn popup đăng nhập Google: ${techDetail}. Vui lòng mở ứng dụng ở tab mới hoặc chế độ PWA.`
+      : `Trình duyệt đang chặn cửa sổ đăng nhập Google: ${techDetail}. Vui lòng cho phép popup và thử lại.`;
   }
   if (
     code === 'auth/popup-closed-by-user' ||
+    code === '12501' ||
     rawMessage.includes('12501') ||
     /cancel/i.test(rawMessage)
   ) {
-    return 'Bạn đã hủy đăng nhập Google.';
+    return `Bạn đã hủy đăng nhập Google: ${techDetail}`;
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'Tên miền hiện tại chưa được cấp phép trong Firebase Authentication (Authorized domains).';
+    return `Tên miền hiện tại chưa được cấp phép trong Firebase Authentication (Authorized domains): ${techDetail}`;
   }
   if (code === 'auth/operation-not-allowed') {
-    return 'Chưa bật phương thức đăng nhập Google trong Firebase Console.';
+    return `Chưa bật phương thức đăng nhập Google trong Firebase Console: ${techDetail}`;
   }
   if (code === 'auth/network-request-failed' || rawMessage.includes('NETWORK_ERROR')) {
-    return 'Không có kết nối mạng. Vui lòng kiểm tra Internet rồi thử lại.';
+    return `Không có kết nối mạng khi đăng nhập Google: ${techDetail}`;
   }
   if (
+    code === '10' ||
     rawMessage.includes('ApiException: 10') ||
     rawMessage.includes('DEVELOPER_ERROR') ||
     rawMessage.includes('WILL_BE_OVERRIDDEN')
   ) {
-    return 'Thiếu cấu hình Android Google Sign-In (SHA-1 fingerprint hoặc google-services.json trong Firebase Console).';
+    return `Thiếu hoặc sai cấu hình Android Google Sign-In (SHA-1 fingerprint hoặc google-services.json): ${techDetail}`;
   }
   if (inIframe) {
-    return 'Môi trường xem trước (iframe) có thể chặn popup đăng nhập Google. Hãy mở ứng dụng ở tab mới để đăng nhập.';
+    return `Không thể đăng nhập Google trong khung xem trước (iframe): ${techDetail}. Hãy mở ứng dụng ở tab mới nếu trình duyệt chặn popup.`;
   }
-  return 'Không thể đăng nhập Google lúc này. Vui lòng thử lại.';
+  return `Không thể đăng nhập Google: ${techDetail}`;
 }
 
 export function subscribeAuthState(
@@ -204,7 +240,7 @@ export function subscribeAuthState(
 
 export async function signInWithGooglePopup(): Promise<
   | { ok: true; user: User }
-  | { ok: false; message: string }
+  | { ok: false; message: string; errorCode?: string; errorMessage?: string }
 > {
   if (!isFirebaseConfigured || !auth || !googleProvider) {
     return {
@@ -214,25 +250,75 @@ export async function signInWithGooglePopup(): Promise<
   }
   try {
     if (Capacitor.isNativePlatform()) {
-      const nativeResult = await FirebaseAuthentication.signInWithGoogle();
-      const idToken = nativeResult.credential?.idToken;
-      if (!idToken) {
+      let nativeResult;
+      try {
+        nativeResult = await FirebaseAuthentication.signInWithGoogle();
+      } catch (nativeErr) {
+        console.error(
+          '[GoogleSignIn][Native][FirebaseAuthentication.signInWithGoogle] Error:',
+          nativeErr
+        );
+        const details = extractAuthErrorDetails(nativeErr);
         return {
           ok: false,
-          message: 'Không nhận được Google ID Token từ đăng nhập Native trên thiết bị.',
+          message: formatAuthErrorMessage(nativeErr),
+          ...(details.code ? { errorCode: details.code } : {}),
+          ...(details.message ? { errorMessage: details.message } : {}),
         };
       }
-      const credential = GoogleAuthProvider.credential(idToken);
-      const result = await signInWithCredential(auth, credential);
-      return { ok: true, user: result.user };
+
+      const idToken = nativeResult.credential?.idToken;
+      if (!idToken) {
+        console.error(
+          '[GoogleSignIn][Native][FirebaseAuthentication.signInWithGoogle] Missing idToken in nativeResult:',
+          nativeResult
+        );
+        return {
+          ok: false,
+          errorCode: 'NO_ID_TOKEN',
+          errorMessage: 'FirebaseAuthentication.signInWithGoogle() không trả về credential.idToken',
+          message:
+            'Không thể đăng nhập Google: [NO_ID_TOKEN] - Không nhận được Google ID Token từ FirebaseAuthentication trên thiết bị.',
+        };
+      }
+
+      try {
+        const credential = GoogleAuthProvider.credential(idToken);
+        const result = await signInWithCredential(auth, credential);
+        return { ok: true, user: result.user };
+      } catch (credErr) {
+        console.error('[GoogleSignIn][Native][signInWithCredential] Error:', credErr);
+        const details = extractAuthErrorDetails(credErr);
+        return {
+          ok: false,
+          message: formatAuthErrorMessage(credErr),
+          ...(details.code ? { errorCode: details.code } : {}),
+          ...(details.message ? { errorMessage: details.message } : {}),
+        };
+      }
     }
 
-    const result = await signInWithPopup(auth, googleProvider);
-    return { ok: true, user: result.user };
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      return { ok: true, user: result.user };
+    } catch (popupErr) {
+      console.error('[GoogleSignIn][Web][signInWithPopup] Error:', popupErr);
+      const details = extractAuthErrorDetails(popupErr);
+      return {
+        ok: false,
+        message: formatAuthErrorMessage(popupErr),
+        ...(details.code ? { errorCode: details.code } : {}),
+        ...(details.message ? { errorMessage: details.message } : {}),
+      };
+    }
   } catch (err) {
+    console.error('[GoogleSignIn] Unexpected error:', err);
+    const details = extractAuthErrorDetails(err);
     return {
       ok: false,
       message: formatAuthErrorMessage(err),
+      ...(details.code ? { errorCode: details.code } : {}),
+      ...(details.message ? { errorMessage: details.message } : {}),
     };
   }
 }

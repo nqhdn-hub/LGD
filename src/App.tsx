@@ -106,6 +106,7 @@ import {
   addSharedViewer,
   computeAppDataHash,
   fetchOwnerScheduleReadOnly,
+  formatAuthErrorMessage,
   formatFirestoreErrorMessage,
   listSharedViewers,
   mergeRemoteAppData,
@@ -1030,8 +1031,14 @@ export default function App() {
         const label = result.user.displayName || result.user.email || 'Google';
         notify(`Đã đăng nhập Google (${label}).`);
       } else {
-        notify(result.message);
+        setSyncError(result.message);
+        notify(result.message, 6000);
       }
+    } catch (err) {
+      console.error('[GoogleSignIn][UI] Unhandled error:', err);
+      const errMsg = formatAuthErrorMessage(err);
+      setSyncError(errMsg);
+      notify(errMsg, 6000);
     } finally {
       setAuthBusy(false);
       window.setTimeout(() => {
@@ -4145,7 +4152,7 @@ export default function App() {
         <div
           key={toast.key}
           role="status"
-          className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 max-w-[calc(100vw-2rem)] sm:whitespace-nowrap text-center rounded-2xl border border-white/20 dark:border-white/15 bg-slate-900/88 dark:bg-[#F4F4F5]/92 backdrop-blur-xl px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg animate-fade-in"
+          className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 max-w-[calc(100vw-2rem)] sm:max-w-lg break-words text-center rounded-2xl border border-white/20 dark:border-white/15 bg-slate-900/88 dark:bg-[#F4F4F5]/92 backdrop-blur-xl px-4 py-2.5 text-xs font-medium text-white dark:text-[#1C1C1E] shadow-lg animate-fade-in"
         >
           {toast.message}
         </div>
