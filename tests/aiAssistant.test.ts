@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { AppData, Course, School, Subject, TeachingSession } from '../src/types/schedule';
 import {
+  getCurrentSemester,
   parseAcademicYearInput,
   validateDeleteAcademicYear,
 } from '../src/utils/academic';
@@ -39,6 +40,7 @@ import {
 import {
   generateSessions,
   markSessionOffWithReschedule,
+  restoreOffSession,
 } from '../src/utils/scheduleEngine';
 import {
   buildGeminiCommandSystemInstruction,
@@ -56,7 +58,16 @@ import {
   resolveSourceClauseInfo,
   splitRescheduleClauses,
 } from '../src/utils/geminiCommand';
-import { loadAppData, normalizeAppData, saveAppDataAuto } from '../src/utils/storage';
+import {
+  clearSessionCourseFilters,
+  loadAppData,
+  loadPersistedUIState,
+  loadSessionCourseFilters,
+  normalizeAppData,
+  saveAppDataAuto,
+  savePersistedUIState,
+  saveSessionCourseFilters,
+} from '../src/utils/storage';
 import { normalizeSearchText } from '../src/utils/string';
 import {
   applySubjectUpdateInAppData,
@@ -3647,13 +3658,185 @@ test('Case 43: Có môn s1 { name: "Thiết kế minh họa Illustrator", code: 
   );
 });
 
+test('Tab 2 default semester helper & session-scoped filter persistence', () => {
+  // Month 8..12 & month 1 -> hk1
+  assert.equal(getCurrentSemester(new Date(2026, 7, 15)), 'hk1'); // Aug
+  assert.equal(getCurrentSemester(new Date(2026, 11, 19)), 'hk1'); // Dec
+  assert.equal(getCurrentSemester(new Date(2027, 0, 10)), 'hk1'); // Jan
 
+  // Month 2..6 -> hk2
+  assert.equal(getCurrentSemester(new Date(2027, 1, 1)), 'hk2'); // Feb
+  assert.equal(getCurrentSemester(new Date(2027, 4, 20)), 'hk2'); // May
+  assert.equal(getCurrentSemester(new Date(2027, 5, 30)), 'hk2'); // Jun
 
+  // Month 7 -> summer
+  assert.equal(getCurrentSemester(new Date(2027, 6, 15)), 'summer'); // Jul
 
+  // isCurrent flag overrides month inference
+  assert.equal(
+    getCurrentSemester(new Date(2026, 11, 19), [
+      { semester: 'hk1', isCurrent: false },
+      { semester: 'hk2', isCurrent: true },
+    ]),
+    'hk2'
+  );
 
+  // Session storage keeps manual changes within session, while localStorage doesn't override cold launch
+  const prevLS = (globalThis as { localStorage?: Storage }).localStorage;
+  const prevSS = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+  const memLS = createMemoryStorage();
+  const memSS = createMemoryStorage();
+  (globalThis as { localStorage: Storage }).localStorage = memLS;
+  (globalThis as { sessionStorage: Storage }).sessionStorage = memSS;
+  try {
+    savePersistedUIState({
+      activeTab: 'courses',
+      calendarMode: 'week',
+      weekStart: '2026-12-14',
+      monthKey: '2026-12',
+      selectedDate: '2026-12-19',
+      selectedCourseId: null,
+      courseYearFilter: 'all',
+      courseSemesterFilter: 'all',
+      statYear: '2026-2027',
+      statSemester: 'hk1',
+    });
 
+    const loadedUI = loadPersistedUIState();
+    assert.equal(loadedUI.statSemester, 'hk1');
+    assert.equal(loadedUI.courseYearFilter, undefined);
+    assert.equal(loadedUI.courseSemesterFilter, undefined);
 
+    saveSessionCourseFilters({
+      courseYearFilter: '2026-2027',
+      courseSemesterFilter: 'all',
+    });
+    assert.deepEqual(loadSessionCourseFilters(), {
+      courseYearFilter: '2026-2027',
+      courseSemesterFilter: 'all',
+    });
 
+    clearSessionCourseFilters();
+    assert.deepEqual(loadSessionCourseFilters(), {});
+  } finally {
+    if (prevLS) (globalThis as { localStorage: Storage }).localStorage = prevLS;
+    else delete (globalThis as { localStorage?: Storage }).localStorage;
+    if (prevSS) (globalThis as { sessionStorage: Storage }).sessionStorage = prevSS;
+    else delete (globalThis as { sessionStorage?: Storage }).sessionStorage;
+  }
 
+  const coursesTabSrc = readRepoFile('src/components/CoursesTab.tsx');
+  assert.match(coursesTabSrc, /Tất cả học kỳ/);
+  assert.match(coursesTabSrc, /onSemesterFilterChange\('all'\)/);
+});
 
+test('Off-makeup pending flow: mark off without makeup date, then schedule makeup later', () => {
+  const course: Course = {
+    id: 'c_pending_test',
+    schoolId: 'sch_1',
+    scheduleType: 'fixed',
+    name: 'Lập trình Web',
+    classCode: '26ĐH1A-LPW',
+    academicYear: '2026-2027',
+    semester: 'hk1',
+    startDate: '2026-12-21',
+    totalPeriods: 10,
+    weeklySlots: [
+      {
+        id: 'sl_1',
+        dayOfWeek: 1,
+        room: 'A101',
+        shift: 'morning',
+        startPeriod: 1,
+        endPeriod: 5,
+        startTime: '07:30',
+        endTime: '11:00',
+        periodCount: 5,
+      },
+    ],
+    createdAt: '2026-12-01T00:00:00.000Z',
+  };
+
+  const initialSessions = generateSessions(course, course.startDate, course.totalPeriods, course.weeklySlots);
+  assert.equal(initialSessions.length, 2);
+
+  // 1. Mark session 1 off WITHOUT makeup date -> makeupStatus: 'pending', no new session added
+  const pendingRes = markSessionOffWithReschedule({
+    courses: [course],
+    sessions: initialSessions,
+    sessionId: initialSessions[0].id,
+    mode: 'off_pending',
+    checkConflicts: false,
+  });
+  assert.equal(pendingRes.ok, true);
+  assert.equal(pendingRes.action, 'off_pending');
+  assert.equal(pendingRes.sessions.length, 2);
+  const offPending = pendingRes.sessions.find((s) => s.id === initialSessions[0].id)!;
+  assert.equal(offPending.status, 'off');
+  assert.equal(offPending.makeupStatus, 'pending');
+  assert.equal(offPending.makeupSessionId, undefined);
+  assert.equal(offPending.makeupDate, undefined);
+  assert.equal(offPending.cumulativePeriods, undefined);
+  const remainingActive = pendingRes.sessions.find((s) => s.id === initialSessions[1].id)!;
+  assert.equal(remainingActive.sessionNumber, 1);
+  assert.equal(remainingActive.cumulativePeriods, 5);
+
+  // 2. Schedule makeup later ("Xếp bù") on that pending off session -> status transitions 'pending' -> 'manual' with makeupDate
+  const makeupRes = markSessionOffWithReschedule({
+    courses: [course],
+    sessions: pendingRes.sessions,
+    sessionId: offPending.id,
+    mode: 'off_and_makeup',
+    customMakeup: {
+      date: '2027-01-05',
+      room: 'B202',
+      shift: 'afternoon',
+      startPeriod: 6,
+      endPeriod: 10,
+      periodCount: 5,
+      startTime: '13:00',
+      endTime: '16:30',
+    },
+    checkConflicts: true,
+  });
+  assert.equal(makeupRes.ok, true);
+  assert.equal(makeupRes.action, 'off_and_makeup');
+  assert.equal(makeupRes.sessions.length, 3);
+  assert.ok(makeupRes.resultingSession);
+  assert.equal(makeupRes.resultingSession.date, '2027-01-05');
+  assert.equal(makeupRes.resultingSession.isMakeup, true);
+  assert.equal(makeupRes.resultingSession.makeupForSessionId, offPending.id);
+
+  const updatedOff = makeupRes.sessions.find((s) => s.id === offPending.id)!;
+  assert.equal(updatedOff.status, 'off');
+  assert.equal(updatedOff.makeupStatus, 'manual');
+  assert.equal(updatedOff.makeupDate, '2027-01-05');
+  assert.equal(updatedOff.makeupSessionId, makeupRes.resultingSession.id);
+
+  // 3. Restoring the off session removes the linked un-taught makeup session and clears makeup flags
+  const restored = restoreOffSession(course, makeupRes.sessions, offPending.id);
+  assert.equal(restored.length, 2);
+  const restoredTarget = restored.find((s) => s.id === offPending.id)!;
+  assert.equal(restoredTarget.status, 'scheduled');
+  assert.equal(restoredTarget.makeupStatus, undefined);
+  assert.equal(restoredTarget.makeupSessionId, undefined);
+  assert.equal(restoredTarget.makeupDate, undefined);
+
+  // 4. Verify UI components contain required pending-makeup labels and buttons
+  const offSheetSrc = readRepoFile('src/components/OffMakeupSheet.tsx');
+  assert.match(offSheetSrc, /Chưa xếp lịch bù \(cập nhật sau\)/);
+  assert.match(offSheetSrc, /Để trống/);
+
+  const sessionCardSrc = readRepoFile('src/components/SessionCard.tsx');
+  assert.match(sessionCardSrc, /Chờ xếp bù/);
+  assert.match(sessionCardSrc, /Xếp bù/);
+
+  const sessionTableSrc = readRepoFile('src/components/SessionTable.tsx');
+  assert.match(sessionTableSrc, /Chờ xếp bù/);
+  assert.match(sessionTableSrc, /Xếp bù/);
+
+  const editSheetSrc = readRepoFile('src/components/EditSessionSheet.tsx');
+  assert.match(editSheetSrc, /Chờ xếp bù/);
+  assert.match(editSheetSrc, /Xếp bù/);
+});
 

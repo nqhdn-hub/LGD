@@ -185,22 +185,64 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({
         )}
 
         {isOff && (
-          <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 p-3 flex items-center justify-between gap-2">
-            <p className="text-xs text-rose-700 dark:text-rose-300">
-              Buổi này đang ở trạng thái <strong>Nghỉ</strong> (không tính tiết).
-            </p>
+          <div
+            className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 ${
+              session.makeupStatus === 'pending'
+                ? 'border-amber-300 dark:border-amber-500/40 bg-amber-50/85 dark:bg-amber-950/35'
+                : 'border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30'
+            }`}
+          >
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {session.makeupStatus === 'pending' && (
+                  <span className="inline-flex items-center rounded-md border border-amber-300/90 bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                    Chờ xếp bù
+                  </span>
+                )}
+                <p
+                  className={`text-xs ${
+                    session.makeupStatus === 'pending'
+                      ? 'text-amber-900 dark:text-amber-200'
+                      : 'text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  Buổi này đang ở trạng thái <strong>Nghỉ</strong> (không tính tiết).
+                  {session.makeupDate && (
+                    <>
+                      {' '}
+                      Đã xếp bù ngày{' '}
+                      <strong className="tabular-nums">{formatFullDate(session.makeupDate)}</strong>.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
             {!readOnly && (
-              <button
-                type="button"
-                onClick={() => {
-                  onRestoreOff(session.id);
-                  onClose();
-                }}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg bg-white dark:bg-[#2C2C2E] border border-rose-200 dark:border-rose-800 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-[#3A3A3C] cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Khôi phục
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {session.makeupStatus === 'pending' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenOffMakeup(session.id);
+                    }}
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-white shadow-xs hover:bg-amber-600 cursor-pointer"
+                  >
+                    Xếp bù
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRestoreOff(session.id);
+                    onClose();
+                  }}
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg bg-white dark:bg-[#2C2C2E] border border-rose-200 dark:border-rose-800 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-[#3A3A3C] cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Khôi phục
+                </button>
+              </div>
             )}
           </div>
         )}

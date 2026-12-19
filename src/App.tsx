@@ -27,6 +27,7 @@ import type {
 } from './types/schedule';
 import {
   getCurrentAcademicYear,
+  getCurrentSemester,
   getCurrentSystemAcademicTerm,
   mergeAcademicYears,
   parseAcademicYearInput,
@@ -49,6 +50,7 @@ import {
 import { type User } from 'firebase/auth';
 import {
   clearPendingCloudSyncUid,
+  clearSessionCourseFilters,
   clearStoredScheduleData,
   createEmptyAppData,
   formatMergeSummaryMessage,
@@ -58,12 +60,14 @@ import {
   loadAppData,
   loadPendingCloudSyncUid,
   loadPersistedUIState,
+  loadSessionCourseFilters,
   mergeBackupData,
   rewrapStoredEnvelopeStrict,
   saveAppDataAuto,
   saveAppDataStrict,
   savePendingCloudSyncUid,
   savePersistedUIState,
+  saveSessionCourseFilters,
   THEME_KEY,
   type RamEncryptionSession,
   type UnlockCryptoMaterial,
@@ -129,7 +133,7 @@ import { CourseFormSheet } from './components/CourseFormSheet';
 import { CoursesTab } from './components/CoursesTab';
 import { DayConflictsSheet } from './components/DayConflictsSheet';
 import { EditSessionSheet } from './components/EditSessionSheet';
-import { OffMakeupSheet } from './components/OffMakeupSheet';
+import { OffMakeupSheet, type OffMakeupConfirmPayload } from './components/OffMakeupSheet';
 import {
   PinSetupSheet,
   type PinSetupSheetIntent,
@@ -374,6 +378,14 @@ export default function App() {
 
   const [todayISO, setTodayISO] = useState<string>(() => getTodayISO());
   const currentSystemTerm = useMemo(() => getCurrentSystemAcademicTerm(), []);
+  const defaultCurrentSemester = useMemo(() => getCurrentSemester(), []);
+  const initialSessionCourseFiltersRef = React.useRef(loadSessionCourseFilters());
+  const hasUserChangedCourseYearFilterRef = React.useRef<boolean>(
+    Boolean(initialSessionCourseFiltersRef.current.courseYearFilter)
+  );
+  const hasUserChangedCourseSemesterFilterRef = React.useRef<boolean>(
+    Boolean(initialSessionCourseFiltersRef.current.courseSemesterFilter)
+  );
   const [weekStart, setWeekStart] = useState<string>(
     () => initialUIStateRef.current.weekStart ?? getWeekStartMonday(todayISO)
   );
@@ -387,16 +399,42 @@ export default function App() {
     () => initialUIStateRef.current.selectedCourseId ?? null
   );
   const [courseYearFilter, setCourseYearFilter] = useState<string>(() => {
-    if (initialUIStateRef.current.courseYearFilter) {
-      return initialUIStateRef.current.courseYearFilter;
+    if (initialSessionCourseFiltersRef.current.courseYearFilter) {
+      return initialSessionCourseFiltersRef.current.courseYearFilter;
     }
     const initialYears = mergeAcademicYears(data.academicYears, data.courses, data.sessions);
-    if (initialYears.includes(currentSystemTerm.academicYear)) return currentSystemTerm.academicYear;
-    return initialYears[0] ?? 'all';
+    if (initialYears.includes(currentSystemTerm.academicYear)) {
+      return currentSystemTerm.academicYear;
+    }
+    return initialYears[0] ?? currentSystemTerm.academicYear;
   });
   const [courseSemesterFilter, setCourseSemesterFilter] = useState<'all' | SemesterType>(
-    () => initialUIStateRef.current.courseSemesterFilter ?? currentSystemTerm.semester
+    () => initialSessionCourseFiltersRef.current.courseSemesterFilter ?? defaultCurrentSemester
   );
+  const handleCourseYearFilterChange = useCallback((nextYear: string) => {
+    hasUserChangedCourseYearFilterRef.current = true;
+    setCourseYearFilter(nextYear);
+  }, []);
+  const handleCourseSemesterFilterChange = useCallback((nextSemester: 'all' | SemesterType) => {
+    hasUserChangedCourseSemesterFilterRef.current = true;
+    setCourseSemesterFilter(nextSemester);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !hasUserChangedCourseYearFilterRef.current &&
+      !hasUserChangedCourseSemesterFilterRef.current
+    ) {
+      return;
+    }
+    saveSessionCourseFilters({
+      ...(hasUserChangedCourseYearFilterRef.current ? { courseYearFilter } : {}),
+      ...(hasUserChangedCourseSemesterFilterRef.current
+        ? { courseSemesterFilter }
+        : {}),
+    });
+  }, [courseYearFilter, courseSemesterFilter]);
+
   const [statYear, setStatYear] = useState<string>(() => {
     const saved = initialUIStateRef.current.statYear;
     if (saved && saved !== 'all') {
@@ -1423,17 +1461,25 @@ export default function App() {
   useEffect(() => {
     const currentAcademicYear = getCurrentAcademicYear();
     if (availableAcademicYears.length === 0) {
-      setCourseYearFilter('all');
+      if (hasUserChangedCourseYearFilterRef.current) {
+        setCourseYearFilter((prev) => (prev === 'all' ? 'all' : currentAcademicYear));
+      } else {
+        setCourseYearFilter(currentAcademicYear);
+      }
       setStatYear((prev) => (prev === 'all' ? 'all' : prev || currentAcademicYear));
       return;
     }
-    setCourseYearFilter((prev) =>
-      prev === 'all' || availableAcademicYears.includes(prev)
-        ? prev
-        : availableAcademicYears.includes(currentAcademicYear)
-        ? currentAcademicYear
-        : availableAcademicYears[0]
-    );
+    setCourseYearFilter((prev) => {
+      if (hasUserChangedCourseYearFilterRef.current) {
+        if (prev === 'all' || availableAcademicYears.includes(prev)) {
+          return prev;
+        }
+      }
+      if (availableAcademicYears.includes(currentAcademicYear)) {
+        return currentAcademicYear;
+      }
+      return availableAcademicYears[0];
+    });
     setStatYear((prev) =>
       prev === 'all' ||
       prev === currentAcademicYear ||
@@ -1833,7 +1879,21 @@ export default function App() {
   const commitSaveSession = useCallback(
     (updated: TeachingSession, rebalanceCourse: boolean) => {
       applyAtomicStateMutation((prev) => {
-        const nextSessions = prev.sessions.map((s) => (s.id === updated.id ? updated : s));
+        const nextSessions = prev.sessions.map((s) => {
+          if (s.id === updated.id) return updated;
+          if (
+            updated.makeupForSessionId &&
+            s.id === updated.makeupForSessionId &&
+            s.status === 'off'
+          ) {
+            return {
+              ...s,
+              makeupSessionId: updated.id,
+              makeupDate: updated.date,
+            };
+          }
+          return s;
+        });
         const course = updated.courseId
           ? prev.courses.find((c) => c.id === updated.courseId)
           : undefined;
@@ -1843,7 +1903,7 @@ export default function App() {
             ? recalculateCourseSessions(course, nextSessions, rebalanceCourse)
             : sortSessions(nextSessions),
         };
-      });
+      }, true);
       notify(
         rebalanceCourse
           ? 'Đã lưu & tự động cân chỉnh tổng số tiết của môn.'
@@ -1916,7 +1976,31 @@ export default function App() {
   );
 
   const commitMarkOffWithMakeup = useCallback(
-    (sessionId: string, customMakeup?: CustomMakeupOption) => {
+    (sessionId: string, payload: OffMakeupConfirmPayload) => {
+      const targetBefore = latestDataRef.current.sessions.find((s) => s.id === sessionId);
+      const wasPending = targetBefore?.status === 'off' && targetBefore.makeupStatus === 'pending';
+
+      if (payload.mode === 'pending') {
+        applyAtomicStateMutation((prev) => {
+          const res = markSessionOffWithReschedule({
+            courses: prev.courses,
+            sessions: prev.sessions,
+            sessionId,
+            mode: 'off_pending',
+            checkConflicts: false,
+          });
+          return {
+            ...prev,
+            sessions: res.sessions,
+          };
+        }, true);
+        notify('Đã đánh dấu nghỉ (chờ xếp lịch bù).');
+        return;
+      }
+
+      const customMakeup = payload.mode === 'custom' ? payload.customMakeup : undefined;
+      let makeupDate = customMakeup?.date;
+
       applyAtomicStateMutation((prev) => {
         const res = markSessionOffWithReschedule({
           courses: prev.courses,
@@ -1926,24 +2010,60 @@ export default function App() {
           customMakeup,
           checkConflicts: false,
         });
+        makeupDate = res.resultingSession?.date ?? makeupDate;
         return {
           ...prev,
           sessions: res.sessions,
         };
       }, true);
-      notify(
-        customMakeup
-          ? `Đã báo nghỉ & xếp buổi bù ngày ${customMakeup.date.split('-').reverse().join('/')}.`
-          : 'Đã báo nghỉ và tự động đẩy buổi bù xuống cuối môn.'
-      );
+
+      if (wasPending) {
+        notify(
+          makeupDate
+            ? `Đã xếp buổi dạy bù ngày ${makeupDate.split('-').reverse().join('/')}.`
+            : 'Đã xếp buổi dạy bù.'
+        );
+      } else {
+        notify(
+          customMakeup
+            ? `Đã báo nghỉ & xếp buổi bù ngày ${customMakeup.date.split('-').reverse().join('/')}.`
+            : 'Đã báo nghỉ và tự động đẩy buổi bù xuống cuối môn.'
+        );
+      }
     },
     [applyAtomicStateMutation, notify]
   );
 
   const handleMarkOffWithMakeup = useCallback(
-    (sessionId: string, customMakeup?: CustomMakeupOption): boolean => {
+    (
+      sessionId: string,
+      payloadOrCustom?: OffMakeupConfirmPayload | CustomMakeupOption
+    ): boolean => {
       if (isReadOnlyViewer) return false;
+      const payload: OffMakeupConfirmPayload = !payloadOrCustom
+        ? { mode: 'auto' }
+        : 'mode' in payloadOrCustom
+        ? payloadOrCustom
+        : { mode: 'custom', customMakeup: payloadOrCustom };
       const current = latestDataRef.current;
+
+      if (payload.mode === 'pending') {
+        const sim = markSessionOffWithReschedule({
+          courses: current.courses,
+          sessions: current.sessions,
+          sessionId,
+          mode: 'off_pending',
+          checkConflicts: false,
+        });
+        if (sim.action === 'noop') {
+          if (sim.error) notify(sim.error);
+          return false;
+        }
+        commitMarkOffWithMakeup(sessionId, payload);
+        return true;
+      }
+
+      const customMakeup = payload.mode === 'custom' ? payload.customMakeup : undefined;
       const sim = markSessionOffWithReschedule({
         courses: current.courses,
         sessions: current.sessions,
@@ -1960,13 +2080,13 @@ export default function App() {
         setPendingConflict({
           conflicts: sim.conflicts,
           onForceSave: () => {
-            commitMarkOffWithMakeup(sessionId, customMakeup);
+            commitMarkOffWithMakeup(sessionId, payload);
             setOffMakeupSessionId(null);
           },
         });
         return false;
       }
-      commitMarkOffWithMakeup(sessionId, customMakeup);
+      commitMarkOffWithMakeup(sessionId, payload);
       return true;
     },
     [isReadOnlyViewer, commitMarkOffWithMakeup, notify]
@@ -2125,7 +2245,23 @@ export default function App() {
       if (isReadOnlyViewer) return;
       applyAtomicStateMutation((prev) => {
         const target = prev.sessions.find((s) => s.id === sessionId);
-        const remaining = prev.sessions.filter((s) => s.id !== sessionId);
+        const remaining = prev.sessions
+          .filter((s) => s.id !== sessionId)
+          .map((s) => {
+            if (
+              target &&
+              s.status === 'off' &&
+              (s.id === target.makeupForSessionId || s.makeupSessionId === target.id)
+            ) {
+              return {
+                ...s,
+                makeupStatus: 'pending' as const,
+                makeupSessionId: undefined,
+                makeupDate: undefined,
+              };
+            }
+            return s;
+          });
         const course = target?.courseId
           ? prev.courses.find((c) => c.id === target.courseId)
           : undefined;
@@ -2135,7 +2271,7 @@ export default function App() {
             ? recalculateCourseSessions(course, remaining, false)
             : sortSessions(remaining),
         };
-      });
+      }, true);
       notify('Đã xóa buổi dạy.');
     },
     [isReadOnlyViewer, applyAtomicStateMutation, notify]
@@ -3455,6 +3591,7 @@ export default function App() {
                   sessions={activeData.sessions}
                   availableAcademicYears={availableAcademicYears}
                   onSelectSession={(ses) => setEditingSessionId(ses.id)}
+                  onScheduleMakeup={(ses) => setOffMakeupSessionId(ses.id)}
                   onOpenDayConflicts={(dateISO) => setConflictModalDate(dateISO)}
                   onOpenQuickAdd={(prefillDate) => {
                     if (isReadOnlyViewer) return;
@@ -3491,13 +3628,14 @@ export default function App() {
                   subjectsCount={activeData.subjects.length}
                   availableAcademicYears={availableAcademicYears}
                   yearFilter={courseYearFilter}
-                  onYearFilterChange={setCourseYearFilter}
+                  onYearFilterChange={handleCourseYearFilterChange}
                   semesterFilter={courseSemesterFilter}
-                  onSemesterFilterChange={setCourseSemesterFilter}
+                  onSemesterFilterChange={handleCourseSemesterFilterChange}
                   selectedCourseId={selectedCourseId}
                   onSelectCourseId={setSelectedCourseId}
                   onSelectSession={(ses) => setEditingSessionId(ses.id)}
                   onToggleSessionStatus={handleToggleSessionStatus}
+                  onScheduleMakeup={(ses) => setOffMakeupSessionId(ses.id)}
                   onOpenCreateCourse={() => {
                     if (isReadOnlyViewer) return;
                     setEditingCourse(null);
@@ -3758,8 +3896,12 @@ export default function App() {
                   setConflictModalDate(null);
                   setGlobalSearchQuery('');
                   setGlobalSearchOpen(false);
-                  setCourseYearFilter('all');
-                  setCourseSemesterFilter('all');
+                  hasUserChangedCourseYearFilterRef.current = false;
+                  hasUserChangedCourseSemesterFilterRef.current = false;
+                  clearSessionCourseFilters();
+                  const resetSemester = getCurrentSemester();
+                  setCourseYearFilter(cleanYear);
+                  setCourseSemesterFilter(resetSemester);
                   setStatYear(cleanYear);
                   setStatSemester('all');
                   setWeekStart(cleanWeekStart);
@@ -3773,8 +3915,8 @@ export default function App() {
                     monthKey: cleanMonthKey,
                     selectedDate: todayIso,
                     selectedCourseId: null,
-                    courseYearFilter: 'all',
-                    courseSemesterFilter: 'all',
+                    courseYearFilter: cleanYear,
+                    courseSemesterFilter: resetSemester,
                     statYear: cleanYear,
                     statSemester: 'all',
                   });

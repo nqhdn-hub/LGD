@@ -62,6 +62,8 @@ export function clearPendingCloudSyncUid(): void {
   }
 }
 
+export const COURSE_FILTERS_SESSION_KEY = 'lgd_hung_course_filters_session_v1';
+
 export interface PersistedUIState {
   activeTab: AppTab;
   calendarMode: CalendarMode;
@@ -75,9 +77,60 @@ export interface PersistedUIState {
   statSemester: 'all' | SemesterType;
 }
 
+export interface SessionCourseFilters {
+  courseYearFilter?: string;
+  courseSemesterFilter?: 'all' | SemesterType;
+}
+
 const VALID_TABS: ReadonlySet<string> = new Set(['schedule', 'courses', 'stats', 'settings']);
 const VALID_CALENDAR_MODES: ReadonlySet<string> = new Set(['week', 'month']);
-const VALID_SEMESTERS: ReadonlySet<string> = new Set(['all', 'HK1', 'HK2', 'HK3']);
+const VALID_SEMESTERS: ReadonlySet<string> = new Set(['all', 'hk1', 'hk2', 'summer']);
+
+function parsePersistedSemester(value: unknown): ('all' | SemesterType) | undefined {
+  if (typeof value !== 'string') return undefined;
+  if (VALID_SEMESTERS.has(value)) return value as 'all' | SemesterType;
+  if (value === 'HK1') return 'hk1';
+  if (value === 'HK2') return 'hk2';
+  if (value === 'HK3') return 'summer';
+  return undefined;
+}
+
+export function loadSessionCourseFilters(): SessionCourseFilters {
+  try {
+    const raw = sessionStorage.getItem(COURSE_FILTERS_SESSION_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+
+    const result: SessionCourseFilters = {};
+    if (typeof parsed.courseYearFilter === 'string' && parsed.courseYearFilter.trim()) {
+      result.courseYearFilter = parsed.courseYearFilter;
+    }
+    const sem = parsePersistedSemester(parsed.courseSemesterFilter);
+    if (sem) {
+      result.courseSemesterFilter = sem;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function saveSessionCourseFilters(filters: SessionCourseFilters): void {
+  try {
+    sessionStorage.setItem(COURSE_FILTERS_SESSION_KEY, JSON.stringify(filters));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearSessionCourseFilters(): void {
+  try {
+    sessionStorage.removeItem(COURSE_FILTERS_SESSION_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function loadPersistedUIState(): Partial<PersistedUIState> {
   try {
@@ -112,20 +165,12 @@ export function loadPersistedUIState(): Partial<PersistedUIState> {
           ? parsed.selectedCourseId
           : null;
     }
-    if (typeof parsed.courseYearFilter === 'string' && parsed.courseYearFilter.trim()) {
-      result.courseYearFilter = parsed.courseYearFilter;
-    }
-    if (
-      typeof parsed.courseSemesterFilter === 'string' &&
-      VALID_SEMESTERS.has(parsed.courseSemesterFilter)
-    ) {
-      result.courseSemesterFilter = parsed.courseSemesterFilter as 'all' | SemesterType;
-    }
     if (typeof parsed.statYear === 'string' && parsed.statYear.trim()) {
       result.statYear = parsed.statYear;
     }
-    if (typeof parsed.statSemester === 'string' && VALID_SEMESTERS.has(parsed.statSemester)) {
-      result.statSemester = parsed.statSemester as 'all' | SemesterType;
+    const statSem = parsePersistedSemester(parsed.statSemester);
+    if (statSem) {
+      result.statSemester = statSem;
     }
     return result;
   } catch {

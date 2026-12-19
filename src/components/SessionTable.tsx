@@ -18,6 +18,7 @@ interface SessionTableProps {
   showStatusColumn?: boolean; // 4th column (Tình trạng) for Course Detail (Tab 2)
   onSelectSession: (session: TeachingSession) => void;
   onToggleSessionStatus?: (session: TeachingSession) => void;
+  onScheduleMakeup?: (session: TeachingSession) => void;
   showEmptyRowLabel?: string; // e.g., "Trống" for empty days in Week View
   highlightedDate?: string | null;
   readOnly?: boolean;
@@ -31,6 +32,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
   showStatusColumn = false,
   onSelectSession,
   onToggleSessionStatus,
+  onScheduleMakeup,
   showEmptyRowLabel = '',
   highlightedDate = null,
   readOnly = false,
@@ -183,6 +185,7 @@ export const SessionTable: React.FC<SessionTableProps> = ({
               const isFirst = sesIdx === 0;
               const isLastSes = sesIdx === group.sessions.length - 1;
               const isOff = ses.status === 'off';
+              const isPendingMakeup = isOff && ses.makeupStatus === 'pending';
               const isTaught = isSessionTaught(ses, todayISO, nowMinutes);
 
               // Check if this session overlaps with any other active session on the same day group
@@ -243,7 +246,11 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                     onKeyDown={showStatusColumn ? handleSelectKeyDown : undefined}
                     className={`py-3 ${showStatusColumn ? 'px-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500' : 'px-2'} align-middle ${rowBorderClass}`}
                   >
-                    <div className={`min-w-0 flex flex-col ${showCourseInfo ? 'gap-0.5' : 'gap-1.5'} ${isOff ? 'opacity-55' : ''}`}>
+                    <div
+                      className={`min-w-0 flex flex-col ${showCourseInfo ? 'gap-0.5' : 'gap-1.5'} ${
+                        isOff ? (isPendingMakeup ? 'opacity-90' : 'opacity-55') : ''
+                      }`}
+                    >
                       {showCourseInfo ? (
                         <>
                           {/* Line 1 (Week View): Single-line Class Code · Truncated School */}
@@ -310,6 +317,11 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                                 Trùng lịch
                               </span>
                             )}
+                            {isPendingMakeup && (
+                              <span className="inline-flex items-center rounded-md border border-amber-300/90 bg-amber-100/95 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                                Chờ xếp bù
+                              </span>
+                            )}
                           </div>
                         </>
                       ) : (
@@ -360,6 +372,17 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                               <span className="truncate">{ses.note}</span>
                             </div>
                           )}
+                          {isPendingMakeup ? (
+                            <div>
+                              <span className="inline-flex items-center rounded-md border border-amber-300/90 bg-amber-100/95 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                                Chờ xếp bù
+                              </span>
+                            </div>
+                          ) : isOff && ses.makeupDate ? (
+                            <div className="text-[10.5px] font-medium text-slate-500 dark:text-[#A1A1AA] tabular-nums">
+                              Đã bù {formatShortDate(ses.makeupDate)}
+                            </div>
+                          ) : null}
                         </>
                       )}
                     </div>
@@ -377,6 +400,17 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                         <span className="text-[11px] text-slate-400 dark:text-[#A1A1AA]/70 line-through">
                           —
                         </span>
+                      ) : isPendingMakeup && !readOnly && onScheduleMakeup ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onScheduleMakeup(ses);
+                          }}
+                          className="inline-flex min-h-[30px] items-center justify-center rounded-lg bg-amber-500 px-2.5 text-[11px] font-semibold text-white shadow-xs hover:bg-amber-600 active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap"
+                        >
+                          Xếp bù
+                        </button>
                       ) : (
                         <span className="text-[11px] font-medium text-slate-400 dark:text-[#A1A1AA] line-through whitespace-nowrap">
                           Đã nghỉ
@@ -417,9 +451,22 @@ export const SessionTable: React.FC<SessionTableProps> = ({
                       }`}
                     >
                       {isOff ? (
-                        <span className="inline-block py-2 text-[11px] font-medium text-slate-400 dark:text-[#A1A1AA]/70 line-through opacity-75 whitespace-nowrap">
-                          Đã nghỉ
-                        </span>
+                        isPendingMakeup && !readOnly && onScheduleMakeup ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onScheduleMakeup(ses);
+                            }}
+                            className="inline-flex min-h-[32px] items-center justify-center rounded-lg bg-amber-500 px-2.5 text-[11px] font-semibold text-white shadow-xs hover:bg-amber-600 active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap"
+                          >
+                            Xếp bù
+                          </button>
+                        ) : (
+                          <span className="inline-block py-2 text-[11px] font-medium text-slate-400 dark:text-[#A1A1AA]/70 line-through opacity-75 whitespace-nowrap">
+                            {isPendingMakeup ? 'Chờ xếp bù' : 'Đã nghỉ'}
+                          </span>
+                        )
                       ) : readOnly ? (
                         <div className="inline-flex min-h-[38px] w-full items-center justify-end">
                           <span

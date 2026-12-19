@@ -360,7 +360,8 @@ export function markSessionOffAndCreateMakeup(
   customMakeup?: CustomMakeupOption
 ): TeachingSession[] {
   const target = allSessions.find((s) => s.id === sessionId);
-  if (!target || target.status === 'off') return allSessions;
+  if (!target) return allSessions;
+  if (target.status === 'off' && target.makeupStatus !== 'pending') return allSessions;
 
   const projected = customMakeup
     ? { date: customMakeup.date, room: customMakeup.room.trim() }
@@ -393,8 +394,21 @@ export function markSessionOffAndCreateMakeup(
     note: `Dạy bù cho buổi ngày ${target.date.split('-').reverse().join('/')}`,
   };
 
+  const nextMakeupStatus = customMakeup ? ('manual' as const) : ('auto' as const);
+
   const updated = allSessions
-    .map((s) => (s.id === sessionId ? { ...s, status: 'off' as const } : s))
+    .map((s) =>
+      s.id === sessionId
+        ? {
+            ...s,
+            status: 'off' as const,
+            manualUntaught: undefined,
+            makeupStatus: nextMakeupStatus,
+            makeupSessionId: makeupSession.id,
+            makeupDate: makeupSession.date,
+          }
+        : s
+    )
     .concat(makeupSession);
 
   if (course) {
@@ -402,6 +416,33 @@ export function markSessionOffAndCreateMakeup(
       customMakeup && customMakeup.periodCount !== target.periodCount
     );
     return recalculateCourseSessions(course, updated, shouldRebalance);
+  }
+  return sortSessions(updated);
+}
+
+export function markSessionOffPending(
+  course: Course | undefined,
+  allSessions: TeachingSession[],
+  sessionId: string
+): TeachingSession[] {
+  const target = allSessions.find((s) => s.id === sessionId);
+  if (!target) return allSessions;
+
+  const updated = allSessions.map((s) =>
+    s.id === sessionId
+      ? {
+          ...s,
+          status: 'off' as const,
+          manualUntaught: undefined,
+          makeupStatus: 'pending' as const,
+          makeupSessionId: undefined,
+          makeupDate: undefined,
+        }
+      : s
+  );
+
+  if (course) {
+    return recalculateCourseSessions(course, updated, false);
   }
   return sortSessions(updated);
 }
@@ -419,7 +460,7 @@ export interface MarkSessionOffWithRescheduleParams {
   courses: Course[];
   sessions: TeachingSession[];
   sessionId: string;
-  mode?: 'off_and_makeup' | 'move';
+  mode?: 'off_and_makeup' | 'off_pending' | 'move';
   customMakeup?: CustomMakeupOption;
   moveTo?: MoveSessionTargetOptions;
   checkConflicts?: boolean;
@@ -427,7 +468,7 @@ export interface MarkSessionOffWithRescheduleParams {
 
 export interface MarkSessionOffWithRescheduleResult {
   ok: boolean;
-  action: 'off_and_makeup' | 'moved' | 'noop';
+  action: 'off_and_makeup' | 'off_pending' | 'moved' | 'noop';
   sessions: TeachingSession[];
   targetBefore?: TeachingSession;
   targetAfter?: TeachingSession;
@@ -438,7 +479,8 @@ export interface MarkSessionOffWithRescheduleResult {
 
 /**
  * Shared core pure helper for BOTH Tab 1 UI and AI Assistant:
- * - mode 'off_and_makeup': marks target session 'off' and auto-generates (or places custom) makeup session, then recalculates course totals & detects conflicts.
+ * - mode 'off_and_makeup': marks target session 'off' (or fulfills a 'pending' off session) and auto-generates (or places custom) makeup session, then recalculates course totals & detects conflicts.
+ * - mode 'off_pending': marks target session 'off' with makeupStatus: 'pending' (no makeup session created yet).
  * - mode 'move': reschedules the target session directly to a new date/period/room, recalculates course order & detects conflicts.
  */
 export function markSessionOffWithReschedule({
@@ -464,6 +506,31 @@ export function markSessionOffWithReschedule({
   const course = targetBefore.courseId
     ? courses.find((c) => c.id === targetBefore.courseId)
     : undefined;
+
+  if (mode === 'off_pending') {
+    if (targetBefore.status === 'off' && targetBefore.makeupStatus !== 'pending') {
+      return {
+        ok: false,
+        action: 'noop',
+        sessions,
+        targetBefore,
+        conflicts: [],
+        error: 'Buổi dạy này đã được đánh dấu nghỉ trước đó.',
+      };
+    }
+
+    const pendingSessions = markSessionOffPending(course, sessions, sessionId);
+    const targetAfter = pendingSessions.find((s) => s.id === sessionId);
+
+    return {
+      ok: true,
+      action: 'off_pending',
+      sessions: pendingSessions,
+      targetBefore,
+      targetAfter,
+      conflicts: [],
+    };
+  }
 
   if (mode === 'move') {
     const nextDate = moveTo?.date?.trim() || targetBefore.date;
@@ -543,7 +610,7 @@ export function markSessionOffWithReschedule({
     };
   }
 
-  if (targetBefore.status === 'off') {
+  if (targetBefore.status === 'off' && targetBefore.makeupStatus !== 'pending') {
     return {
       ok: false,
       action: 'noop',
@@ -590,10 +657,24 @@ export function restoreOffSession(
   // Remove linked auto-created makeup session if still un-taught
   const updated = allSessions
     .filter(
-      (s) => !(s.makeupForSessionId === sessionId && s.isMakeup && s.status === 'scheduled')
+      (s) =>
+        !(
+          s.status === 'scheduled' &&
+          ((s.makeupForSessionId === sessionId && s.isMakeup) ||
+            (target.makeupSessionId && s.id === target.makeupSessionId))
+        )
     )
     .map((s) =>
-      s.id === sessionId ? { ...s, status: 'scheduled' as const, manualUntaught: undefined } : s
+      s.id === sessionId
+        ? {
+            ...s,
+            status: 'scheduled' as const,
+            manualUntaught: undefined,
+            makeupStatus: undefined,
+            makeupSessionId: undefined,
+            makeupDate: undefined,
+          }
+        : s
     );
 
   if (course) {

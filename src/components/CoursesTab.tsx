@@ -40,6 +40,7 @@ interface CoursesTabProps {
   onSelectCourseId: (id: string | null) => void;
   onSelectSession: (session: TeachingSession) => void;
   onToggleSessionStatus: (session: TeachingSession) => void;
+  onScheduleMakeup?: (session: TeachingSession) => void;
   onOpenCreateCourse: () => void;
   onOpenCreateStandalone: () => void;
   onOpenCreateSubject: () => void;
@@ -71,6 +72,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
   onSelectCourseId,
   onSelectSession,
   onToggleSessionStatus,
+  onScheduleMakeup,
   onOpenCreateCourse,
   onOpenCreateStandalone,
   onOpenCreateSubject,
@@ -153,11 +155,11 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
 
   const yearOptions = useMemo(() => {
     const set = new Set(availableAcademicYears);
-    if (yearFilter !== 'all' && set.has(yearFilter)) {
-      return Array.from(set).sort((a, b) => b.localeCompare(a));
-    }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [availableAcademicYears, yearFilter]);
+  }, [availableAcademicYears]);
+
+  const effectiveYearFilter =
+    yearFilter !== 'all' && yearOptions.includes(yearFilter) ? yearFilter : 'all';
 
   const filteredCourses = useMemo(() => {
     const qNorm = normalizeSearchText(searchQuery);
@@ -173,7 +175,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
     return courses
       .filter((c) => {
         const term = getCourseAcademicTerm(c);
-        if (yearFilter !== 'all' && term.academicYear !== yearFilter) return false;
+        if (effectiveYearFilter !== 'all' && term.academicYear !== effectiveYearFilter) return false;
         if (semesterFilter !== 'all' && term.semester !== semesterFilter) return false;
         if (effectiveSchoolFilter !== 'all' && c.schoolId !== effectiveSchoolFilter) return false;
         if (typeFilter !== 'all' && c.scheduleType !== typeFilter) return false;
@@ -215,7 +217,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
       });
   }, [
     courses,
-    yearFilter,
+    effectiveYearFilter,
     semesterFilter,
     effectiveSchoolFilter,
     typeFilter,
@@ -441,6 +443,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                   showStatusColumn
                   onSelectSession={onSelectSession}
                   onToggleSessionStatus={onToggleSessionStatus}
+                  onScheduleMakeup={onScheduleMakeup}
                   readOnly={readOnly}
                 />
               );
@@ -471,7 +474,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           {/* Academic Year & Semester Filters */}
           <div className="grid grid-cols-2 gap-2.5">
             <select
-              value={yearOptions.includes(yearFilter) ? yearFilter : 'all'}
+              value={effectiveYearFilter}
               disabled={yearOptions.length === 0}
               onChange={(e) => onYearFilterChange(e.target.value)}
               aria-label="Lọc theo năm học"
@@ -720,7 +723,7 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                           >
                             {school?.name.replace('Trường ', '') ?? 'Chưa phân trường'}
                           </span>
-                          {yearFilter === 'all' || semesterFilter === 'all' ? (
+                          {effectiveYearFilter === 'all' || semesterFilter === 'all' ? (
                             <>
                               <span className="shrink-0 text-[13px] text-slate-300 dark:text-[#52525B]" aria-hidden="true">·</span>
                               <span className="shrink-0 whitespace-nowrap text-xs text-slate-500 dark:text-[#A1A1AA] tabular-nums">
@@ -830,16 +833,33 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
           </div>
         ) : (
           <div className="pt-3">
-            <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2">
-              <p className="text-sm font-medium text-slate-600 dark:text-[#F4F4F5]">
-                Chưa có lớp học nào phù hợp
+            <div className="glass-panel rounded-2xl border border-dashed border-slate-300/80 dark:border-white/15 bg-white/65 dark:bg-[#2C2C2E]/65 px-4 py-10 text-center space-y-2.5">
+              <p className="text-sm font-semibold text-slate-700 dark:text-[#F4F4F5]">
+                {effectiveYearFilter !== 'all' && semesterFilter !== 'all'
+                  ? `Chưa có lớp học nào trong ${getSemesterLabel(semesterFilter)} (${effectiveYearFilter})`
+                  : semesterFilter !== 'all'
+                  ? `Chưa có lớp học nào trong ${getSemesterLabel(semesterFilter)}`
+                  : effectiveYearFilter !== 'all'
+                  ? `Chưa có lớp học nào trong Năm học ${effectiveYearFilter}`
+                  : 'Chưa có lớp học nào phù hợp'}
               </p>
-              <p className="text-xs text-slate-400 dark:text-[#A1A1AA]">
-                {searchQuery
-                  ? 'Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc.'
-                  : 'Thử chọn năm học hoặc học kỳ khác để xem danh sách lớp học.'}
+              <p className="text-xs text-slate-500 dark:text-[#A1A1AA] max-w-sm mx-auto leading-relaxed">
+                {searchQuery.trim()
+                  ? 'Thử xóa từ khóa tìm kiếm hoặc chuyển sang xem tất cả học kỳ.'
+                  : semesterFilter !== 'all'
+                  ? 'Hiện tại học kỳ đang chọn chưa có lớp nào. Nhấn "Tất cả học kỳ" để xem các lớp thuộc học kỳ khác.'
+                  : 'Thử chọn năm học hoặc bộ lọc khác để xem danh sách lớp học.'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                {semesterFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => onSemesterFilterChange('all')}
+                    className="inline-flex min-h-[36px] items-center rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-xs shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    Tất cả học kỳ
+                  </button>
+                )}
                 {searchQuery.trim() && (
                   <button
                     type="button"
@@ -850,7 +870,19 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                     Xóa từ khóa tìm kiếm
                   </button>
                 )}
-                {(yearFilter !== 'all' || semesterFilter !== 'all') && (
+                {(effectiveSchoolFilter !== 'all' || typeFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSchoolFilter('all');
+                      setTypeFilter('all');
+                    }}
+                    className="inline-flex min-h-[36px] items-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-50 dark:hover:bg-[#48484A] cursor-pointer"
+                  >
+                    Bỏ lọc trường / loại hình
+                  </button>
+                )}
+                {effectiveYearFilter !== 'all' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -859,7 +891,9 @@ export const CoursesTab: React.FC<CoursesTabProps> = ({
                     }}
                     className="inline-flex min-h-[36px] items-center rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-950/60 cursor-pointer"
                   >
-                    Xem tất cả năm học &amp; học kỳ
+                    {semesterFilter !== 'all'
+                      ? 'Xem tất cả năm học & học kỳ'
+                      : 'Xem tất cả năm học'}
                   </button>
                 )}
               </div>

@@ -85,17 +85,57 @@ export function inferAcademicTerm(isoDate: string): {
   return { academicYear: `${year - 1}-${year}`, semester: 'hk2' };
 }
 
+export interface AcademicTermFlag {
+  semester: SemesterType;
+  academicYear?: string;
+  isCurrent?: boolean;
+}
+
+/**
+ * Determines the current semester:
+ * 1. If any term in `terms` has `isCurrent === true`, prioritize that value.
+ * 2. Otherwise infer from `today`'s month:
+ *    - Months 8..12 or 1 -> 'hk1' (Học kỳ 1)
+ *    - Months 2..6       -> 'hk2' (Học kỳ 2)
+ *    - Month 7           -> 'summer' (Học kỳ Hè)
+ */
+export function getCurrentSemester(
+  today: Date = new Date(),
+  terms?: AcademicTermFlag[]
+): SemesterType {
+  const flagged = terms?.find((term) => term.isCurrent);
+  if (flagged) {
+    return flagged.semester;
+  }
+  const month = today.getMonth() + 1;
+  if (month >= 8 || month === 1) {
+    return 'hk1';
+  }
+  if (month >= 2 && month <= 6) {
+    return 'hk2';
+  }
+  return 'summer';
+}
+
 export function getCurrentAcademicYear(now: Date = new Date()): string {
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
   return month >= 8 ? `${year}-${year + 1}` : `${year - 1}-${year}`;
 }
 
-export function getCurrentSystemAcademicTerm(now: Date = new Date()): {
+export function getCurrentSystemAcademicTerm(
+  now: Date = new Date(),
+  terms?: AcademicTermFlag[]
+): {
   academicYear: string;
   semester: SemesterType;
 } {
-  return inferAcademicTerm(toISODate(now));
+  const inferred = inferAcademicTerm(toISODate(now));
+  const flagged = terms?.find((term) => term.isCurrent);
+  return {
+    academicYear: flagged?.academicYear?.trim() || inferred.academicYear,
+    semester: getCurrentSemester(now, terms),
+  };
 }
 
 export function getCourseAcademicTerm(course: Pick<Course, 'academicYear' | 'semester' | 'startDate'>): {

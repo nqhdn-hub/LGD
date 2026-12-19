@@ -43,6 +43,7 @@ interface ScheduleTabProps {
   sessions: TeachingSession[];
   availableAcademicYears: string[];
   onSelectSession: (session: TeachingSession) => void;
+  onScheduleMakeup?: (session: TeachingSession) => void;
   onOpenDayConflicts: (dateISO: string) => void;
   onOpenQuickAdd: (prefillDate?: string) => void;
   onOpenCreateCourse: () => void;
@@ -71,6 +72,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   sessions,
   availableAcademicYears,
   onSelectSession,
+  onScheduleMakeup,
   onOpenDayConflicts,
   onOpenQuickAdd,
   onOpenCreateCourse,
@@ -141,6 +143,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         totalCoursePeriods={course?.totalPeriods}
         highlightUpcoming={highlightUpcoming}
         onClick={() => onSelectSession(session)}
+        onScheduleMakeup={onScheduleMakeup}
+        readOnly={readOnly}
       />
     );
   };
@@ -582,13 +586,17 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 <SessionTable
                   groups={weekDays.map((date) => ({
                     date,
-                    sessions: (sessionsByDate.get(date) ?? []).filter((s) => s.status !== 'off'),
+                    sessions: (sessionsByDate.get(date) ?? []).filter(
+                      (s) => s.status !== 'off' || s.makeupStatus === 'pending'
+                    ),
                   }))}
                   schoolMap={schoolMap}
                   courseMap={courseMap}
                   showCourseInfo
                   highlightedDate={activeHighlightedDate}
                   onSelectSession={onSelectSession}
+                  onScheduleMakeup={onScheduleMakeup}
+                  readOnly={readOnly}
                 />
               </div>
             </div>
@@ -805,7 +813,11 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                                     className={`h-[20px] sm:h-[22px] w-full rounded px-0.5 flex items-center justify-center text-center text-[10.5px] sm:text-[11.5px] font-semibold leading-none tracking-tight cursor-pointer transition-all hover:brightness-95 dark:hover:brightness-110 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${getShiftBadgeClass(
                                       ses.shift,
                                       ses.status === 'off'
-                                    )} ${!cell.inCurrentMonth ? 'opacity-50' : ''}`}
+                                    )} ${
+                                      ses.status === 'off' && ses.makeupStatus === 'pending'
+                                        ? 'ring-1 ring-inset ring-amber-500/85 text-amber-800 dark:text-amber-300'
+                                        : ''
+                                    } ${!cell.inCurrentMonth ? 'opacity-50' : ''}`}
                                     title={
                                       isConflictingSes
                                         ? `Trùng lịch: Chạm để xem danh sách ngày ${formatShortDate(cell.date)}`

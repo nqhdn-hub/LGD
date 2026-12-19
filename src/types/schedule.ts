@@ -4,6 +4,8 @@ export type ScheduleType = 'fixed' | 'visiting'; // Cố định | Thỉnh giả
 
 export type SessionStatus = 'scheduled' | 'completed' | 'off';
 
+export type MakeupStatus = 'pending' | 'auto' | 'manual';
+
 export type SemesterType = 'hk1' | 'hk2' | 'summer'; // Học kỳ 1 | Học kỳ 2 | Học kỳ Hè
 
 export interface School {
@@ -75,6 +77,9 @@ export interface TeachingSession {
   note?: string;
   isMakeup?: boolean;
   makeupForSessionId?: string;
+  makeupStatus?: MakeupStatus;
+  makeupSessionId?: string;
+  makeupDate?: string;
   isStandalone?: boolean;
 }
 
