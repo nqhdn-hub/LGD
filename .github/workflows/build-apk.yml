@@ -45,20 +45,28 @@ jobs:
           VITE_OWNER_UID: ${{ secrets.VITE_OWNER_UID }}
         run: npm run build
 
-      - name: Initialize and sync Capacitor Android
+      - name: Add Android platform
         run: |
           npx esbuild capacitor.config.ts --bundle --platform=node --format=cjs --outfile=/tmp/cap_cfg.cjs
           node -e "const cfg = require('/tmp/cap_cfg.cjs'); require('fs').writeFileSync('capacitor.config.json', JSON.stringify(cfg.default || cfg, null, 2));"
           mv capacitor.config.ts /tmp/capacitor.config.ts.bak
-          cleanup() {
-            mv /tmp/capacitor.config.ts.bak capacitor.config.ts
-            rm -f /tmp/cap_cfg.cjs capacitor.config.json
-          }
-          trap cleanup EXIT
           if [ ! -d "android" ]; then
             npx cap add android
           fi
-          npx cap sync android
+
+      - name: Generate Android icons and splash assets
+        run: npx @capacitor/assets generate --android --iconBackgroundColor '#2563EB' --splashBackgroundColor '#F8FAFC' --splashBackgroundColorDark '#1C1C1E'
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Cleanup temporary Capacitor config
+        if: always()
+        run: |
+          if [ -f /tmp/capacitor.config.ts.bak ]; then
+            mv /tmp/capacitor.config.ts.bak capacitor.config.ts
+          fi
+          rm -f /tmp/cap_cfg.cjs capacitor.config.json
 
       - name: Ensure Android INTERNET and RECORD_AUDIO permissions
         run: |
