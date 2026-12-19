@@ -66,6 +66,10 @@ import {
   validateBackupData,
 } from '../utils/storage';
 import { maskGeminiApiKey } from '../utils/aiStorage';
+import {
+  parseFirebaseConfigSnippet,
+  type FirebaseRuntimeConfig,
+} from '../utils/cloudSync';
 import { ClearDataConfirmModal } from './ClearDataConfirmModal';
 import { ExcelImportModal } from './ExcelImportModal';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -94,6 +98,10 @@ interface SettingsTabProps {
   isSyncing: boolean;
   lastSyncedAt: number | null;
   firebaseConfigured: boolean;
+  firebaseConfigSource?: 'localStorage' | 'env' | 'none';
+  firebaseConfigValues?: FirebaseRuntimeConfig;
+  onSaveFirebaseConfig?: (config: FirebaseRuntimeConfig) => Promise<boolean> | boolean;
+  onResetFirebaseConfig?: () => Promise<boolean> | boolean;
   syncError: string | null;
   onGoogleSignIn: () => Promise<void> | void;
   onGoogleSignOut: () => Promise<void> | void;
@@ -147,6 +155,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   isSyncing,
   lastSyncedAt,
   firebaseConfigured,
+  firebaseConfigSource = 'none',
+  firebaseConfigValues,
+  onSaveFirebaseConfig,
+  onResetFirebaseConfig,
   syncError,
   onGoogleSignIn,
   onGoogleSignOut,
@@ -225,9 +237,34 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [showAiKey, setShowAiKey] = useState(false);
   const [savingAiKey, setSavingAiKey] = useState(false);
 
+  // Runtime Firebase configuration override state
+  const [showFirebaseConfigForm, setShowFirebaseConfigForm] = useState(() => !firebaseConfigured);
+  const [fbSnippetInput, setFbSnippetInput] = useState('');
+  const [fbApiKey, setFbApiKey] = useState(firebaseConfigValues?.apiKey ?? '');
+  const [fbAuthDomain, setFbAuthDomain] = useState(firebaseConfigValues?.authDomain ?? '');
+  const [fbProjectId, setFbProjectId] = useState(firebaseConfigValues?.projectId ?? '');
+  const [fbAppId, setFbAppId] = useState(firebaseConfigValues?.appId ?? '');
+  const [fbOwnerUid, setFbOwnerUid] = useState(firebaseConfigValues?.ownerUid ?? '');
+  const [fbConfigError, setFbConfigError] = useState<string | null>(null);
+  const [savingFbConfig, setSavingFbConfig] = useState(false);
+
   React.useEffect(() => {
     setAiKeyDraft(geminiApiKey ?? '');
   }, [geminiApiKey]);
+
+  React.useEffect(() => {
+    setFbApiKey(firebaseConfigValues?.apiKey ?? '');
+    setFbAuthDomain(firebaseConfigValues?.authDomain ?? '');
+    setFbProjectId(firebaseConfigValues?.projectId ?? '');
+    setFbAppId(firebaseConfigValues?.appId ?? '');
+    setFbOwnerUid(firebaseConfigValues?.ownerUid ?? '');
+  }, [
+    firebaseConfigValues?.apiKey,
+    firebaseConfigValues?.authDomain,
+    firebaseConfigValues?.projectId,
+    firebaseConfigValues?.appId,
+    firebaseConfigValues?.ownerUid,
+  ]);
 
   React.useEffect(() => {
     onExcelModalOpenChange?.(isActive && Boolean(excelPreview));
@@ -1724,7 +1761,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <p className="text-[11.5px] text-slate-500 dark:text-[#A1A1AA] leading-snug">
                   {firebaseConfigured
                     ? 'Đăng nhập bằng tài khoản Google để tự động đồng bộ lịch giảng dạy hai chiều giữa điện thoại và máy tính. Nếu tài khoản được chủ sở hữu chia sẻ, ứng dụng tự mở ở chế độ Chỉ xem.'
-                    : 'Ứng dụng hiện lưu dữ liệu cục bộ (Offline).'}
+                    : 'Ứng dụng hiện lưu dữ liệu cục bộ (Offline). Bạn có thể nhập cấu hình Firebase bên dưới để bật đồng bộ Cloud ngay trên thiết bị.'}
                 </p>
 
                 <button
@@ -1759,6 +1796,257 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             {syncError && (
               <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-xs text-amber-800 dark:text-amber-200 leading-snug">
                 {syncError}
+              </div>
+            )}
+
+            {!readOnly && onSaveFirebaseConfig && (
+              <div className="border-t border-slate-100 dark:border-[#3F3F42] pt-2.5 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFbConfigError(null);
+                    setShowFirebaseConfigForm((v) => !v);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-1 py-0.5 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                    <span className="text-xs font-semibold text-slate-800 dark:text-[#F4F4F5] truncate">
+                      Cấu hình Firebase (Cloud Sync)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                        firebaseConfigSource === 'localStorage'
+                          ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                          : firebaseConfigSource === 'env'
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                          : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                      }`}
+                    >
+                      {firebaseConfigSource === 'localStorage'
+                        ? 'Nhập tay'
+                        : firebaseConfigSource === 'env'
+                        ? 'Mặc định'
+                        : 'Chưa có'}
+                    </span>
+                    <ChevronRight
+                      className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                        showFirebaseConfigForm ? 'rotate-90' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </button>
+
+                {showFirebaseConfigForm && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (savingFbConfig) return;
+                      const apiKey = fbApiKey.trim();
+                      const authDomain = fbAuthDomain.trim();
+                      const projectId = fbProjectId.trim();
+                      const appId = fbAppId.trim();
+                      const ownerUid = fbOwnerUid.trim();
+
+                      if (!apiKey || !authDomain || !projectId || !appId) {
+                        setFbConfigError(
+                          'Vui lòng nhập đủ 4 trường bắt buộc: apiKey, authDomain, projectId và appId.'
+                        );
+                        return;
+                      }
+
+                      setFbConfigError(null);
+                      setSavingFbConfig(true);
+                      try {
+                        const ok = await onSaveFirebaseConfig({
+                          apiKey,
+                          authDomain,
+                          projectId,
+                          appId,
+                          ...(ownerUid ? { ownerUid } : {}),
+                        });
+                        if (ok) {
+                          setFbSnippetInput('');
+                        }
+                      } finally {
+                        setSavingFbConfig(false);
+                      }
+                    }}
+                    className="space-y-2 rounded-xl border border-slate-200/80 dark:border-[#3F3F42] bg-slate-50/75 dark:bg-[#1C1C1E]/55 p-2.5"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="firebase-snippet-input"
+                          className="text-[11px] font-medium text-slate-600 dark:text-[#A1A1AA]"
+                        >
+                          Dán nhanh JSON / firebaseConfig
+                        </label>
+                        {fbSnippetInput.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const parsed = parseFirebaseConfigSnippet(fbSnippetInput);
+                              if (!parsed) {
+                                setFbConfigError(
+                                  'Không tách được cấu hình từ đoạn mã đã dán. Vui lòng kiểm tra lại JSON hoặc nhập tay 4 trường bên dưới.'
+                                );
+                                return;
+                              }
+                              setFbConfigError(null);
+                              if (parsed.apiKey) setFbApiKey(parsed.apiKey);
+                              if (parsed.authDomain) setFbAuthDomain(parsed.authDomain);
+                              if (parsed.projectId) setFbProjectId(parsed.projectId);
+                              if (parsed.appId) setFbAppId(parsed.appId);
+                              if (parsed.ownerUid) setFbOwnerUid(parsed.ownerUid);
+                              onNotify('Đã tự động bóc tách thông số Firebase vào biểu mẫu.');
+                            }}
+                            className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 cursor-pointer"
+                          >
+                            Bóc tách tự động
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        id="firebase-snippet-input"
+                        rows={2}
+                        value={fbSnippetInput}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setFbSnippetInput(raw);
+                          setFbConfigError(null);
+                          const parsed = parseFirebaseConfigSnippet(raw);
+                          if (parsed) {
+                            if (parsed.apiKey) setFbApiKey(parsed.apiKey);
+                            if (parsed.authDomain) setFbAuthDomain(parsed.authDomain);
+                            if (parsed.projectId) setFbProjectId(parsed.projectId);
+                            if (parsed.appId) setFbAppId(parsed.appId);
+                            if (parsed.ownerUid) setFbOwnerUid(parsed.ownerUid);
+                          }
+                        }}
+                        placeholder='Dán {"apiKey": "...", "authDomain": "...", "projectId": "...", "appId": "..."}'
+                        className="w-full rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2.5 py-1.5 font-mono text-[11px] text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-y"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="mb-0.5 block text-[10.5px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+                          apiKey *
+                        </span>
+                        <input
+                          type="text"
+                          value={fbApiKey}
+                          onChange={(e) => {
+                            setFbApiKey(e.target.value);
+                            if (fbConfigError) setFbConfigError(null);
+                          }}
+                          placeholder="AIza..."
+                          className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2 font-mono text-[11px] text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="mb-0.5 block text-[10.5px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+                          authDomain *
+                        </span>
+                        <input
+                          type="text"
+                          value={fbAuthDomain}
+                          onChange={(e) => {
+                            setFbAuthDomain(e.target.value);
+                            if (fbConfigError) setFbConfigError(null);
+                          }}
+                          placeholder="project.firebaseapp.com"
+                          className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2 font-mono text-[11px] text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="mb-0.5 block text-[10.5px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+                          projectId *
+                        </span>
+                        <input
+                          type="text"
+                          value={fbProjectId}
+                          onChange={(e) => {
+                            setFbProjectId(e.target.value);
+                            if (fbConfigError) setFbConfigError(null);
+                          }}
+                          placeholder="your-project-id"
+                          className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2 font-mono text-[11px] text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="mb-0.5 block text-[10.5px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+                          appId *
+                        </span>
+                        <input
+                          type="text"
+                          value={fbAppId}
+                          onChange={(e) => {
+                            setFbAppId(e.target.value);
+                            if (fbConfigError) setFbConfigError(null);
+                          }}
+                          placeholder="1:...:web:..."
+                          className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2 font-mono text-[11px] text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="block">
+                      <span className="mb-0.5 block text-[10.5px] font-medium text-slate-600 dark:text-[#A1A1AA]">
+                        ownerUid (tùy chọn)
+                      </span>
+                      <input
+                        type="text"
+                        value={fbOwnerUid}
+                        onChange={(e) => setFbOwnerUid(e.target.value)}
+                        placeholder="Firebase Auth UID chủ sở hữu (có thể để trống)"
+                        className="w-full h-8 rounded-lg border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-2 font-mono text-[11px] text-slate-900 dark:text-[#F4F4F5] focus:border-blue-500 focus:outline-none"
+                      />
+                    </label>
+
+                    {fbConfigError && (
+                      <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                        {fbConfigError}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="submit"
+                        disabled={savingFbConfig}
+                        className="inline-flex h-8 flex-1 items-center justify-center rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {savingFbConfig ? 'Đang lưu...' : 'Lưu cấu hình'}
+                      </button>
+                      {onResetFirebaseConfig && firebaseConfigSource === 'localStorage' && (
+                        <button
+                          type="button"
+                          disabled={savingFbConfig}
+                          onClick={async () => {
+                            setFbConfigError(null);
+                            setSavingFbConfig(true);
+                            try {
+                              await onResetFirebaseConfig();
+                              setFbSnippetInput('');
+                            } finally {
+                              setSavingFbConfig(false);
+                            }
+                          }}
+                          className="inline-flex h-8 items-center justify-center rounded-xl border border-slate-200 dark:border-[#3F3F42] bg-white dark:bg-[#3A3A3C] px-3 text-xs font-semibold text-slate-700 dark:text-[#F4F4F5] hover:bg-slate-100 dark:hover:bg-[#48484A] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          Khôi phục mặc định
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                )}
               </div>
             )}
           </div>

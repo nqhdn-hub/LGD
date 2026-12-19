@@ -1,4 +1,5 @@
 import type { CapacitorConfig } from '@capacitor/cli';
+import type {} from '@capacitor-firebase/authentication';
 
 const config: CapacitorConfig = {
   appId: 'com.lgdhung.app',
@@ -9,6 +10,12 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: false,
+  },
+  plugins: {
+    FirebaseAuthentication: {
+      skipNativeAuth: true,
+      providers: ['google.com'],
+    },
   },
 };
 

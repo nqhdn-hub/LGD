@@ -30,9 +30,9 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --legacy-peer-deps
           else
-            npm install
+            npm install --legacy-peer-deps
           fi
 
       - name: Build web bundle
@@ -53,6 +53,53 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+
+      - name: Configure Android Firebase Google Sign-In
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ secrets.VITE_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const varsPath = "android/variables.gradle";
+            let varsContent = fs.readFileSync(varsPath, "utf8");
+            if (!varsContent.includes("rgcfaIncludeGoogle")) {
+              varsContent = varsContent.replace(
+                "ext {",
+                "ext {\n    rgcfaIncludeGoogle = true"
+              );
+              fs.writeFileSync(varsPath, varsContent, "utf8");
+            }
+
+            const googleServicesPath = "android/app/google-services.json";
+            const rawGoogleServices = (process.env.GOOGLE_SERVICES_JSON || "").trim();
+            if (rawGoogleServices) {
+              fs.writeFileSync(googleServicesPath, rawGoogleServices, "utf8");
+            }
+
+            if (!fs.existsSync(googleServicesPath)) {
+              const apiKey = (process.env.VITE_FIREBASE_API_KEY || "").trim() || "UNCONFIGURED";
+              const appId = (process.env.VITE_FIREBASE_APP_ID || "").trim() || "1:000000000000:android:0000000000000000";
+              const projectId = (process.env.VITE_FIREBASE_PROJECT_ID || "").trim() || "unconfigured-project";
+              const webClientId = (process.env.VITE_GOOGLE_WEB_CLIENT_ID || "").trim();
+
+              const lines = [
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+                "<resources>",
+                `    <string name=\"google_api_key\" translatable=\"false\">${apiKey}</string>`,
+                `    <string name=\"google_app_id\" translatable=\"false\">${appId}</string>`,
+                `    <string name=\"project_id\" translatable=\"false\">${projectId}</string>`,
+              ];
+              if (webClientId) {
+                lines.push(`    <string name=\"default_web_client_id\" translatable=\"false\">${webClientId}</string>`);
+              }
+              lines.push("</resources>", "");
+              fs.writeFileSync("android/app/src/main/res/values/firebase_config.xml", lines.join("\n"), "utf8");
+            }
+          '
 
       - name: Generate Android icons and splash assets
         run: npx @capacitor/assets generate --android --iconBackgroundColor '#2563EB' --splashBackgroundColor '#F8FAFC' --splashBackgroundColorDark '#1C1C1E'
@@ -93,6 +140,13 @@ jobs:
           chmod +x android/gradlew
           cd android
           ./gradlew assembleDebug
+
+      - name: Print Debug Keystore SHA-1 Fingerprint
+        if: success()
+        run: |
+          if [ -f ~/.android/debug.keystore ]; then
+            keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+          fi
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4

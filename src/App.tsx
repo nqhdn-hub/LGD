@@ -86,7 +86,14 @@ import {
   saveGeminiApiKey,
 } from './utils/aiStorage';
 import { mergeValidExcelRows } from './utils/excelImport';
-import { isFirebaseConfigured } from './firebase';
+import {
+  clearFirebaseConfigOverride,
+  getFirebaseConfig,
+  isFirebaseConfigured,
+  reinitializeFirebase,
+  saveFirebaseConfigOverride,
+  type FirebaseRuntimeConfig,
+} from './firebase';
 import {
   getNormalizedOwnerEmail,
   getStaticViewerEmails,
@@ -201,6 +208,13 @@ export default function App() {
   const hasUnlockedLocalDataRef = React.useRef<boolean>(initialSetupRef.current.unlockedLocal);
   const recoveryForceDisableLockRef = React.useRef<boolean>(false);
   const skipNextLocalAutosaveRef = React.useRef<boolean>(false);
+  const [firebaseConfigVersion, setFirebaseConfigVersion] = useState(0);
+  const runtimeFirebaseConfig = useMemo(
+    () => getFirebaseConfig(),
+    [firebaseConfigVersion]
+  );
+  const firebaseConfiguredState =
+    runtimeFirebaseConfig.source !== 'none' || isFirebaseConfigured;
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(() => isFirebaseConfigured);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
@@ -587,6 +601,7 @@ export default function App() {
 
   // Listen to Firebase Auth state changes (Google Sign-In)
   useEffect(() => {
+    setAuthLoading(isFirebaseConfigured);
     const unsubscribe = subscribeAuthState((user) => {
       setAuthUser(user);
       setAuthLoading(false);
@@ -610,7 +625,7 @@ export default function App() {
       }
     });
     return unsubscribe;
-  }, []);
+  }, [firebaseConfigVersion]);
 
   // Resolve owner / viewer / personal access whenever signed-in user changes
   useEffect(() => {
@@ -661,7 +676,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authUser]);
+  }, [authUser, firebaseConfigVersion]);
 
   // Subscribe to real-time Firestore updates:
   // - Owner / Personal: bidirectional sync on users/{authUser.uid}/data/lgd_state
@@ -915,7 +930,7 @@ export default function App() {
     return () => {
       unsubscribe();
     };
-  }, [authUser?.uid, accessMode, viewerOwnerUid, isLocked, Boolean(data.appLock?.enabled), notify]);
+  }, [authUser?.uid, accessMode, viewerOwnerUid, isLocked, Boolean(data.appLock?.enabled), notify, firebaseConfigVersion]);
 
   // Persist app data locally on every change (offline-first) and debounce-sync when signed in as owner/personal
   useEffect(() => {
@@ -1058,6 +1073,65 @@ export default function App() {
       setAuthBusy(false);
     }
   }, [authBusy, notify]);
+
+  const handleSaveFirebaseConfig = useCallback(
+    async (config: FirebaseRuntimeConfig): Promise<boolean> => {
+      if (isReadOnlyViewer) return false;
+      try {
+        if (authUser) {
+          await signOutGoogle().catch(() => {});
+        }
+        saveFirebaseConfigOverride(config);
+        const configured = await reinitializeFirebase();
+        lastCloudHashRef.current = null;
+        setSyncError(null);
+        setLastSyncedAt(null);
+        setAuthUser(null);
+        setAccessMode('local');
+        setViewerOwnerUid(null);
+        setViewerData(null);
+        setFirebaseConfigVersion((v) => v + 1);
+        notify(
+          configured
+            ? 'Đã lưu cấu hình Firebase. Bạn có thể đăng nhập Google để đồng bộ ngay.'
+            : 'Cấu hình Firebase chưa đầy đủ.'
+        );
+        return configured;
+      } catch {
+        notify('Không thể khởi tạo Firebase với cấu hình đã nhập. Vui lòng kiểm tra lại.');
+        return false;
+      }
+    },
+    [authUser, isReadOnlyViewer, notify]
+  );
+
+  const handleResetFirebaseConfig = useCallback(async (): Promise<boolean> => {
+    if (isReadOnlyViewer) return false;
+    try {
+      if (authUser) {
+        await signOutGoogle().catch(() => {});
+      }
+      clearFirebaseConfigOverride();
+      const configured = await reinitializeFirebase();
+      lastCloudHashRef.current = null;
+      setSyncError(null);
+      setLastSyncedAt(null);
+      setAuthUser(null);
+      setAccessMode('local');
+      setViewerOwnerUid(null);
+      setViewerData(null);
+      setFirebaseConfigVersion((v) => v + 1);
+      notify(
+        configured
+          ? 'Đã khôi phục cấu hình Firebase mặc định.'
+          : 'Đã xóa cấu hình Firebase nhập tay. Dữ liệu cục bộ vẫn được giữ an toàn.'
+      );
+      return true;
+    } catch {
+      notify('Không thể khôi phục cấu hình Firebase mặc định.');
+      return false;
+    }
+  }, [authUser, isReadOnlyViewer, notify]);
 
   const handleSyncNow = useCallback(async () => {
     const uid = authUser?.uid;
@@ -3967,7 +4041,11 @@ export default function App() {
                 authBusy={authBusy}
                 isSyncing={isSyncing}
                 lastSyncedAt={lastSyncedAt}
-                firebaseConfigured={isFirebaseConfigured}
+                firebaseConfigured={firebaseConfiguredState}
+                firebaseConfigSource={runtimeFirebaseConfig.source}
+                firebaseConfigValues={runtimeFirebaseConfig}
+                onSaveFirebaseConfig={handleSaveFirebaseConfig}
+                onResetFirebaseConfig={handleResetFirebaseConfig}
                 syncError={syncError}
                 onGoogleSignIn={handleGoogleSignIn}
                 onGoogleSignOut={handleGoogleSignOut}

@@ -1,9 +1,13 @@
 import {
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import {
   collection,
   deleteDoc,
@@ -15,13 +19,27 @@ import {
   setDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, isFirebaseConfigured, persistencePromise } from '../firebase';
 import {
+  auth,
+  clearFirebaseConfigOverride,
+  db,
+  FIREBASE_CONFIG_OVERRIDE_KEY,
+  getFirebaseConfig,
+  googleProvider,
+  isFirebaseConfigured,
+  parseFirebaseConfigSnippet,
+  persistencePromise,
+  reinitializeFirebase,
+  saveFirebaseConfigOverride,
+  type FirebaseRuntimeConfig,
+  type ResolvedFirebaseConfig,
+} from '../firebase';
+import {
+  getEffectiveOwnerUid,
   getNormalizedOwnerEmail,
   isOwnerUser,
   isStaticViewerEmail,
   normalizeEmail,
-  OWNER_UID,
 } from '../config/sharing';
 import type { AppData } from '../types/schedule';
 import { normalizeAppData } from './storage';
@@ -35,10 +53,18 @@ import {
 
 export {
   buildCloudSchedulePayload,
+  clearFirebaseConfigOverride,
   computeAppDataHash,
+  FIREBASE_CONFIG_OVERRIDE_KEY,
+  getFirebaseConfig,
   mergeRemoteAppData,
+  parseFirebaseConfigSnippet,
+  reinitializeFirebase,
+  saveFirebaseConfigOverride,
   stripUndefinedDeep,
+  type FirebaseRuntimeConfig,
   type MergeRemoteAppDataParams,
+  type ResolvedFirebaseConfig,
 };
 
 export const USERS_COLLECTION = 'users';
@@ -116,6 +142,10 @@ export function formatAuthErrorMessage(err: unknown): string {
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code?: unknown }).code ?? '')
       : '';
+  const rawMessage =
+    typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message?: unknown }).message ?? '')
+      : '';
 
   const inIframe = (() => {
     try {
@@ -125,13 +155,20 @@ export function formatAuthErrorMessage(err: unknown): string {
     }
   })();
 
-  if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
+  if (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/cancelled-popup-request'
+  ) {
     return inIframe
       ? 'Khung xem trước hoặc trình duyệt đang chặn popup đăng nhập Google. Vui lòng mở ứng dụng ở tab mới hoặc chế độ PWA.'
       : 'Trình duyệt đang chặn cửa sổ đăng nhập Google. Vui lòng cho phép popup và thử lại.';
   }
-  if (code === 'auth/popup-closed-by-user') {
-    return 'Bạn đã đóng cửa sổ đăng nhập Google.';
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    rawMessage.includes('12501') ||
+    /cancel/i.test(rawMessage)
+  ) {
+    return 'Bạn đã hủy đăng nhập Google.';
   }
   if (code === 'auth/unauthorized-domain') {
     return 'Tên miền hiện tại chưa được cấp phép trong Firebase Authentication (Authorized domains).';
@@ -139,8 +176,15 @@ export function formatAuthErrorMessage(err: unknown): string {
   if (code === 'auth/operation-not-allowed') {
     return 'Chưa bật phương thức đăng nhập Google trong Firebase Console.';
   }
-  if (code === 'auth/network-request-failed') {
+  if (code === 'auth/network-request-failed' || rawMessage.includes('NETWORK_ERROR')) {
     return 'Không có kết nối mạng. Vui lòng kiểm tra Internet rồi thử lại.';
+  }
+  if (
+    rawMessage.includes('ApiException: 10') ||
+    rawMessage.includes('DEVELOPER_ERROR') ||
+    rawMessage.includes('WILL_BE_OVERRIDDEN')
+  ) {
+    return 'Thiếu cấu hình Android Google Sign-In (SHA-1 fingerprint hoặc google-services.json trong Firebase Console).';
   }
   if (inIframe) {
     return 'Môi trường xem trước (iframe) có thể chặn popup đăng nhập Google. Hãy mở ứng dụng ở tab mới để đăng nhập.';
@@ -169,6 +213,20 @@ export async function signInWithGooglePopup(): Promise<
     };
   }
   try {
+    if (Capacitor.isNativePlatform()) {
+      const nativeResult = await FirebaseAuthentication.signInWithGoogle();
+      const idToken = nativeResult.credential?.idToken;
+      if (!idToken) {
+        return {
+          ok: false,
+          message: 'Không nhận được Google ID Token từ đăng nhập Native trên thiết bị.',
+        };
+      }
+      const credential = GoogleAuthProvider.credential(idToken);
+      const result = await signInWithCredential(auth, credential);
+      return { ok: true, user: result.user };
+    }
+
     const result = await signInWithPopup(auth, googleProvider);
     return { ok: true, user: result.user };
   } catch (err) {
@@ -182,6 +240,9 @@ export async function signInWithGooglePopup(): Promise<
 export async function signOutGoogle(): Promise<void> {
   if (!isFirebaseConfigured || !auth) return;
   await signOut(auth);
+  if (Capacitor.isNativePlatform()) {
+    await FirebaseAuthentication.signOut().catch(() => {});
+  }
 }
 
 export async function publishSharedOwnerRecord(uid: string, email: string): Promise<void> {
@@ -292,7 +353,8 @@ export async function resolveViewerAccess(user: User): Promise<ViewerAccessResul
   await persistencePromise;
 
   if (isStaticViewerEmail(cleanEmail)) {
-    const ownerUid = OWNER_UID || (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
+    const ownerUid =
+      getEffectiveOwnerUid() || (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
     return { isViewer: true, ownerUid };
   }
 
@@ -303,7 +365,9 @@ export async function resolveViewerAccess(user: User): Promise<ViewerAccessResul
       const inviteOwnerUid =
         typeof snap.data()?.ownerUid === 'string' ? snap.data().ownerUid.trim() : '';
       const resolvedOwnerUid =
-        OWNER_UID || inviteOwnerUid || (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
+        getEffectiveOwnerUid() ||
+        inviteOwnerUid ||
+        (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
       return { isViewer: true, ownerUid: resolvedOwnerUid || null };
     }
   } catch {
@@ -313,7 +377,9 @@ export async function resolveViewerAccess(user: User): Promise<ViewerAccessResul
         const inviteOwnerUid =
           typeof cached.data()?.ownerUid === 'string' ? cached.data().ownerUid.trim() : '';
         const resolvedOwnerUid =
-          OWNER_UID || inviteOwnerUid || (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
+          getEffectiveOwnerUid() ||
+          inviteOwnerUid ||
+          (await lookupOwnerUidFromRegistry(cleanOwnerEmail));
         return { isViewer: true, ownerUid: resolvedOwnerUid || null };
       }
     } catch {

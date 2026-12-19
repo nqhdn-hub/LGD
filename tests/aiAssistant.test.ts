@@ -27,6 +27,14 @@ import {
   resolveTargetSubject,
 } from '../src/utils/aiHelpers';
 import {
+  clearFirebaseConfigOverride,
+  FIREBASE_CONFIG_OVERRIDE_KEY,
+  getFirebaseConfig,
+  parseFirebaseConfigSnippet,
+  reinitializeFirebase,
+  saveFirebaseConfigOverride,
+} from '../src/firebase';
+import {
   buildCloudSchedulePayload,
   mergeRemoteAppData,
 } from '../src/utils/cloudSyncHelpers';
@@ -3839,4 +3847,93 @@ test('Off-makeup pending flow: mark off without makeup date, then schedule makeu
   assert.match(editSheetSrc, /Chờ xếp bù/);
   assert.match(editSheetSrc, /Xếp bù/);
 });
+
+test('Firebase runtime config override: parse snippet, save/load priority over env, reinitialize, and clear', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  const mockLocalStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, val: string) => {
+      store.set(key, val);
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+  };
+  (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
+
+  try {
+    // 1. Parse JS firebaseConfig snippet pasted from Firebase Console
+    const jsSnippet = `
+      const firebaseConfig = {
+        apiKey: "AIzaSyTestKey123",
+        authDomain: "lgd-test.firebaseapp.com",
+        projectId: "lgd-test",
+        storageBucket: "lgd-test.firebasestorage.app",
+        appId: "1:999:web:abc123",
+        ownerUid: "uid_owner_test"
+      };
+    `;
+    const parsedJs = parseFirebaseConfigSnippet(jsSnippet);
+    assert.ok(parsedJs);
+    assert.equal(parsedJs.apiKey, 'AIzaSyTestKey123');
+    assert.equal(parsedJs.authDomain, 'lgd-test.firebaseapp.com');
+    assert.equal(parsedJs.projectId, 'lgd-test');
+    assert.equal(parsedJs.appId, '1:999:web:abc123');
+    assert.equal(parsedJs.ownerUid, 'uid_owner_test');
+
+    // 2. Parse JSON snippet
+    const parsedJson = parseFirebaseConfigSnippet(
+      '{"apiKey":"k2","authDomain":"d2","projectId":"p2","appId":"a2"}'
+    );
+    assert.deepEqual(parsedJson, {
+      apiKey: 'k2',
+      authDomain: 'd2',
+      projectId: 'p2',
+      appId: 'a2',
+    });
+
+    // 3. Save override into localStorage and prioritize over env
+    saveFirebaseConfigOverride({
+      apiKey: parsedJs.apiKey!,
+      authDomain: parsedJs.authDomain!,
+      projectId: parsedJs.projectId!,
+      appId: parsedJs.appId!,
+      ownerUid: parsedJs.ownerUid,
+    });
+    assert.ok(store.has(FIREBASE_CONFIG_OVERRIDE_KEY));
+
+    const resolved = getFirebaseConfig();
+    assert.equal(resolved.source, 'localStorage');
+    assert.equal(resolved.apiKey, 'AIzaSyTestKey123');
+    assert.equal(resolved.projectId, 'lgd-test');
+    assert.equal(resolved.ownerUid, 'uid_owner_test');
+
+    // 4. Reinitialize Firebase dynamically in runtime
+    const configuredAfterSave = await reinitializeFirebase();
+    assert.equal(configuredAfterSave, true);
+
+    // 5. Reset to default clears override
+    clearFirebaseConfigOverride();
+    assert.equal(store.has(FIREBASE_CONFIG_OVERRIDE_KEY), false);
+    await reinitializeFirebase();
+
+    // 6. Verify SettingsTab & cloudSync source wiring
+    const settingsSrc = readRepoFile('src/components/SettingsTab.tsx');
+    assert.match(settingsSrc, /Cấu hình Firebase \(Cloud Sync\)/);
+    assert.match(settingsSrc, /Lưu cấu hình/);
+    assert.match(settingsSrc, /Khôi phục mặc định/);
+
+    const cloudSyncSrc = readRepoFile('src/utils/cloudSync.ts');
+    assert.match(cloudSyncSrc, /getFirebaseConfig/);
+  } finally {
+    await reinitializeFirebase().catch(() => {});
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
 

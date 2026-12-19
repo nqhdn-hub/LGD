@@ -1,4 +1,5 @@
 import type { User } from 'firebase/auth';
+import { getFirebaseConfig } from '../firebase';
 
 /**
  * Tài khoản Google chính của chủ sở hữu lịch giảng dạy.
@@ -10,7 +11,11 @@ export const OWNER_EMAIL = 'ngoquanghungqn@gmail.com';
  * Nếu để trống, ứng dụng tự động tra cứu từ bảng ánh xạ shared_owners/{OWNER_EMAIL}
  * ngay sau khi chủ sở hữu đăng nhập đồng bộ ít nhất 1 lần.
  */
-export const OWNER_UID = (import.meta.env.VITE_OWNER_UID?.trim() || '');
+export const OWNER_UID = (import.meta.env?.VITE_OWNER_UID?.trim() || '');
+
+export function getEffectiveOwnerUid(): string {
+  return getFirebaseConfig().ownerUid?.trim() || OWNER_UID;
+}
 
 /**
  * Danh sách email Google được cấp quyền Chia sẻ lịch (Chỉ xem - Read-only).
@@ -44,7 +49,8 @@ export function getStaticViewerEmails(): string[] {
 
 export function isOwnerUser(user: User | null | undefined): boolean {
   if (!user) return false;
-  if (OWNER_UID && user.uid === OWNER_UID) return true;
+  const effectiveOwnerUid = getEffectiveOwnerUid();
+  if (effectiveOwnerUid && user.uid === effectiveOwnerUid) return true;
   const email = normalizeEmail(user.email);
   const ownerEmail = getNormalizedOwnerEmail();
   return Boolean(ownerEmail && email && email === ownerEmail);
