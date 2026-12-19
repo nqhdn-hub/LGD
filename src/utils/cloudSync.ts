@@ -209,7 +209,7 @@ export async function signInWithGooglePopup(): Promise<
   if (!isFirebaseConfigured || !auth || !googleProvider) {
     return {
       ok: false,
-      message: 'Chưa cấu hình biến môi trường Firebase (VITE_FIREBASE_*).',
+      message: 'Chưa cấu hình Firebase. Vui lòng nhập trong Cài đặt → Cấu hình Firebase (Cloud Sync) hoặc biến VITE_FIREBASE_*.',
     };
   }
   try {
